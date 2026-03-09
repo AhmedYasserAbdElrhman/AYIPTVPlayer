@@ -23,7 +23,7 @@ import SeriesService from '../../api/SeriesService.js';
  *  Row 0 → category cards (Live TV, Movies, Series)
  *  Row 1 → fav toggle + recent items (horizontal)
  *  Row 2 → settings, logout
- *  ArrowDown / ArrowUp → move between rows
+ *  ArrowDown / ArrowUp → move between rows (empty rows are skipped)
  *  ArrowLeft / ArrowRight → move within row
  *  Enter/OK → activate focused element
  */
@@ -149,8 +149,11 @@ class HomePage {
             e.preventDefault();
             e.stopPropagation();
             nr = this._focusRow + 1;
+            while (nr < this._rows.length && this._rows[nr].length === 0) {
+                nr++;
+            }
             if (nr < this._rows.length) {
-                this._setFocus(nr, Math.min(this._focusCol, this._rows[nr].length - 1));
+                this._setFocus(nr, 0);
             }
             return;
         }
@@ -159,6 +162,9 @@ class HomePage {
             e.preventDefault();
             e.stopPropagation();
             nr = this._focusRow - 1;
+            while (nr >= 0 && this._rows[nr].length === 0) {
+                nr--;
+            }
             if (nr >= 0) {
                 this._setFocus(nr, Math.min(this._focusCol, this._rows[nr].length - 1));
             }
