@@ -21,8 +21,9 @@ import SeriesService from '../../api/SeriesService.js';
  *
  * Navigation uses a 2D grid mapped by rows:
  *  Row 0 → category cards (Live TV, Movies, Series)
- *  Row 1 → fav toggle + recent items (horizontal)
- *  Row 2 → settings, logout
+ *  Row 1 → tab buttons (Last Watched, Favourites)
+ *  Row 2 → content cards (whichever tab is active)
+ *  Row 3 → settings, logout
  *  ArrowDown / ArrowUp → move between rows (empty rows are skipped)
  *  ArrowLeft / ArrowRight → move within row
  *  Enter/OK → activate focused element
@@ -96,6 +97,8 @@ class HomePage {
             liveCount: this._container.querySelector('#card-livetv-count'),
             moviesCount: this._container.querySelector('#card-movies-count'),
             seriesCount: this._container.querySelector('#card-series-count'),
+            tabRecent: this._container.querySelector('#tab-recent'),
+            tabFavourites: this._container.querySelector('#tab-favourites'),
             favouritesList: this._container.querySelector('#favourites-list'),
             favouritesEmpty: this._container.querySelector('#favourites-empty'),
             recentList: this._container.querySelector('#recent-list'),
@@ -113,18 +116,18 @@ class HomePage {
     _buildFocusGrid() {
         this._rows = [
             [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
-            [], // Row 1: Favourites
-            [], // Row 2: Recent
+            [this._els.tabRecent, this._els.tabFavourites],
+            [], // Row 2: content cards (recent or favourites)
             [this._els.btnSettings, this._els.btnLogout],
         ];
     }
 
-    _rebuildRow1() {
-        this._rows[1] = this._favouriteCards || [];
-    }
-
-    _rebuildRow2() {
-        this._rows[2] = this._recentCards || [];
+    _rebuildContentRow() {
+        if (this._showFavourites) {
+            this._rows[2] = this._favouriteCards || [];
+        } else {
+            this._rows[2] = this._recentCards || [];
+        }
     }
 
     // ─── Events ────────────────────────────────────────────────
@@ -223,8 +226,8 @@ class HomePage {
         this._focusRow = row;
         this._focusCol = col;
 
-        // Instant scroll for horizontal lists only
-        if ((row === 1 || row === 2) && col >= 0) {
+        // Instant scroll for content row only
+        if (row === 2 && col >= 0) {
             target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         }
     }
@@ -239,10 +242,38 @@ class HomePage {
         if (focused === this._els.btnSettings) return this._navigate('settings');
         if (focused === this._els.btnLogout) return this._handleLogout();
 
-        // Recent card
+        // Tab buttons
+        if (focused === this._els.tabRecent) {
+            this._switchTab(false);
+            return;
+        }
+        if (focused === this._els.tabFavourites) {
+            this._switchTab(true);
+            return;
+        }
+
+        // Content card
         if (focused.dataset.itemId) {
             this._openRecentItem(focused.dataset.itemId);
         }
+    }
+
+    // ─── Tab Toggle ────────────────────────────────────────────
+
+    _switchTab(showFavourites) {
+        if (this._showFavourites === showFavourites) return;
+        this._showFavourites = showFavourites;
+
+        // Update tab active state
+        this._els.tabRecent.classList.toggle('home-row__tab--active', !showFavourites);
+        this._els.tabFavourites.classList.toggle('home-row__tab--active', showFavourites);
+
+        // Toggle list visibility
+        this._els.recentList.classList.toggle('home-row__list--hidden', showFavourites);
+        this._els.favouritesList.classList.toggle('home-row__list--hidden', !showFavourites);
+
+        // Rebuild the content row in focus grid
+        this._rebuildContentRow();
     }
 
     // ─── Clock ─────────────────────────────────────────────────
@@ -330,7 +361,7 @@ class HomePage {
             return entry.toRecentCard(progress);
         });
 
-        // Favourites will be handled by a separate FavouritesManager later
+        // Favourites from localStorage
         try {
             const raw = localStorage.getItem('iptv_favourites');
             this._favouriteItems = raw ? JSON.parse(raw) : [];
@@ -359,7 +390,7 @@ class HomePage {
                 this._favouriteCards.push(card);
             });
         }
-        this._rebuildRow1();
+        this._rebuildContentRow();
     }
 
     _renderRecentItems() {
@@ -381,7 +412,7 @@ class HomePage {
                 this._recentCards.push(card);
             });
         }
-        this._rebuildRow2();
+        this._rebuildContentRow();
     }
 
     _renderList() {

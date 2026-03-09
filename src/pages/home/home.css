@@ -288,42 +288,51 @@
     letter-spacing: -0.2px;
 }
 
-/* ─── Toggle — TV-sized ─────────────────────────────────────── */
+/* ─── Tabs — TV-sized toggle buttons ────────────────────────── */
 
-.toggle {
-    position: relative;
-    width: 72px;
-    height: 40px;
-    border-radius: 999px;
-    background: #2a2a3a;
-    border: 3px solid transparent;
+.home-row__tabs {
+    display: flex;
+    gap: 12px;
+}
+
+.home-row__tab {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 28px;
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 600;
+    color: #6b6b80;
+    background: #1a1a26;
+    border: 3px solid rgba(255, 255, 255, 0.04);
+    border-radius: 14px;
     cursor: pointer;
     will-change: border-color;
-    transition: background-color 80ms ease, border-color 80ms ease;
+    transition: border-color 80ms ease, color 80ms ease, background-color 80ms ease;
 }
 
-.toggle.focused {
+.home-row__tab svg {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.home-row__tab--active {
+    color: #e8e8f0;
+    background: #22222e;
+    border-color: rgba(108, 92, 231, 0.4);
+}
+
+.home-row__tab.focused {
     border-color: #6c5ce7;
+    color: #e8e8f0;
 }
 
-.toggle__knob {
-    position: absolute;
-    top: 4px;
-    left: 5px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: #6b6b80;
-    transition: transform 80ms ease, background-color 80ms ease;
-}
+/* ─── Row List — horizontal scroll ──────────────────────────── */
 
-.toggle--active {
-    background: #6c5ce7;
-}
-
-.toggle--active .toggle__knob {
-    transform: translateX(30px);
-    background: white;
+.home-row__list--hidden {
+    display: none !important;
 }
 
 /* ─── Row List — horizontal scroll ──────────────────────────── */
