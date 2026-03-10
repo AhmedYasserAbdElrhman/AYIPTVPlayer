@@ -153,7 +153,7 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 36px;
+    gap: 24px;
     min-height: 0;
 }
 
@@ -264,113 +264,108 @@
     color: #6c5ce7;
 }
 
-/* ─── Recent / Favourites Section ───────────────────────────── */
+/* ─── Row Section (Favourites / Recent) ─────────────────────── */
 
-.home-recent {
-    flex: 1;
+.home-row {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    flex: 0 1 auto;
 }
 
-.home-recent__header {
+.home-row__header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 20px;
+    margin-bottom: 12px;
     flex-shrink: 0;
 }
 
-.home-recent__title {
-    font-size: 28px;
+.home-row__title {
+    font-size: 26px;
     font-weight: 600;
     color: #e8e8f0;
     letter-spacing: -0.2px;
 }
 
-.home-recent__toggle-wrap {
+/* ─── Tabs — TV-sized toggle buttons ────────────────────────── */
+
+.home-row__tabs {
+    display: flex;
+    gap: 12px;
+}
+
+.home-row__tab {
     display: flex;
     align-items: center;
-    gap: 16px;
-}
-
-.home-recent__toggle-label {
+    gap: 10px;
+    padding: 12px 28px;
+    font-family: inherit;
     font-size: 22px;
+    font-weight: 600;
     color: #6b6b80;
-}
-
-/* ─── Toggle — TV-sized ─────────────────────────────────────── */
-
-.toggle {
-    position: relative;
-    width: 72px;
-    height: 40px;
-    border-radius: 999px;
-    background: #2a2a3a;
-    border: 3px solid transparent;
+    background: #1a1a26;
+    border: 3px solid rgba(255, 255, 255, 0.04);
+    border-radius: 14px;
     cursor: pointer;
     will-change: border-color;
-    transition: background-color 80ms ease, border-color 80ms ease;
+    transition: border-color 80ms ease, color 80ms ease, background-color 80ms ease;
 }
 
-.toggle.focused {
+.home-row__tab svg {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.home-row__tab--active {
+    color: #e8e8f0;
+    background: #22222e;
+    border-color: rgba(108, 92, 231, 0.4);
+}
+
+.home-row__tab.focused {
     border-color: #6c5ce7;
+    color: #e8e8f0;
 }
 
-.toggle__knob {
-    position: absolute;
-    top: 4px;
-    left: 5px;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: #6b6b80;
-    transition: transform 80ms ease, background-color 80ms ease;
+/* ─── Row List — horizontal scroll ──────────────────────────── */
+
+.home-row__list--hidden {
+    display: none !important;
 }
 
-.toggle--active {
-    background: #6c5ce7;
-}
+/* ─── Row List — horizontal scroll ──────────────────────────── */
 
-.toggle--active .toggle__knob {
-    transform: translateX(30px);
-    background: white;
-}
-
-/* ─── Recent List — horizontal scroll ───────────────────────── */
-
-.home-recent__list {
+.home-row__list {
     display: flex;
     gap: 20px;
     overflow-x: auto;
     overflow-y: hidden;
-    flex: 1;
-    align-items: flex-start;
-    padding-bottom: 8px;
     scrollbar-width: none;
     -ms-overflow-style: none;
+    padding-bottom: 4px;
 }
 
-.home-recent__list::-webkit-scrollbar {
+.home-row__list::-webkit-scrollbar {
     display: none;
 }
 
-.home-recent__empty {
+.home-row__empty {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 16px;
+    gap: 12px;
     width: 100%;
-    height: 100%;
-    min-height: 180px;
+    height: 140px;
     color: #3e3e52;
-    font-size: 24px;
+    font-size: 22px;
 }
 
-.home-recent__empty svg {
-    width: 56px;
-    height: 56px;
+.home-row__empty svg {
+    width: 44px;
+    height: 44px;
 }
 
 /* ─── Recent Card — border-only focus (TV perf) ─────────────── */
