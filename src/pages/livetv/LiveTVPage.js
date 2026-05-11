@@ -8,6 +8,7 @@ import VirtualList from '../../components/VirtualList/VirtualList.js';
 import { EVENTS } from '../../config/AppConstants.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
+import FavouritesService from '../../services/FavouritesService.js';
 
 /**
  * LiveTV Page — LG WebOS TV
@@ -34,6 +35,7 @@ import WatchHistoryService from '../../services/WatchHistoryService.js';
 const ALL_CAT_ID = '__all__';
 const LAST_WATCHED_CAT_ID = '__last_watched__';
 const RECENT_CAT_ID = '__recent__';
+const FAV_CAT_ID = '__favourites__';
 const RECENT_DAYS = 7;
 const SEARCH_DELAY = 200;
 const CH_ROW_HEIGHT = 68;   // channel card height + gap
@@ -67,10 +69,13 @@ class LiveTVPage {
 
         // Indexes
         this._byCat = new Map();
+        this._streamById = new Map();
         this._recentList = [];
         this._lastWatchedList = [];
+        this._favChannelList = [];
         this._nameLC = new Map();
         this._catNameLC = [];
+        this._favChangedHandler = null;
 
         // DOM arrays
         this._catEls = [];
@@ -111,6 +116,7 @@ class LiveTVPage {
     destroy() {
         this._destroyed = true;
         document.removeEventListener('keydown', this._keyHandler);
+        if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
         clearInterval(this._clockTimer);
         clearTimeout(this._searchTid);
         if (this._vlist) { this._vlist.destroy(); this._vlist = null; }
@@ -212,6 +218,31 @@ class LiveTVPage {
         this._el.catSearch.addEventListener('blur', () => { this._inputActive = false; });
         this._el.chSearch.addEventListener('blur', () => { this._inputActive = false; });
 
+        this._favChangedHandler = () => {
+            this._rebuildFavChannelList();
+            // Update visible card states
+            for (let i = 0, n = this._chEls.length; i < n; i++) {
+                const el = this._chEls[i];
+                if (!el) continue;
+                const isFav = FavouritesService.has('live:' + el.dataset.sid);
+                if (isFav) {
+                    if (!el.className.includes('ch-card--fav')) el.className += ' ch-card--fav';
+                } else {
+                    el.className = el.className.replace(' ch-card--fav', '');
+                }
+            }
+            // Re-render if viewing favourites category
+            if (this._activeCat === FAV_CAT_ID) {
+                this._catStreams = this._favChannelList;
+                this._viewStreams = this._favChannelList;
+                this._chIdx = 0;
+                this._renderCh();
+            }
+            // Update fav category count in sidebar
+            this._updateFavCatCount();
+        };
+        document.addEventListener('fav:changed', this._favChangedHandler);
+
         // Event delegation for category clicks (avoids 100+ individual listeners)
         this._el.catList.addEventListener('click', (e) => {
             const btn = e.target.closest('.cat-item');
@@ -256,6 +287,7 @@ class LiveTVPage {
     _buildIndex() {
         this._byCat.clear();
         this._nameLC.clear();
+        this._streamById.clear();
         this._recentList = [];
 
         const cutoff = Date.now() - RECENT_DAYS * 86400000;
@@ -287,17 +319,37 @@ class LiveTVPage {
             }
         }
 
+        for (const s of this._allStreams) {
+            this._streamById.set(String(s.stream_id), s);
+        }
+
         // Build last-watched list from watch history
         const liveHistory = WatchHistoryService.getRecent(50)
             .filter(e => e.contentType === 'live');
-        const streamById = new Map();
-        for (const s of this._allStreams) {
-            streamById.set(String(s.stream_id), s);
-        }
         this._lastWatchedList = [];
         for (const entry of liveHistory) {
-            const stream = streamById.get(String(entry.contentId));
+            const stream = this._streamById.get(String(entry.contentId));
             if (stream) this._lastWatchedList.push(stream);
+        }
+
+        this._rebuildFavChannelList();
+    }
+
+    _rebuildFavChannelList() {
+        const favs = FavouritesService.getAll().filter(f => f.type === 'live');
+        this._favChannelList = favs.map(f => {
+            const sid = String(f.id).replace('live:', '');
+            return this._streamById.get(sid);
+        }).filter(Boolean);
+    }
+
+    _updateFavCatCount() {
+        for (let i = 0; i < this._catEls.length; i++) {
+            if (this._catEls[i].dataset.cid === FAV_CAT_ID) {
+                const cs = this._catEls[i].querySelector('.cat-item__count');
+                if (cs) cs.textContent = this._favChannelList.length;
+                break;
+            }
         }
     }
 
@@ -310,6 +362,9 @@ class LiveTVPage {
         this._catNameLC = [];
 
         this._addCat(ALL_CAT_ID, 'All Channels', this._allStreams.length);
+        if (this._favChannelList.length > 0) {
+            this._addCat(FAV_CAT_ID, '♥ Favourites', this._favChannelList.length);
+        }
         if (this._lastWatchedList.length > 0) {
             this._addCat(LAST_WATCHED_CAT_ID, '★ Last Watched', this._lastWatchedList.length);
         }
@@ -406,6 +461,13 @@ class LiveTVPage {
         nm.textContent = stream.name || 'Unknown Channel';
         el.appendChild(nm);
 
+        // Fav indicator
+        const favDiv = document.createElement('div');
+        favDiv.className = 'ch-card__fav';
+        favDiv.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+        el.appendChild(favDiv);
+        if (FavouritesService.has('live:' + sid)) el.classList.add('ch-card--fav');
+
         el.addEventListener('click', () => {
             this._chIdx = index;
             this._focusTo(4, index);
@@ -439,6 +501,8 @@ class LiveTVPage {
 
         if (catId === ALL_CAT_ID) {
             this._catStreams = this._allStreams;
+        } else if (catId === FAV_CAT_ID) {
+            this._catStreams = this._favChannelList;
         } else if (catId === LAST_WATCHED_CAT_ID) {
             this._catStreams = this._lastWatchedList;
         } else if (catId === RECENT_CAT_ID) {
@@ -635,6 +699,12 @@ class LiveTVPage {
             case RemoteActions.DOWN: this._down(); break;
             case RemoteActions.LEFT: this._left(); break;
             case RemoteActions.RIGHT: this._right(); break;
+            case RemoteActions.RED:
+                if (this._region === 4) {
+                    const s = this._viewStreams[this._chIdx];
+                    if (s) FavouritesService.toggle({ id: 'live:' + s.stream_id, name: s.name || '', type: 'live', thumbnail: s.stream_icon || '', meta: '' });
+                }
+                break;
         }
     }
 
