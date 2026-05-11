@@ -5,7 +5,7 @@
  *  - Netflix-style controls overlay with slide-up title and gradient
  *  - Mini player (picture-in-picture style) and fullscreen modes
  *  - TV remote controls: OK → play/pause, Back → exit, Left/Right → seek
- *  - HLS.js adaptive streaming for .m3u8 URLs, native fallback otherwise
+ *  - Native HLS/video playback (webOS built-in decoder handles all codecs)
  *  - Loading spinner overlay during buffering
  *  - Overlay auto-hides after 4s of inactivity
  *  - Minimal DOM writes for WebOS performance
@@ -17,7 +17,6 @@
  *   player.destroy();
  */
 
-import Hls from 'hls.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -29,23 +28,6 @@ const SEEK_FAST_STEP = 30;   // seconds (long-press style)
 const MAX_RETRIES = 5;
 const RETRY_DELAY = 2000; // ms between retries
 const LOADING_DEBOUNCE = 300; // ms before showing spinner
-
-const HLS_CONFIG = {
-    enableWorker: true,
-    lowLatencyMode: false,
-    backBufferLength: 30,
-    maxBufferLength: 30,
-    maxMaxBufferLength: 60,
-    maxBufferSize: 30 * 1000 * 1000,       // 30MB — prevent OOM on 1.5GB TV RAM
-    maxBufferHole: 0.5,
-    startLevel: -1,                         // auto ABR from start
-    abrEwmaDefaultEstimate: 500000,         // conservative 500kbps initial estimate
-    testBandwidth: true,
-    progressive: false,                     // NEVER use progressive on webOS
-    fragLoadingMaxRetry: 4,
-    levelLoadingMaxRetry: 4,
-    manifestLoadingMaxRetry: 3,
-};
 
 class VideoPlayer {
     constructor() {
@@ -59,9 +41,6 @@ class VideoPlayer {
         this._isMounted = false;
         this._isLive = false;
         this._currentInfo = null;
-
-        // HLS.js instance
-        this._hls = null;
 
         // Retry state
         this._retryCount = 0;
@@ -112,8 +91,6 @@ class VideoPlayer {
         clearTimeout(this._overlayTimer);
         clearTimeout(this._retryTimer);
         clearTimeout(this._loadingTimer);
-
-        this._destroyHls();
 
         if (this._els.video) {
             this._els.video.pause();
@@ -180,7 +157,6 @@ class VideoPlayer {
      */
     stop() {
         if (!this._isMounted) return;
-        this._destroyHls();
         const video = this._els.video;
         video.pause();
         video.removeAttribute('src');
@@ -283,96 +259,14 @@ class VideoPlayer {
         v.removeEventListener('canplay', this._onCanPlay);
     }
 
-    // ─── HLS.js ──────────────────────────────────────────────
+    // ─── Source Loading ─────────────────────────────────────────
 
     _loadSource(url) {
         const video = this._els.video;
-        this._destroyHls();
         this._showLoading(true);
-
-        const isHls = url.includes('.m3u8');
-
-        if (isHls && Hls.isSupported()) {
-            const hls = new Hls(HLS_CONFIG);
-            this._hls = hls;
-
-            hls.on(Hls.Events.MANIFEST_PARSED, () => {
-                this._showLoading(false);
-                video.play().catch(() => this._syncPlayState(false));
-            });
-
-            // Auto-detect live stream from HLS manifest
-            hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
-                if (data.details && data.details.live && !this._isLive) {
-                    this._isLive = true;
-                    this._els.root.classList.add('vplayer--live');
-                    console.log('[VideoPlayer] HLS detected LIVE stream from manifest');
-                }
-            });
-
-            hls.on(Hls.Events.ERROR, (_event, data) => {
-                if (!data.fatal) return;
-
-                console.warn('[VideoPlayer] HLS fatal error:', data.type, data);
-
-                // Parsing errors (e.g. ISP redirect returning HTML) are NOT recoverable
-                const isParsingError = data.details && data.details.toLowerCase().includes('parsing');
-
-                if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !isParsingError && this._retryCount < MAX_RETRIES) {
-                    this._retryCount++;
-                    console.log(`[VideoPlayer] HLS network retry ${this._retryCount}/${MAX_RETRIES}`);
-                    hls.startLoad();
-                    return;
-                }
-
-                if (data.type === Hls.ErrorTypes.MEDIA_ERROR && this._retryCount < MAX_RETRIES) {
-                    this._retryCount++;
-                    console.log(`[VideoPlayer] HLS media recovery ${this._retryCount}/${MAX_RETRIES}`);
-                    hls.recoverMediaError();
-                    return;
-                }
-
-                // Unrecoverable
-                this._showLoading(false);
-                this._handleHlsError(data);
-            });
-
-            hls.loadSource(url);
-            hls.attachMedia(video);
-
-        } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-            // Native HLS (Safari / some WebOS builds)
-            video.src = url;
-            video.load();
-            video.play().catch(() => this._syncPlayState(false));
-
-        } else {
-            // Plain MP4 or other native format
-            video.src = url;
-            video.load();
-            video.play().catch(() => this._syncPlayState(false));
-        }
-    }
-
-    _destroyHls() {
-        if (this._hls) {
-            this._hls.destroy();
-            this._hls = null;
-        }
-    }
-
-    _handleHlsError(data) {
-        // Destroy HLS immediately to stop the event flood
-        this._destroyHls();
-        this._syncPlayState(false);
-        this._showLoading(false);
-
-        const msg = `Stream error (${data.type})`;
-        console.warn(`[VideoPlayer] HLS unrecoverable: ${msg}`);
-
-        this._els.errorText.textContent = msg;
-        this._els.errorWrap.classList.add('vplayer__error--active');
-        this._dispatchEvent('player:error', { message: msg });
+        video.src = url;
+        video.load();
+        video.play().catch(() => this._syncPlayState(false));
     }
 
     // ─── Key Handling (fullscreen only) ──────────────────────
