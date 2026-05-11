@@ -158,7 +158,6 @@ class HomePage {
     // ─── Key Handling ──────────────────────────────────────────
 
     _onKeyDown(e) {
-        console.log("Key pressed: " + e);
         const action = mapRemoteEvent(e);
         let nr, nc;
 
