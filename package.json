@@ -19,8 +19,5 @@
     },
     "devDependencies": {
         "vite": "^6.0.0"
-    },
-    "dependencies": {
-        "hls.js": "^1.6.15"
     }
 }
