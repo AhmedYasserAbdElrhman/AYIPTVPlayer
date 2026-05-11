@@ -311,6 +311,28 @@
     min-width: 0;
 }
 
+/* Fav indicator on channel card */
+.ch-card__fav {
+    width: 20px;
+    height: 20px;
+    color: rgba(255, 255, 255, 0.15);
+    flex-shrink: 0;
+}
+
+.ch-card__fav svg {
+    width: 20px;
+    height: 20px;
+}
+
+.ch-card--fav .ch-card__fav {
+    color: #e11d48;
+}
+
+.ch-card--fav .ch-card__fav svg {
+    fill: #e11d48;
+    stroke: #e11d48;
+}
+
 /* VirtualList row */
 .vlist__row {
     display: flex;
