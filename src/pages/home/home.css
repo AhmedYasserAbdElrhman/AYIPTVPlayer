@@ -469,23 +469,38 @@
 
 .recent-card__fav {
     position: absolute;
-    top: 10px;
-    right: 10px;
-    width: 30px;
-    height: 30px;
-    color: #ff4466;
-    display: none;
+    top: 8px;
+    right: 8px;
+    width: 32px;
+    height: 32px;
+    background: rgba(0, 0, 0, 0.6);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #888;
+    opacity: 0.35;
+    transition: opacity 80ms linear;
+    cursor: pointer;
 }
 
 .recent-card__fav svg {
-    width: 30px;
-    height: 30px;
-    fill: #ff4466;
-    stroke: none;
+    width: 18px;
+    height: 18px;
+}
+
+.recent-card.focused .recent-card__fav {
+    opacity: 1;
 }
 
 .recent-card--fav .recent-card__fav {
-    display: block;
+    opacity: 1;
+    color: #e11d48;
+}
+
+.recent-card--fav .recent-card__fav svg {
+    fill: #e11d48;
+    stroke: #e11d48;
 }
 
 /* ─── Bottom Bar ────────────────────────────────────────────── */
@@ -567,3 +582,33 @@
 .home-bottom__exp--warning .home-bottom__exp-icon { color: #ffaa44; }
 .home-bottom__exp--critical .home-bottom__exp-days { color: #ff4466; }
 .home-bottom__exp--critical .home-bottom__exp-icon { color: #ff4466; }
+
+/* ─── RED Button Hint ───────────────────────────────────────── */
+
+.home-bottom__hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 20px;
+    color: #6b6b80;
+    opacity: 0.5;
+}
+
+.home-bottom__hint.visible {
+    opacity: 1;
+}
+
+.home-bottom__hint-key {
+    padding: 4px 12px;
+    background: #e11d48;
+    border-radius: 8px;
+    color: white;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+}
+
+.home-bottom__hint svg {
+    flex-shrink: 0;
+    color: #e11d48;
+}

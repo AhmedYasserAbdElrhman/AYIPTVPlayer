@@ -1,10 +1,11 @@
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
-import { PAGES, EVENTS } from '../../config/AppConstants.js';
+import { EVENTS } from '../../config/AppConstants.js';
 import RecentCard from '../../components/RecentCard/RecentCard.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
+import FavouritesService from '../../services/FavouritesService.js';
 import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
@@ -43,7 +44,9 @@ class HomePage {
         this._focusCol = 0;
         this._rows = [];
         this._recentCards = [];
+        this._favouriteCards = [];
         this._prevFocused = null; // cache for perf
+        this._rowListWidth = 0;  // cached on first scroll
 
         // Data
         this._session = null;
@@ -76,6 +79,7 @@ class HomePage {
 
     destroy() {
         document.removeEventListener('keydown', this._keyHandler);
+        document.removeEventListener('fav:changed', this._favChangedHandler);
         if (this._clockTimer) clearInterval(this._clockTimer);
         if (this._container) this._container.innerHTML = '';
         this._rows = [];
@@ -108,6 +112,7 @@ class HomePage {
             expDate: this._container.querySelector('#bottom-exp-date'),
             expDays: this._container.querySelector('#bottom-exp-days'),
             expWrap: this._container.querySelector('#bottom-exp'),
+            redHint: this._container.querySelector('#red-hint'),
         };
     }
 
@@ -134,6 +139,14 @@ class HomePage {
 
     _bindEvents() {
         document.addEventListener('keydown', this._keyHandler);
+        this._favChangedHandler = (e) => {
+            this._favouriteItems = e.detail.list;
+            this._recentCards.forEach(card => {
+                card.classList.toggle('recent-card--fav', FavouritesService.has(card.dataset.itemId));
+            });
+            this._renderFavourites();
+        };
+        document.addEventListener('fav:changed', this._favChangedHandler);
 
         this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
         this._els.cardMovies.addEventListener('click', () => this._navigate('movies'));
@@ -145,6 +158,7 @@ class HomePage {
     // ─── Key Handling ──────────────────────────────────────────
 
     _onKeyDown(e) {
+        console.log("Key pressed: " + e);
         const action = mapRemoteEvent(e);
         let nr, nc;
 
@@ -201,6 +215,18 @@ class HomePage {
             return;
         }
 
+        if (action === RemoteActions.RED) {
+            e.preventDefault();
+            e.stopPropagation();
+            const focusedEl = this._rows[this._focusRow]?.[this._focusCol];
+            if (focusedEl?.dataset.itemId) {
+                const allItems = this._showFavourites ? this._favouriteItems : this._recentItems;
+                const item = allItems.find(i => i.id === focusedEl.dataset.itemId);
+                if (item) this._toggleFavourite(item);
+            }
+            return;
+        }
+
         // BACK: WebOS intercepted via WebOSBackHandler, no need to handle here
     }
 
@@ -223,12 +249,35 @@ class HomePage {
         target.classList.add('focused');
         this._prevFocused = target;
 
+        const prevRow = this._focusRow;
         this._focusRow = row;
         this._focusCol = col;
 
-        // Instant scroll for content row only
+        if (this._els.redHint && row !== prevRow) {
+            this._els.redHint.classList.toggle('visible', row === 2);
+        }
+
+        // Instant scroll for content row only — manual scrollLeft avoids reflow on WebOS
         if (row === 2 && col >= 0) {
-            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            this._scrollCard(target, col);
+        }
+    }
+
+    _scrollCard(card, col) {
+        const CARD_W = 260;
+        const GAP = 20;
+        const STEP = CARD_W + GAP;
+        const list = card.parentElement;
+        if (!list) return;
+        if (!this._rowListWidth) this._rowListWidth = list.clientWidth || 1776;
+        const cw = this._rowListWidth;
+        const cardStart = col * STEP;
+        const cardEnd = cardStart + CARD_W;
+        const sl = list.scrollLeft;
+        if (cardStart < sl) {
+            list.scrollLeft = cardStart > GAP ? cardStart - GAP : 0;
+        } else if (cardEnd > sl + cw) {
+            list.scrollLeft = cardEnd - cw + GAP;
         }
     }
 
@@ -361,11 +410,8 @@ class HomePage {
             return entry.toRecentCard(progress);
         });
 
-        // Favourites from localStorage
-        try {
-            const raw = localStorage.getItem('iptv_favourites');
-            this._favouriteItems = raw ? JSON.parse(raw) : [];
-        } catch { this._favouriteItems = []; }
+        // Favourites from service
+        this._favouriteItems = FavouritesService.getAll();
 
         this._renderFavourites();
         this._renderRecentItems();
@@ -422,9 +468,17 @@ class HomePage {
     }
 
     _createRecentCard(item) {
-        return RecentCard.create(item, {
-            onClick: (id) => this._openRecentItem(id),
-        });
+        return RecentCard.create(
+            { ...item, isFavourite: FavouritesService.has(item.id) },
+            {
+                onClick: (id) => this._openRecentItem(id),
+                onFavToggle: () => this._toggleFavourite(item),
+            }
+        );
+    }
+
+    _toggleFavourite(item) {
+        FavouritesService.toggle(item);
     }
 
     // ─── Navigation Events ─────────────────────────────────────
@@ -466,9 +520,8 @@ class HomePage {
     }
 
     setFavouriteItems(items) {
-        this._favouriteItems = items;
-        try { localStorage.setItem('iptv_favourites', JSON.stringify(items)); }
-        catch { /* ignore */ }
+        items.forEach(item => FavouritesService.add(item));
+        this._favouriteItems = FavouritesService.getAll();
         this._renderFavourites();
     }
 
