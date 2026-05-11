@@ -51,6 +51,8 @@ class PlayerPage {
         this._episodeIdx = 0;
         this._season = null;
         this._seriesName = '';
+        this._seriesId = '';
+        this._seriesThumbnail = '';
 
         // Watch history / progress tracking
         this._historyEntryId = null;  // series:{id} or movie:{id}
@@ -79,6 +81,8 @@ class PlayerPage {
             this._episodeIdx = streamInfo.episodeIdx || 0;
             this._season = streamInfo.season || '';
             this._seriesName = streamInfo.title || 'Series';
+            this._seriesId = streamInfo.seriesId || '';
+            this._seriesThumbnail = streamInfo.thumbnail || '';
         }
 
         // Record in watch history
@@ -245,10 +249,11 @@ class PlayerPage {
             subtitle: 'S' + this._season + ' · ' + epTitle,
             contentId: String(episode.id),
             contentType: 'episode',
-            seriesId: this._episodes[0]?.series_id ? String(this._episodes[0].series_id) : '',
+            seriesId: this._seriesId,
             seriesName: this._seriesName,
             season: this._season,
             episodeIdx: this._episodeIdx,
+            thumbnail: this._seriesThumbnail,
         });
 
         this._startProgressTracking();
