@@ -271,7 +271,27 @@ class MediaDetailsPage {
 
         // Check watch history for this series
         const seriesId = String(this._item.series_id || this._item.id);
-        const historyEntry = WatchHistoryService.getById('series:' + seriesId);
+        let historyEntry = WatchHistoryService.getById('series:' + seriesId);
+
+        // Fallback: if watch history entry is missing (trimmed by MAX_ENTRIES),
+        // reconstruct resume state from saved playback progress.
+        if (!historyEntry) {
+            const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
+            if (latest) {
+                // Key format: episode:{seriesId}:{season}:{contentId}
+                const parts = latest.key.split(':');
+                const season = parts[2];
+                const contentId = parts[3];
+                const epList = episodes[season] || [];
+                const epIdx = epList.findIndex(ep => String(ep.id) === contentId);
+                if (epIdx >= 0) {
+                    historyEntry = {
+                        season,
+                        episodeIdx: epIdx,
+                    };
+                }
+            }
+        }
 
         if (historyEntry && historyEntry.season != null) {
             // Auto-select the last watched season
