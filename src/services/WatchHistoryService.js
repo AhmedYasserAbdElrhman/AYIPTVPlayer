@@ -3,9 +3,13 @@
  *
  * localStorage key: 'iptv_watch_history'
  * Stores up to MAX_ENTRIES items sorted by lastWatchedAt DESC.
+ *
+ * Entries with saved playback progress are prioritized during truncation
+ * to prevent losing "Continue" state for partially watched content.
  */
 
 import WatchHistoryEntry from '../models/WatchHistoryEntry.js';
+import PlaybackProgressService from './PlaybackProgressService.js';
 
 const STORAGE_KEY = 'iptv_watch_history';
 const MAX_ENTRIES = 50;
@@ -53,7 +57,7 @@ class WatchHistoryService {
         }));
 
         if (history.length > MAX_ENTRIES) {
-            history.length = MAX_ENTRIES;
+            this._truncatePreservingProgress(history);
         }
 
         this._save(history);
@@ -95,6 +99,42 @@ class WatchHistoryService {
         const sB = Number(b.season) || 0;
         if (sA !== sB) return sA > sB;
         return (a.episodeIdx ?? 0) > (b.episodeIdx ?? 0);
+    }
+
+    /**
+     * Truncates history to MAX_ENTRIES, prioritizing entries with saved
+     * playback progress. Entries without progress are removed first (oldest first).
+     */
+    _truncatePreservingProgress(history) {
+        if (history.length <= MAX_ENTRIES) return;
+
+        const excess = history.length - MAX_ENTRIES;
+        const toRemove = [];
+
+        // First pass: collect entries WITHOUT playback progress (oldest first)
+        for (let i = history.length - 1; i >= 0 && toRemove.length < excess; i--) {
+            const entry = history[i];
+            const progressKey = entry.getProgressKey();
+            const hasProgress = PlaybackProgressService.get(progressKey);
+            if (!hasProgress) {
+                toRemove.push(i);
+            }
+        }
+
+        // Second pass: if still need to remove more, remove oldest WITH progress
+        if (toRemove.length < excess) {
+            for (let i = history.length - 1; i >= 0 && toRemove.length < excess; i--) {
+                if (!toRemove.includes(i)) {
+                    toRemove.push(i);
+                }
+            }
+        }
+
+        // Remove marked entries (from end to start to preserve indices)
+        toRemove.sort((a, b) => b - a);
+        for (const idx of toRemove) {
+            history.splice(idx, 1);
+        }
     }
 
     _load() {

@@ -90,6 +90,29 @@ class PlaybackProgressService {
         this.save(entryId, currentTime, duration);
     }
 
+    /**
+     * Returns the most recently updated progress entry
+     * whose key starts with the given prefix (e.g. "episode:{seriesId}:").
+     * No stale filter — used as fallback for reconstructing resume state.
+     * Returns { key, ...data } or null if none found.
+     */
+    getLatestByPrefix(prefix) {
+        const progress = this._load();
+        let best = null;
+        let bestKey = null;
+
+        for (const key of Object.keys(progress)) {
+            if (!key.startsWith(prefix)) continue;
+            const data = progress[key];
+            if (!best || data.updatedAt > best.updatedAt) {
+                best = data;
+                bestKey = key;
+            }
+        }
+
+        return best ? { key: bestKey, ...best } : null;
+    }
+
     // ─── Private ───────────────────────────────────────────────
 
     _load() {
