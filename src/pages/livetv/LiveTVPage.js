@@ -96,8 +96,9 @@ class LiveTVPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container) {
+    async mount(container, restoreState) {
         this._container = container;
+        this._restoreState = restoreState || null;
         await TemplateEngine.load('pages/livetv/livetv.html', this._container);
         this._container.tabIndex = -1;
         this._container.style.outline = 'none';
@@ -110,7 +111,7 @@ class LiveTVPage {
         // Player mounts inside the panel slot
         await this._player.mount(this._el.playerMount);
         this._loadData();
-        this._focusTo(2, 0);
+        if (!this._restoreState) this._focusTo(2, 0);
     }
 
     destroy() {
@@ -127,6 +128,68 @@ class LiveTVPage {
         this._byCat.clear();
         this._nameLC.clear();
         this._el = {};
+    }
+
+    getState() {
+        return {
+            activeCat: this._activeCat,
+            catIdx: this._catIdx,
+            chIdx: this._chIdx,
+            region: this._region,
+            catQ: this._catQ,
+            chQ: this._chQ,
+            playingId: this._playingId,
+            catScrollTop: this._el.catList ? this._el.catList.scrollTop : 0,
+            chScrollTop: this._el.chList ? this._el.chList.scrollTop : 0,
+        };
+    }
+
+    _applyRestoredState() {
+        const s = this._restoreState;
+        if (!s) return;
+        this._restoreState = null;
+
+        if (s.activeCat && s.activeCat !== ALL_CAT_ID) {
+            this._pickCat(String(s.activeCat));
+        }
+
+        if (s.catIdx != null) this._catIdx = s.catIdx;
+        if (s.catScrollTop && this._el.catList) {
+            this._el.catList.scrollTop = s.catScrollTop;
+        }
+
+        if (s.catQ) {
+            this._catQ = s.catQ;
+            this._el.catSearch.value = s.catQ;
+            this._filterCats();
+        }
+
+        if (s.chIdx != null) this._chIdx = s.chIdx;
+        if (s.chScrollTop && this._el.chList) {
+            this._el.chList.scrollTop = s.chScrollTop;
+        }
+
+        if (s.chQ) {
+            this._chQ = s.chQ;
+            this._el.chSearch.value = s.chQ;
+            this._filterCh();
+        }
+
+        if (s.playingId) {
+            const stream = this._viewStreams.find(
+                st => String(st.stream_id) === String(s.playingId)
+            );
+            if (stream) this._play(stream);
+        }
+
+        const region = s.region != null ? s.region : 2;
+        if (region === 4) {
+            this._focusTo(4, this._chIdx);
+        } else if (region === 2) {
+            this._focusTo(2, this._catIdx);
+        } else {
+            this._focusTo(region, 0);
+        }
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -276,6 +339,7 @@ class LiveTVPage {
             this._renderCats();
             this._renderCh();
             this._focusTo(2, 0);
+            this._applyRestoredState();
         } catch (e) {
             if (this._destroyed) return;
             console.error('[LiveTV]', e);
