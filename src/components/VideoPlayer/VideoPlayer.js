@@ -45,6 +45,7 @@ class VideoPlayer {
         // Retry state
         this._retryCount = 0;
         this._retryTimer = null;
+        this._savedTime = 0; // position to restore after retry
 
         // Loading debounce timer
         this._loadingTimer = null;
@@ -116,6 +117,7 @@ class VideoPlayer {
 
         this._currentInfo = info;
         this._retryCount = 0;
+        this._savedTime = 0;
         clearTimeout(this._retryTimer);
 
         // Reset previous state
@@ -495,6 +497,7 @@ class VideoPlayer {
             this._els.errorText.textContent = `${msg} — Retrying (${this._retryCount}/${MAX_RETRIES})…`;
             this._els.errorWrap.classList.add('vplayer__error--active');
 
+            this._savedTime = this._els.video?.currentTime || 0;
             this._retryTimer = setTimeout(() => {
                 if (!this._isMounted || !this._currentInfo) return;
                 this._els.errorWrap.classList.remove('vplayer__error--active');
@@ -555,6 +558,10 @@ class VideoPlayer {
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');
             this._els.timeTotal.textContent = this._formatTime(v.duration);
+            if (this._savedTime > 0) {
+                v.currentTime = this._savedTime;
+                this._savedTime = 0;
+            }
         } else {
             // Live stream — hide progress/time, show LIVE badge
             this._isLive = true;
