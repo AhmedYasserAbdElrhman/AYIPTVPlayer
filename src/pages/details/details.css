@@ -376,6 +376,38 @@
     border-color: #e11d48;
 }
 
+/* ── Reset Button ── */
+
+.details-reset {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 36px;
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 600;
+    color: #e11d48;
+    background: #1a1a26;
+    border: 3px solid rgba(225, 29, 72, 0.35);
+    border-radius: 14px;
+    cursor: pointer;
+    align-self: flex-start;
+    flex-shrink: 0;
+}
+
+.details-reset svg {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+}
+
+.details-reset.focused {
+    border-color: #e11d48;
+    color: #fff;
+    background: rgba(225, 29, 72, 0.2);
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.3);
+}
+
 /* ── Loading State ── */
 
 .details-loading {

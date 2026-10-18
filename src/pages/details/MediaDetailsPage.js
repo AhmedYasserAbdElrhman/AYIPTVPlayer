@@ -22,12 +22,14 @@ import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
+import PlaybackProgressService from '../../services/PlaybackProgressService.js';
 import FavouritesService from '../../services/FavouritesService.js';
 
 const SUPPORTED_EXT = new Set(['mp4', 'm3u8', 'ts', 'mkv', 'webm']);
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21"/></svg>';
 const FAV_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
+const RESET_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
 
 class MediaDetailsPage {
     static PAGE_ID = 'details';
@@ -51,6 +53,7 @@ class MediaDetailsPage {
         this._continueBtn = null;
         this._playSeriesBtn = null;
         this._favBtn = null;
+        this._resetBtn = null;
         this._favItem = null;
         this._resumeEpisodeIdx = null;
 
@@ -99,6 +102,7 @@ class MediaDetailsPage {
         this._playBtn = null;
         this._continueBtn = null;
         this._playSeriesBtn = null;
+        this._resetBtn = null;
         if (this._container) {
             this._container.textContent = '';
         }
@@ -211,12 +215,13 @@ class MediaDetailsPage {
         this._renderMeta(merged);
         this._renderPlot(merged.plot || merged.description || '');
 
-        // Play + fav buttons
+        // Play + fav + reset buttons
         this._el.actions.innerHTML =
             '<button class="details-play" id="details-play">' + PLAY_SVG + ' Play</button>';
         this._playBtn = this._el.actions.querySelector('#details-play');
         this._actionIdx = 0;
         this._renderFavBtn();
+        this._renderResetBtn();
 
         // Focus play button
         this._region = 1;
@@ -423,6 +428,7 @@ class MediaDetailsPage {
         this._continueBtn = this._el.actions.querySelector('#details-continue');
         this._actionIdx = 0;
         this._renderFavBtn();
+        this._renderResetBtn();
     }
 
     _playContinue() {
@@ -466,6 +472,7 @@ class MediaDetailsPage {
 
     _onActionClick(e) {
         if (e.target.closest('#details-fav')) return this._toggleFav();
+        if (e.target.closest('#details-reset')) return this._resetHistory();
         if (e.target.closest('#details-continue')) return this._playContinue();
         if (e.target.closest('#details-play-series')) return this._playFirstEpisode();
         if (e.target.closest('#details-play')) this._playMovie();
@@ -518,6 +525,45 @@ class MediaDetailsPage {
     _toggleFav() {
         if (!this._favItem) return;
         FavouritesService.toggle(this._favItem);
+    }
+
+    /* ═══════════════ RESET HISTORY ═══════════════ */
+
+    _getHistoryId() {
+        if (this._type === 'movie') {
+            return 'movie:' + (this._item.stream_id || this._item.id);
+        }
+        return 'series:' + (this._item.series_id || this._item.id);
+    }
+
+    _renderResetBtn() {
+        const historyId = this._getHistoryId();
+        if (!historyId) return;
+        if (!WatchHistoryService.getById(historyId)) return;
+        const btn = document.createElement('button');
+        btn.id = 'details-reset';
+        btn.className = 'details-reset';
+        btn.innerHTML = RESET_SVG + '<span>Reset Progress</span>';
+        this._el.actions.appendChild(btn);
+        this._resetBtn = btn;
+    }
+
+    _resetHistory() {
+        const historyId = this._getHistoryId();
+        WatchHistoryService.remove(historyId);
+        if (this._type === 'movie') {
+            PlaybackProgressService.clear(historyId);
+        }
+        this._continueBtn = null;
+        this._resetBtn = null;
+        if (this._type === 'movie') {
+            this._renderMovieDetails(this._info);
+        } else {
+            this._renderPlayButton();
+        }
+        this._actionIdx = 0;
+        this._region = 1;
+        this._setFocus();
     }
 
     /* ═══════════════ SHARED RENDERING ═══════════════ */
@@ -590,9 +636,11 @@ class MediaDetailsPage {
     }
 
     _navLeft() {
-        if (this._region === 1 && this._favBtn && this._actionIdx > 0) {
-            this._actionIdx = 0;
-            this._setFocus();
+        if (this._region === 1) {
+            if (this._actionIdx > 0) {
+                this._actionIdx--;
+                this._setFocus();
+            }
             return;
         }
         const sr = this._seasonsRegion;
@@ -606,9 +654,12 @@ class MediaDetailsPage {
     }
 
     _navRight() {
-        if (this._region === 1 && this._favBtn && this._actionIdx === 0) {
-            this._actionIdx = 1;
-            this._setFocus();
+        if (this._region === 1) {
+            const maxIdx = this._resetBtn ? 2 : (this._favBtn ? 1 : 0);
+            if (this._actionIdx < maxIdx) {
+                this._actionIdx++;
+                this._setFocus();
+            }
             return;
         }
         const sr = this._seasonsRegion;
@@ -626,7 +677,9 @@ class MediaDetailsPage {
         if (this._region === 0) {
             this._goBack();
         } else if (this._region === 1) {
-            if (this._actionIdx === 1) {
+            if (this._actionIdx === 2) {
+                this._resetHistory();
+            } else if (this._actionIdx === 1) {
                 this._toggleFav();
             } else if (this._type === 'movie') {
                 this._playMovie();
@@ -663,6 +716,7 @@ class MediaDetailsPage {
         if (this._continueBtn) this._continueBtn.classList.remove('focused');
         if (this._playSeriesBtn) this._playSeriesBtn.classList.remove('focused');
         if (this._favBtn) this._favBtn.classList.remove('focused');
+        if (this._resetBtn) this._resetBtn.classList.remove('focused');
         for (const btn of this._seasonBtns) btn.classList.remove('focused');
         for (const el of this._episodeEls) el.classList.remove('focused');
 
@@ -674,7 +728,9 @@ class MediaDetailsPage {
                 this._el.back.classList.add('focused');
                 break;
             case 1:
-                if (this._actionIdx === 1 && this._favBtn) {
+                if (this._actionIdx === 2 && this._resetBtn) {
+                    this._resetBtn.classList.add('focused');
+                } else if (this._actionIdx === 1 && this._favBtn) {
                     this._favBtn.classList.add('focused');
                 } else if (this._type === 'movie' && this._playBtn) {
                     this._playBtn.classList.add('focused');
