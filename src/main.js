@@ -25,12 +25,15 @@ import templates from 'virtual:templates';
 import WebOSBackHandler from './utils/WebOSBackHandler.js';
 import { PAGES, EVENTS, SELECTORS } from './config/AppConstants.js';
 import WatchHistoryService from './services/WatchHistoryService.js';
+import FavouritesService from './services/FavouritesService.js';
 import ImageCache from './utils/ImageCache.js';
 
 class App {
     constructor() {
         this._container = null;
         this._currentPage = null;
+        this._savedPageState = null;
+        this._savedPageId = null;
     }
 
     async init() {
@@ -90,24 +93,24 @@ class App {
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.HOME);
     }
 
-    async _showLiveTV(skipPush) {
+    async _showLiveTV(skipPush, restoreState) {
         this._destroyCurrent();
         this._currentPage = new LiveTVPage();
-        await this._currentPage.mount(this._container);
+        await this._currentPage.mount(this._container, restoreState);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
     }
 
-    async _showMovies(skipPush) {
+    async _showMovies(skipPush, restoreState) {
         this._destroyCurrent();
         this._currentPage = new MoviesPage();
-        await this._currentPage.mount(this._container);
+        await this._currentPage.mount(this._container, restoreState);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
 
-    async _showSeries(skipPush) {
+    async _showSeries(skipPush, restoreState) {
         this._destroyCurrent();
         this._currentPage = new SeriesPage();
-        await this._currentPage.mount(this._container);
+        await this._currentPage.mount(this._container, restoreState);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
 
@@ -143,6 +146,8 @@ class App {
         });
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
+            this._savedPageState = null;
+            this._savedPageId = null;
             const { target } = e.detail;
             if (target === PAGES.LIVETV) {
                 this._showLiveTV();
@@ -162,11 +167,17 @@ class App {
 
         // Listen for detail page requests
         this._container.addEventListener(EVENTS.SHOW_DETAILS, (e) => {
+            this._savedPageState = this._currentPage?.getState?.() || null;
+            this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
             this._showDetails(e.detail);
         });
 
         // Any page can request playback — navigate to PlayerPage
         this._container.addEventListener(EVENTS.PLAY_REQUEST, (e) => {
+            if (!this._savedPageState) {
+                this._savedPageState = this._currentPage?.getState?.() || null;
+                this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
+            }
             this._showPlayer(e.detail);
         });
 
@@ -199,15 +210,27 @@ class App {
                     case PAGES.HOME:
                         await this._showHome(XtreamAuth.getSession(), true);
                         break;
-                    case PAGES.LIVETV:
-                        this._showLiveTV(true);
+                    case PAGES.LIVETV: {
+                        const rsl = this._savedPageId === PAGES.LIVETV ? this._savedPageState : null;
+                        this._savedPageState = null;
+                        this._savedPageId = null;
+                        this._showLiveTV(true, rsl);
                         break;
-                    case PAGES.MOVIES:
-                        this._showMovies(true);
+                    }
+                    case PAGES.MOVIES: {
+                        const rsm = this._savedPageId === PAGES.MOVIES ? this._savedPageState : null;
+                        this._savedPageState = null;
+                        this._savedPageId = null;
+                        this._showMovies(true, rsm);
                         break;
-                    case PAGES.SERIES:
-                        this._showSeries(true);
+                    }
+                    case PAGES.SERIES: {
+                        const rss = this._savedPageId === PAGES.SERIES ? this._savedPageState : null;
+                        this._savedPageState = null;
+                        this._savedPageId = null;
+                        this._showSeries(true, rss);
                         break;
+                    }
                     case PAGES.DETAILS:
                         if (state.itemInfo) {
                             this._showDetails(state.itemInfo, true);
@@ -240,42 +263,68 @@ class App {
 
     _openHistoryItem(itemId) {
         const entry = WatchHistoryService.getById(itemId);
-        if (!entry) {
-            console.warn('[App] History entry not found:', itemId);
+        if (entry) {
+            if (entry.contentType === 'live') {
+                this._showPlayer({
+                    url: entry.url,
+                    title: entry.name,
+                    subtitle: 'Live',
+                    contentId: entry.contentId,
+                    contentType: 'live',
+                    thumbnail: entry.thumbnail,
+                });
+            } else if (entry.contentType === 'episode' && entry.seriesId) {
+                this._showDetails({
+                    item: {
+                        series_id: entry.seriesId,
+                        id: entry.seriesId,
+                        name: entry.seriesName || entry.name,
+                        cover: entry.thumbnail || '',
+                    },
+                    type: 'series',
+                });
+            } else {
+                this._showPlayer({
+                    url: entry.url,
+                    title: entry.name,
+                    subtitle: entry.meta,
+                    contentId: entry.contentId,
+                    contentType: entry.contentType,
+                    thumbnail: entry.thumbnail,
+                });
+            }
             return;
         }
 
-        if (entry.contentType === 'live') {
-            this._showPlayer({
-                url: entry.url,
-                title: entry.name,
-                subtitle: 'Live',
-                contentId: entry.contentId,
-                contentType: 'live',
-                thumbnail: entry.thumbnail,
-            });
-        } else if (entry.contentType === 'episode' && entry.seriesId) {
-            // Episode — navigate to series details page so user gets
-            // season/episode browser and next/prev in the player.
-            // Details page looks up history internally for continue button.
+        const favs = FavouritesService.getAll();
+        const fav = favs.find(f => f.id === itemId);
+        if (!fav) {
+            console.warn('[App] Item not found:', itemId);
+            return;
+        }
+
+        const sep = fav.id.indexOf(':');
+        const numericId = sep >= 0 ? fav.id.substring(sep + 1) : fav.id;
+
+        if (fav.type === 'series') {
             this._showDetails({
                 item: {
-                    series_id: entry.seriesId,
-                    id: entry.seriesId,
-                    name: entry.seriesName || entry.name,
-                    cover: entry.thumbnail || '',
+                    series_id: numericId,
+                    id: numericId,
+                    name: fav.name,
+                    cover: fav.thumbnail || '',
                 },
                 type: 'series',
             });
-        } else {
-            // Movie — play directly with stored metadata
-            this._showPlayer({
-                url: entry.url,
-                title: entry.name,
-                subtitle: entry.meta,
-                contentId: entry.contentId,
-                contentType: entry.contentType,
-                thumbnail: entry.thumbnail,
+        } else if (fav.type === 'movie') {
+            this._showDetails({
+                item: {
+                    stream_id: numericId,
+                    id: numericId,
+                    name: fav.name,
+                    cover: fav.thumbnail || '',
+                },
+                type: 'movie',
             });
         }
     }

@@ -31,6 +31,8 @@ const ALL_CATEGORIES_ID = '__all__';
 const SEARCH_DELAY = 200;
 
 class SeriesPage {
+    static PAGE_ID = 'series';
+
     constructor() {
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
@@ -89,8 +91,9 @@ class SeriesPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container) {
+    async mount(container, restoreState) {
         this._container = container;
+        this._restoreState = restoreState || null;
         await TemplateEngine.load('pages/series/series.html', this._container);
         this._container.tabIndex = -1;
         this._container.style.outline = 'none';
@@ -102,7 +105,7 @@ class SeriesPage {
 
         this._showLoading(true);
         this._loadData();
-        this._setFocus(2, 0);
+        if (!this._restoreState) this._setFocus(2, 0);
     }
 
     destroy() {
@@ -118,6 +121,56 @@ class SeriesPage {
         this._nameLC.clear();
         this._els = {};
         this._container = null;
+    }
+
+    getState() {
+        return {
+            activeCatId: this._activeCatId,
+            sidebarIdx: this._sidebarIdx,
+            gridRow: this._gridRow,
+            gridCol: this._gridCol,
+            searchQ: this._searchQ,
+            region: this._region,
+            scrollTop: this._els.contentGrid ? this._els.contentGrid.scrollTop : 0,
+            catScrollTop: this._els.categoryList ? this._els.categoryList.scrollTop : 0,
+        };
+    }
+
+    _applyRestoredState() {
+        const s = this._restoreState;
+        if (!s) return;
+        this._restoreState = null;
+
+        if (s.activeCatId && s.activeCatId !== ALL_CATEGORIES_ID) {
+            this._selectCategory(String(s.activeCatId));
+        }
+
+        if (s.sidebarIdx != null) this._sidebarIdx = s.sidebarIdx;
+        if (s.catScrollTop && this._els.categoryList) {
+            this._els.categoryList.scrollTop = s.catScrollTop;
+        }
+
+        if (s.searchQ) {
+            this._searchQ = s.searchQ;
+            if (this._els.search) this._els.search.value = s.searchQ;
+            this._filterItems();
+        }
+
+        if (s.gridRow != null) this._gridRow = s.gridRow;
+        if (s.gridCol != null) this._gridCol = s.gridCol;
+
+        if (s.scrollTop && this._els.contentGrid) {
+            this._els.contentGrid.scrollTop = s.scrollTop;
+        }
+
+        const region = s.region != null ? s.region : 2;
+        if (region === 3) {
+            this._setFocus(3);
+        } else if (region === 2) {
+            this._setFocus(2, this._sidebarIdx);
+        } else {
+            this._setFocus(region, 0);
+        }
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -195,6 +248,7 @@ class SeriesPage {
             this._renderCategories();
             this._renderGrid();
             this._showLoading(false);
+            this._applyRestoredState();
         } catch (err) {
             if (this._isDestroyed) return;
             console.error('[Series] Load failed:', err);
