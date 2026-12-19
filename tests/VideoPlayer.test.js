@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import VideoPlayer from '../src/components/VideoPlayer/VideoPlayer.js';
+
+const episode = 'https://example.invalid/episode.mkv?token=demo';
+
+function setup(t) {
+    const player = new VideoPlayer();
+    const loads = [];
+    const timers = new Map();
+    t.mock.method(globalThis, 'setTimeout', (fn, delay) => {
+        timers.set(fn, delay);
+        return fn;
+    });
+    t.mock.method(globalThis, 'clearTimeout', id => timers.delete(id));
+    const video = Object.assign(new EventTarget(), {
+        currentTime: 714, duration: 2360, readyState: 4, error: null,
+        buffered: { length: 1, start: () => 701, end: () => 740 },
+        load() {
+            loads.push(this.src);
+            this.currentTime = 0;
+            this.error = null;
+        },
+        play: async () => {},
+        pause() {},
+    });
+    const el = { classList: { remove() {}, add() {}, toggle() {} }, style: {} };
+    player._els = { video, root: el, errorWrap: el, errorText: {}, timeTotal: {}, progressFill: el, timeCurrent: {} };
+    player._isMounted = true;
+    player._currentInfo = { url: episode };
+    t.mock.method(player, '_isWebOSVod', () => true);
+    player._bindVideoEvents();
+    function fail(code) {
+        video.error = { code };
+        video.dispatchEvent(new Event('error'));
+    }
+    function retry() {
+        assert.deepEqual([...timers.values()], [2000]);
+        const [callback] = timers.keys();
+        timers.delete(callback);
+        callback();
+        video.dispatchEvent(new Event('loadedmetadata'));
+    }
+    return { player, video, loads, timers, fail, retry };
+}
+
+test('remote and Continue use native seeking even outside the buffer', t => {
+    const { player, video, loads, timers } = setup(t);
+    player._seek(-30);
+    assert.equal(video.currentTime, 684);
+    player._seek(10);
+    assert.equal(video.currentTime, 694);
+    player.seekTo(100);
+    assert.equal(video.currentTime, 100);
+    player._seek(-200);
+    assert.equal(video.currentTime, 0);
+    assert.deepEqual(loads, []);
+    assert.equal(timers.size, 0);
+});
+
+test('webOS retries a source failure at startup and during playback', t => {
+    const { player, video, loads, fail, retry } = setup(t);
+    video.currentTime = 0;
+    video.readyState = 0;
+    fail(4);
+    assert.doesNotMatch(player._els.errorText.textContent, /not supported/i);
+    retry();
+    video.readyState = 4;
+    video.dispatchEvent(new Event('playing'));
+    video.currentTime = 120;
+    video.readyState = 2; // Already decoded some video before the source error.
+    fail(4);
+    retry();
+    assert.equal(video.currentTime, 120);
+    assert.deepEqual(loads, [episode, episode]);
+});
+
+for (const code of [2, 4]) {
+    test('seek failure ' + code + ' retries the original URL and restores the target', t => {
+        const { player, video, loads, fail, retry } = setup(t);
+        player.seekTo(654);
+        video.currentTime = 0; // The decoder lost its position on error.
+        fail(code);
+        retry();
+        assert.deepEqual(loads, [episode]);
+        assert.equal(video.currentTime, 654);
+    });
+}
+
+test('metadata alone does not reset the retry budget, then OK retries manually', t => {
+    const { player, video, loads, timers, fail, retry } = setup(t);
+    video.readyState = 0;
+    for (let i = 0; i < 2; i++) {
+        fail(4);
+        retry();
+    }
+    fail(4);
+    assert.equal(timers.size, 0);
+    assert.match(player._els.errorText.textContent, /OK to retry/);
+    player._onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(loads, [episode, episode, episode]);
+});
+
+test('a recovered stream cancels its scheduled retry without blocking later errors', t => {
+    const { video, timers, fail, retry } = setup(t);
+    fail(4);
+    video.error = null;
+    video.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(timers.size, 0);
+    video.dispatchEvent(new Event('playing'));
+    fail(2);
+    retry();
+});
+
+test('a failed seek cannot save an unconfirmed position as watched', t => {
+    const { player, video, timers, fail } = setup(t);
+    player.seekTo(2340);
+    video.seeking = true;
+    assert.notEqual(player.getCurrentTime(), 2340);
+    fail(3);
+    video.seeking = false;
+    assert.notEqual(player.getCurrentTime(), 2340);
+    assert.equal(timers.size, 0);
+});
+
+test('live playback ignores seek and keeps its normal unsupported-source handling', t => {
+    const { player, video, loads, timers, fail } = setup(t);
+    player._isLive = true;
+    player._isWebOSVod.mock.restore();
+    player.seekTo(654);
+    fail(4);
+    assert.equal(video.currentTime, 714);
+    assert.deepEqual(loads, []);
+    assert.equal(timers.size, 0);
+});

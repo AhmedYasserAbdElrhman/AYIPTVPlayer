@@ -74,6 +74,7 @@ class PlayerPage {
 
         const root = this._container.querySelector('#player-page');
         await this._player.mount(root);
+        this._rootEl = root;
 
         // Store episode list for next/prev navigation
         if (streamInfo?.episodes?.length) {
@@ -87,6 +88,7 @@ class PlayerPage {
 
         // Record in watch history
         this._recordHistory(streamInfo);
+        this._showResumeAlertIfNeeded();
 
         if (streamInfo) {
             this._player.load({
@@ -94,18 +96,16 @@ class PlayerPage {
                 title: streamInfo.title || '',
                 subtitle: streamInfo.subtitle || '',
                 mode: 'fullscreen',
+                live: streamInfo.contentType === 'live',
                 episodes: !!streamInfo?.episodes?.length,
             });
         }
 
         // Listen for VideoPlayer events
-        this._rootEl = root;
         root.addEventListener('player:back', this._backHandler);
         root.addEventListener('player:channel-up', this._channelUpHandler);
         root.addEventListener('player:channel-down', this._channelDownHandler);
 
-        // Non-blocking: show resume alert + start progress tracking
-        this._showResumeAlertIfNeeded();
         this._startProgressTracking();
     }
 
@@ -138,43 +138,20 @@ class PlayerPage {
 
     // ─── Resume Alert ─────────────────────────────────────────
 
-    async _showResumeAlertIfNeeded() {
-        if (!this._progressKey) return;
-        // No resume for live content
-        if (this._progressKey.startsWith('live:')) return;
-
-        // Wait for video metadata so seek works
-        await this._waitForDuration();
-        if (this._isDestroyed) return;
-
-        const progress = PlaybackProgressService.get(this._progressKey);
+    _showResumeAlertIfNeeded() {
+        const key = this._progressKey;
+        if (!key || key.startsWith('live:')) return;
+        const progress = PlaybackProgressService.get(key);
         if (!progress || progress.currentTime < 10) return;
 
-        const shouldResume = await this._resumeAlert.show(this._rootEl, progress.currentTime);
-        if (this._isDestroyed) return;
-
-        if (shouldResume) {
-            this._seekTo(progress.currentTime);
-        }
-    }
-
-    _waitForDuration(timeout = 5000) {
-        return new Promise((resolve) => {
-            const start = Date.now();
-            const check = () => {
-                if (this._isDestroyed) { resolve(); return; }
-                const d = this._player.getDuration();
-                if (d && isFinite(d)) { resolve(); return; }
-                if (Date.now() - start > timeout) { resolve(); return; }
-                setTimeout(check, 200);
-            };
-            check();
-        });
-    }
-
-    _seekTo(seconds) {
-        const video = this._player._els?.video;
-        if (video) video.currentTime = seconds;
+        // canplay does not bubble. Capture it once, even if startup takes several retries.
+        this._rootEl.addEventListener('canplay', async () => {
+            if (this._isDestroyed || key !== this._progressKey) return;
+            const resume = await this._resumeAlert.show(this._rootEl, progress.currentTime);
+            if (resume && !this._isDestroyed && key === this._progressKey) {
+                this._player.seekTo(progress.currentTime);
+            }
+        }, { capture: true, once: true });
     }
 
     // ─── Progress Tracking ────────────────────────────────────
