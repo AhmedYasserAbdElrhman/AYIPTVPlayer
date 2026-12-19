@@ -27,6 +27,7 @@ import { PAGES, EVENTS, SELECTORS } from './config/AppConstants.js';
 import WatchHistoryService from './services/WatchHistoryService.js';
 import FavouritesService from './services/FavouritesService.js';
 import ImageCache from './utils/ImageCache.js';
+import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
 
 class App {
     constructor() {
@@ -75,6 +76,11 @@ class App {
         }
 
         await this._splash.dismiss();
+
+        // Background new-episode check — never blocks UI
+        if (session) {
+            EpisodeCheckTask.run().catch(() => {});
+        }
     }
 
     // ─── Page navigation ─────────────────────────────────────────
