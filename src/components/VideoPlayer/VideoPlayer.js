@@ -209,7 +209,9 @@ class VideoPlayer {
     }
 
     getCurrentTime() {
-        return this._els.video?.currentTime || 0;
+        const video = this._els.video;
+        // Skip progress saves while the native player reports an unconfirmed position.
+        return !video || video.seeking || video.error ? 0 : video.currentTime;
     }
 
     getDuration() {
@@ -467,9 +469,17 @@ class VideoPlayer {
     }
 
     _seek(seconds) {
-        const v = this._els.video;
-        if (!v.duration || !isFinite(v.duration)) return;
-        v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds));
+        this.seekTo(this._els.video.currentTime + seconds);
+    }
+
+    seekTo(seconds) {
+        const video = this._els.video;
+        if (!video || this._isLive || this._retryTimer !== null || !Number.isFinite(seconds)) return;
+        if (!video.duration || !Number.isFinite(video.duration)) return;
+
+        // Keep the target for a normal retry if the decoder loses its position on error.
+        this._savedTime = Math.max(0, Math.min(video.duration, seconds));
+        video.currentTime = this._savedTime;
     }
 
     _syncPlayState(playing) {
@@ -597,9 +607,7 @@ class VideoPlayer {
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');
             this._els.timeTotal.textContent = this._formatTime(v.duration);
-            if (this._savedTime > 0) {
-                v.currentTime = this._savedTime;
-            }
+            if (this._savedTime > 0) this.seekTo(this._savedTime);
         } else {
             // Live stream — hide progress/time, show LIVE badge
             this._isLive = true;
