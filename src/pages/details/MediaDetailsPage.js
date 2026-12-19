@@ -24,12 +24,14 @@ import TemplateEngine from '../../utils/templateEngine.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
 import FavouritesService from '../../services/FavouritesService.js';
+import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
 
 const SUPPORTED_EXT = new Set(['mp4', 'm3u8', 'ts', 'mkv', 'webm']);
 
 const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21"/></svg>';
 const FAV_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
 const RESET_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>';
+const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 
 class MediaDetailsPage {
     static PAGE_ID = 'details';
@@ -56,6 +58,9 @@ class MediaDetailsPage {
         this._resetBtn = null;
         this._favItem = null;
         this._resumeEpisodeIdx = null;
+        this._notifyBtn = null;
+        this._canSubscribe = false;
+        this._watchPosition = null;   // { season, episodeIdx } or null — history or progress fallback
 
         // Focus
         this._region = 0;       // 0=back, 1=play/seasons, 2=episodes
@@ -103,6 +108,7 @@ class MediaDetailsPage {
         this._continueBtn = null;
         this._playSeriesBtn = null;
         this._resetBtn = null;
+        this._notifyBtn = null;
         if (this._container) {
             this._container.textContent = '';
         }
@@ -271,27 +277,8 @@ class MediaDetailsPage {
 
         // Check watch history for this series
         const seriesId = String(this._item.series_id || this._item.id);
-        let historyEntry = WatchHistoryService.getById('series:' + seriesId);
-
-        // Fallback: if watch history entry is missing (trimmed by MAX_ENTRIES),
-        // reconstruct resume state from saved playback progress.
-        if (!historyEntry) {
-            const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
-            if (latest) {
-                // Key format: episode:{seriesId}:{season}:{contentId}
-                const parts = latest.key.split(':');
-                const season = parts[2];
-                const contentId = parts[3];
-                const epList = episodes[season] || [];
-                const epIdx = epList.findIndex(ep => String(ep.id) === contentId);
-                if (epIdx >= 0) {
-                    historyEntry = {
-                        season,
-                        episodeIdx: epIdx,
-                    };
-                }
-            }
-        }
+        const historyEntry = this._resolveWatchPosition(seriesId, episodes);
+        this._watchPosition = historyEntry;
 
         if (historyEntry && historyEntry.season != null) {
             // Auto-select the last watched season
@@ -424,6 +411,7 @@ class MediaDetailsPage {
         this._playSeriesBtn = this._el.actions.querySelector('#details-play-series');
         this._actionIdx = 0;
         this._renderFavBtn();
+        this._renderNotifyBtn();
     }
 
     _playFirstEpisode() {
@@ -449,6 +437,7 @@ class MediaDetailsPage {
         this._actionIdx = 0;
         this._renderFavBtn();
         this._renderResetBtn();
+        this._renderNotifyBtn();
     }
 
     _playContinue() {
@@ -491,6 +480,7 @@ class MediaDetailsPage {
     /* ═══════════════ DELEGATED CLICK HANDLERS ═══════════════ */
 
     _onActionClick(e) {
+        if (e.target.closest('#details-notify')) return this._toggleNotify();
         if (e.target.closest('#details-fav')) return this._toggleFav();
         if (e.target.closest('#details-reset')) return this._resetHistory();
         if (e.target.closest('#details-continue')) return this._playContinue();
@@ -586,6 +576,97 @@ class MediaDetailsPage {
         this._setFocus();
     }
 
+    /* ═══════════════ EPISODE NOTIFICATIONS ═══════════════ */
+
+    /**
+     * Resolves the user's furthest-watched position for a series.
+     * History first; falls back to playback progress (history is trimmed at MAX_ENTRIES).
+     * Returns { season, episodeIdx } or null.
+     */
+    _resolveWatchPosition(seriesId, episodes) {
+        let entry = WatchHistoryService.getById('series:' + seriesId);
+
+        if (!entry) {
+            const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
+            if (latest) {
+                // Key format: episode:{seriesId}:{season}:{contentId}
+                const parts = latest.key.split(':');
+                const season = parts[2];
+                const contentId = parts[3];
+                const epList = episodes[season] || [];
+                const epIdx = epList.findIndex(ep => String(ep.id) === contentId);
+                if (epIdx >= 0) {
+                    entry = { season, episodeIdx: epIdx };
+                }
+            }
+        }
+
+        return entry && entry.season != null
+            ? { season: String(entry.season), episodeIdx: Number(entry.episodeIdx) || 0 }
+            : null;
+    }
+
+    _renderNotifyBtn() {
+        if (this._type !== 'series') return;
+        const seriesId = String(this._item.series_id || this._item.id);
+        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
+        this._canSubscribe = !!this._watchPosition;
+
+        const btn = document.createElement('button');
+        btn.id = 'details-notify';
+        let cls = 'details-notify';
+        if (subscribed) cls += ' details-notify--active';
+        if (!this._canSubscribe) cls += ' details-notify--disabled';
+        btn.className = cls;
+        btn.innerHTML = BELL_SVG + '<span>' + (subscribed ? 'Following' : 'Notify me') + '</span>';
+        if (!this._canSubscribe) {
+            btn.title = 'Watch an episode to subscribe';
+        }
+        this._el.actions.appendChild(btn);
+        this._notifyBtn = btn;
+    }
+
+    _toggleNotify() {
+        if (this._type !== 'series' || !this._canSubscribe || !this._notifyBtn) return;
+        const seriesId = String(this._item.series_id || this._item.id);
+
+        if (EpisodeNotificationsService.isSubscribed(seriesId)) {
+            EpisodeNotificationsService.unsubscribe(seriesId);
+        } else {
+            // Baseline = episodes up to and including the last-watched one.
+            // Anything after that position (existing or future) counts as "new".
+            const episodes = this._info?.episodes || {};
+            const pos = this._watchPosition;
+            const baselineIds = [];
+            for (const seasonKey of Object.keys(episodes)) {
+                const seasonNum = Number(seasonKey);
+                const list = episodes[seasonKey] || [];
+                for (let i = 0; i < list.length; i++) {
+                    if (pos) {
+                        const posSeason = Number(pos.season);
+                        if (seasonNum > posSeason || (seasonNum === posSeason && i > pos.episodeIdx)) {
+                            continue;
+                        }
+                    }
+                    baselineIds.push(String(list[i].id));
+                }
+            }
+            EpisodeNotificationsService.subscribe({
+                id: seriesId,
+                name: this._item?.name || this._info?.info?.name || 'Series',
+                cover: this._item?.cover || this._info?.info?.cover || '',
+            }, baselineIds);
+            console.log('[Notify] SUBSCRIBE', seriesId, 'watchPos:', pos, 'baseline size:', baselineIds.length,
+                'total episodes:', Object.values(episodes).reduce((n, l) => n + (l?.length || 0), 0));
+        }
+
+        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
+        console.log('[Notify] toggle done, subscribed =', subscribed, 'canSubscribe =', this._canSubscribe);
+        this._notifyBtn.classList.toggle('details-notify--active', subscribed);
+        const span = this._notifyBtn.querySelector('span');
+        if (span) span.textContent = subscribed ? 'Following' : 'Notify me';
+    }
+
     /* ═══════════════ SHARED RENDERING ═══════════════ */
 
     _renderMeta(info) {
@@ -675,9 +756,17 @@ class MediaDetailsPage {
 
     _navRight() {
         if (this._region === 1) {
-            const maxIdx = this._resetBtn ? 2 : (this._favBtn ? 1 : 0);
-            if (this._actionIdx < maxIdx) {
-                this._actionIdx++;
+            const maxIdx = this._notifyBtn ? 3 : (this._resetBtn ? 2 : (this._favBtn ? 1 : 0));
+            let next = this._actionIdx + 1;
+            while (next <= maxIdx) {
+                const hasBtn = next === 3 ? !!this._notifyBtn
+                    : next === 2 ? !!this._resetBtn
+                    : !!this._favBtn;
+                if (hasBtn) break;
+                next++;
+            }
+            if (next <= maxIdx) {
+                this._actionIdx = next;
                 this._setFocus();
             }
             return;
@@ -697,7 +786,9 @@ class MediaDetailsPage {
         if (this._region === 0) {
             this._goBack();
         } else if (this._region === 1) {
-            if (this._actionIdx === 2) {
+            if (this._actionIdx === 3 && this._notifyBtn) {
+                this._toggleNotify();
+            } else if (this._actionIdx === 2 && this._resetBtn) {
                 this._resetHistory();
             } else if (this._actionIdx === 1) {
                 this._toggleFav();
@@ -737,6 +828,7 @@ class MediaDetailsPage {
         if (this._playSeriesBtn) this._playSeriesBtn.classList.remove('focused');
         if (this._favBtn) this._favBtn.classList.remove('focused');
         if (this._resetBtn) this._resetBtn.classList.remove('focused');
+        if (this._notifyBtn) this._notifyBtn.classList.remove('focused');
         for (const btn of this._seasonBtns) btn.classList.remove('focused');
         for (const el of this._episodeEls) el.classList.remove('focused');
 
@@ -748,7 +840,9 @@ class MediaDetailsPage {
                 this._el.back.classList.add('focused');
                 break;
             case 1:
-                if (this._actionIdx === 2 && this._resetBtn) {
+                if (this._actionIdx === 3 && this._notifyBtn) {
+                    this._notifyBtn.classList.add('focused');
+                } else if (this._actionIdx === 2 && this._resetBtn) {
                     this._resetBtn.classList.add('focused');
                 } else if (this._actionIdx === 1 && this._favBtn) {
                     this._favBtn.classList.add('focused');

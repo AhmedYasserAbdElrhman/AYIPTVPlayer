@@ -9,6 +9,7 @@ import FavouritesService from '../../services/FavouritesService.js';
 import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
+import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
 
 /**
  * Home page controller — Smart TV remote optimised.
@@ -24,7 +25,8 @@ import SeriesService from '../../api/SeriesService.js';
  *  Row 0 → category cards (Live TV, Movies, Series)
  *  Row 1 → tab buttons (Last Watched, Favourites)
  *  Row 2 → content cards (whichever tab is active)
- *  Row 3 → settings, logout
+ *  Row 3 → new episodes (hidden when empty)
+ *  Row 4 → settings, logout
  *  ArrowDown / ArrowUp → move between rows (empty rows are skipped)
  *  ArrowLeft / ArrowRight → move within row
  *  Enter/OK → activate focused element
@@ -45,6 +47,8 @@ class HomePage {
         this._rows = [];
         this._recentCards = [];
         this._favouriteCards = [];
+        this._newEpisodeCards = [];
+        this._newEpisodeItems = [];
         this._prevFocused = null; // cache for perf
         this._rowListWidth = 0;  // cached on first scroll
 
@@ -72,6 +76,7 @@ class HomePage {
         this._startClock();
         this._populateExpiration();
         this._loadRecentItems();
+        this._renderNewEpisodes();
         this._loadCounts();
 
         this._setFocus(0, 0);
@@ -80,10 +85,12 @@ class HomePage {
     destroy() {
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
+        document.removeEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
         if (this._clockTimer) clearInterval(this._clockTimer);
         if (this._container) this._container.innerHTML = '';
         this._rows = [];
         this._recentCards = [];
+        this._newEpisodeCards = [];
         this._prevFocused = null;
         this._els = {};
         this._container = null;
@@ -113,6 +120,8 @@ class HomePage {
             expDays: this._container.querySelector('#bottom-exp-days'),
             expWrap: this._container.querySelector('#bottom-exp'),
             redHint: this._container.querySelector('#red-hint'),
+            newEpisodesSection: this._container.querySelector('#row-new-episodes'),
+            newEpisodesList: this._container.querySelector('#new-episodes-list'),
         };
     }
 
@@ -123,6 +132,7 @@ class HomePage {
             [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
             [this._els.tabRecent, this._els.tabFavourites],
             [], // Row 2: content cards (recent or favourites)
+            [], // Row 3: new episodes (hidden when empty)
             [this._els.btnSettings, this._els.btnLogout],
         ];
     }
@@ -147,6 +157,9 @@ class HomePage {
             this._renderFavourites();
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
+
+        this._episodesNewHandler = () => this._renderNewEpisodes();
+        document.addEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
 
         this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
         this._els.cardMovies.addEventListener('click', () => this._navigate('movies'));
@@ -257,21 +270,21 @@ class HomePage {
         }
 
         // Instant scroll for content row only — manual scrollLeft avoids reflow on WebOS
-        if (row === 2 && col >= 0) {
+        if ((row === 2 || row === 3) && col >= 0) {
             this._scrollCard(target, col);
         }
     }
 
     _scrollCard(card, col) {
-        const CARD_W = 260;
         const GAP = 20;
-        const STEP = CARD_W + GAP;
+        const cardWidth = card.offsetWidth || 260;
+        const STEP = cardWidth + GAP;
         const list = card.parentElement;
         if (!list) return;
         if (!this._rowListWidth) this._rowListWidth = list.clientWidth || 1776;
         const cw = this._rowListWidth;
         const cardStart = col * STEP;
-        const cardEnd = cardStart + CARD_W;
+        const cardEnd = cardStart + cardWidth;
         const sl = list.scrollLeft;
         if (cardStart < sl) {
             list.scrollLeft = cardStart > GAP ? cardStart - GAP : 0;
@@ -301,6 +314,10 @@ class HomePage {
         }
 
         // Content card
+        if (focused.dataset.newSeriesId) {
+            this._openNewSeries(focused.dataset.newSeriesId);
+            return;
+        }
         if (focused.dataset.itemId) {
             this._openRecentItem(focused.dataset.itemId);
         }
@@ -458,6 +475,103 @@ class HomePage {
             });
         }
         this._rebuildContentRow();
+    }
+
+    // ─── New Episodes ──────────────────────────────────────────
+
+    _hasCaughtUp(result) {
+        const episodeId = String(result.episodeId);
+        const history = WatchHistoryService.getById('series:' + result.seriesId);
+        if (history?.contentId) {
+            const caught = String(history.contentId) === episodeId;
+            console.log('[CaughtUp]', result.seriesId, 'history contentId:', history.contentId,
+                '| result episodeId:', result.episodeId, '→ caught:', caught);
+            return caught;
+        }
+        // History trimmed (MAX_ENTRIES) — fall back to playback progress.
+        const latest = PlaybackProgressService.getLatestByPrefix('episode:' + result.seriesId + ':');
+        if (!latest?.key) {
+            console.log('[CaughtUp]', result.seriesId, 'NO history/progress → show');
+            return false;
+        }
+        const contentId = latest.key.split(':')[3];
+        const caught = String(contentId) === episodeId;
+        console.log('[CaughtUp]', result.seriesId, 'progress contentId:', contentId,
+            '| result episodeId:', result.episodeId, '→ caught:', caught);
+        return caught;
+    }
+
+    _renderNewEpisodes() {
+        const section = this._els.newEpisodesSection;
+        const list = this._els.newEpisodesList;
+        if (!section || !list) return;
+
+        const raw = EpisodeNotificationsService.getNewEpisodes();
+        const results = raw.filter(r => !this._hasCaughtUp(r));
+        console.log('[Home] newEpisodes raw:', raw.map(r => `${r.seriesId}→S${r.season}E${r.episodeNum}`),
+            '| after caught-up filter:', results.length,
+            raw.filter(r => this._hasCaughtUp(r)).map(r => `${r.seriesId} (caught up)`));
+
+        const same = results.length === this._newEpisodeItems.length &&
+            results.every((r, i) =>
+                r.seriesId === this._newEpisodeItems[i].seriesId &&
+                r.episodeId === this._newEpisodeItems[i].episodeId);
+        if (same) { console.log('[Home] same results as before, skip render'); return; }
+
+        this._newEpisodeCards.forEach(c => c.remove());
+        this._newEpisodeCards = [];
+        this._newEpisodeItems = results;
+
+        if (!results.length) {
+            section.style.display = 'none';
+            this._rows[3] = [];
+        } else {
+            section.style.display = 'flex';
+            results.forEach((r) => {
+                const card = RecentCard.create({
+                    name: r.seriesName,
+                    meta: 'S' + r.season + ' · E' + (r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : '')) +
+                        (r.episodeTitle ? ' — ' + r.episodeTitle : ''),
+                    type: 'new',
+                    thumbnail: r.thumbnail,
+                }, {
+                    onClick: () => this._openNewSeries(r.seriesId),
+                });
+                card.dataset.newSeriesId = String(r.seriesId);
+                list.appendChild(card);
+                this._newEpisodeCards.push(card);
+            });
+            this._rows[3] = this._newEpisodeCards;
+        }
+
+        if (this._focusRow === 3) {
+            if (this._newEpisodeCards.length === 0) {
+                this._setFocus(2, Math.min(this._focusCol, Math.max(0, this._rows[2].length - 1)));
+            } else {
+                this._setFocus(3, Math.min(this._focusCol, this._newEpisodeCards.length - 1));
+            }
+        }
+    }
+
+    _openNewSeries(seriesId) {
+        const item = this._newEpisodeItems.find(
+            r => String(r.seriesId) === String(seriesId)
+        );
+        if (!item) return;
+        this._container.dispatchEvent(
+            new CustomEvent(EVENTS.SHOW_DETAILS, {
+                detail: {
+                    item: {
+                        series_id: item.seriesId,
+                        id: item.seriesId,
+                        name: item.seriesName,
+                        cover: item.thumbnail || '',
+                    },
+                    type: 'series',
+                },
+                bubbles: true,
+            })
+        );
     }
 
     _renderList() {

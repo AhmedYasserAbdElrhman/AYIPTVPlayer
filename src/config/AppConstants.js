@@ -35,6 +35,9 @@ export const EVENTS = {
 
     // WebOS back button
     WEBOS_BACK: 'webos:back',
+
+    // Episode notifications
+    EPISODES_NEW: 'episodes:new',
 };
 
 // CSS Classes

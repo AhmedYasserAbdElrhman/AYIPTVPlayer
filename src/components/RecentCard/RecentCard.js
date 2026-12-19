@@ -16,6 +16,7 @@ function _escapeHtml(str) {
 function _typeClass(type) {
     if (type === 'live') return 'live';
     if (type === 'movie') return 'movie';
+    if (type === 'new') return 'new';
     return 'series';
 }
 

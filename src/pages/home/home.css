@@ -612,3 +612,32 @@
     flex-shrink: 0;
     color: #e11d48;
 }
+
+/* ─── New Episodes Row ──────────────────────────────────────── */
+
+#row-new-episodes .home-row__title {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+#row-new-episodes .home-row__title svg {
+    width: 26px;
+    height: 26px;
+    color: #ffb84d;
+    flex-shrink: 0;
+}
+
+/* Compact cards — the 1080p layout has limited vertical space */
+#row-new-episodes .recent-card {
+    width: 220px;
+}
+
+#row-new-episodes .recent-card__thumb {
+    height: 156px;
+}
+
+.recent-card__type-badge--new {
+    background: rgba(255, 184, 77, 0.85);
+    color: #12121a;
+}
