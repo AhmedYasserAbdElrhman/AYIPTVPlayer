@@ -567,7 +567,7 @@ class HomePage {
         } else {
             this._els.recentEmpty.style.display = 'none';
             items.forEach((item) => {
-                const card = this._createRecentCard(item);
+                const card = this._createRecentCard(item, { resizeThumbnail: true });
                 list.appendChild(card);
                 this._recentCards.push(card);
             });
@@ -679,10 +679,11 @@ class HomePage {
         this._renderRecentItems();
     }
 
-    _createRecentCard(item) {
+    _createRecentCard(item, { resizeThumbnail = false } = {}) {
         return RecentCard.create(
             { ...item, isFavourite: FavouritesService.has(item.id) },
             {
+                resizeThumbnail,
                 onClick: (id) => this._openRecentItem(id),
                 onFavToggle: () => this._toggleFavourite(item),
             }
