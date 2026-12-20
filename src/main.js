@@ -123,8 +123,8 @@ class App {
     async _showDetails(itemInfo, skipPush) {
         this._destroyCurrent();
         this._currentPage = new MediaDetailsPage();
-        await this._currentPage.mount(this._container, itemInfo);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
+        await this._currentPage.mount(this._container, itemInfo);
     }
 
     async _showPlayer(streamInfo) {
