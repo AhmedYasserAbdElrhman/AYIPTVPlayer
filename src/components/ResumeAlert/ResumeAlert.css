@@ -8,16 +8,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    pointer-events: none;
+    pointer-events: auto;
 }
 
 .resume-alert {
-    pointer-events: auto;
     background: rgba(10, 10, 15, 0.92);
     backdrop-filter: blur(16px);
     border-radius: 16px;
     padding: 28px 36px;
-    max-width: 520px;
+    max-width: 720px;
     border: 2px solid rgba(108, 92, 231, 0.3);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
     animation: resumeSlideIn 0.3s ease-out;
@@ -56,20 +55,20 @@
 }
 
 .resume-alert__title {
-    font-size: 22px;
+    font-size: 26px;
     font-weight: 600;
     color: #ffffff;
     margin: 0 0 4px;
 }
 
 .resume-alert__text {
-    font-size: 15px;
-    color: rgba(255, 255, 255, 0.65);
+    font-size: 20px;
+    color: var(--text-secondary);
     margin: 0;
 }
 
 .resume-alert__time {
-    color: #6c5ce7;
+    color: #c2baff;
     font-weight: 600;
 }
 
@@ -85,21 +84,25 @@
     border: 2px solid rgba(255, 255, 255, 0.15);
     border-radius: 8px;
     color: #ffffff;
-    font-size: 17px;
+    font-size: 22px;
     font-weight: 500;
     cursor: pointer;
     transition: background 80ms ease, border-color 80ms ease;
     outline: none;
 }
 
+.resume-alert__btn:hover {
+    border-color: #c2baff;
+}
+
 .resume-alert__btn.focused {
-    background: #6c5ce7;
-    border-color: #6c5ce7;
+    background: #5946d2;
+    border-color: var(--player-focus);
 }
 
 .resume-alert__hint {
     text-align: center;
-    font-size: 13px;
-    color: rgba(255, 255, 255, 0.35);
+    font-size: 18px;
+    color: var(--text-secondary);
     margin: 14px 0 0;
 }
