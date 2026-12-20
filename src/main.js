@@ -15,6 +15,9 @@ import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
+import LiveService from './api/LiveService.js';
+import VodService from './api/VodService.js';
+import SeriesService from './api/SeriesService.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
 import SeriesPage from './pages/series/SeriesPage.js';
@@ -144,6 +147,9 @@ class App {
 
         this._container.addEventListener(EVENTS.HOME_LOGOUT, () => {
             localStorage.clear();
+            LiveService.clearCache();
+            VodService.clearCache();
+            SeriesService.clearCache();
             XtreamAuth.logout();
             // Replace current history entry with login so the back button
             // cannot return the user to authenticated pages after logout.

@@ -26,7 +26,7 @@ class LiveService {
                 requestId: 'live_categories',
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: Infinity });
     }
 
     /**
@@ -45,7 +45,7 @@ class LiveService {
                 requestId: `live_streams_${categoryId || 'all'}`,
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
     }
 
     /**

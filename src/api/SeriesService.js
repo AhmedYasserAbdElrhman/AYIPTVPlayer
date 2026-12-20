@@ -25,7 +25,7 @@ class SeriesService {
                 requestId: 'series_categories',
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: Infinity });
     }
 
     /**
@@ -44,7 +44,7 @@ class SeriesService {
                 requestId: `series_${categoryId || 'all'}`,
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
     }
 
     /**

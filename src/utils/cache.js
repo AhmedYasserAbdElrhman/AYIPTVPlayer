@@ -51,7 +51,7 @@ class Cache {
     }
 
     // Home and a newly opened catalogue can request the same list concurrently.
-    async load(key, fetchFn, forceRefresh = false) {
+    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL) {
         if (!forceRefresh && this._pending.has(key)) return this._pending.get(key);
 
         const request = fetchFn();
@@ -59,7 +59,7 @@ class Cache {
         try {
             const data = await request;
             // A refresh or logout may have superseded this request.
-            if (this._pending.get(key) === request) this.set(key, data);
+            if (this._pending.get(key) === request) this.set(key, data, ttl);
             return data;
         } finally {
             if (this._pending.get(key) === request) this._pending.delete(key);

@@ -399,16 +399,25 @@ class HomePage {
     // ─── Counts ────────────────────────────────────────────────
 
     _loadCounts() {
-        this._loadCount('liveCount', LiveService.getStreams(), 'channel');
-        this._loadCount('moviesCount', VodService.getStreams(), 'movie');
-        this._loadCount('seriesCount', SeriesService.getSeries(), 'series');
+        // Warm the same caches the catalogue pages read, without blocking Home.
+        for (const service of [LiveService, VodService, SeriesService]) {
+            service.getCategories().catch(() => {
+                // A failed preload can be retried when the catalogue opens.
+            });
+        }
+        this._loadCount('liveCount', LiveService, () => LiveService.getStreams(), 'channel');
+        this._loadCount('moviesCount', VodService, () => VodService.getStreams(), 'movie');
+        this._loadCount('seriesCount', SeriesService, () => SeriesService.getSeries(), 'series');
     }
 
-    async _loadCount(key, request, label) {
+    async _loadCount(key, service, load, label) {
         const target = this._els[key];
-        target.textContent = 'Loading…';
         try {
-            const { length } = await request;
+            let length = service.getCachedCount();
+            if (length === null) {
+                target.textContent = 'Loading…';
+                ({ length } = await load());
+            }
             if (target !== this._els[key]) return;
             const suffix = length === 1 || label === 'series' ? '' : 's';
             target.textContent = `${length} ${label}${suffix}`;
