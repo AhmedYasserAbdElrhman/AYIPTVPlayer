@@ -89,6 +89,7 @@ class VideoPlayer {
         await TemplateEngine.load('components/VideoPlayer/VideoPlayer.html', this._container);
         this._cacheDom();
         this._bindVideoEvents();
+        this._bindControls();
         this._isMounted = true;
     }
 
@@ -187,7 +188,7 @@ class VideoPlayer {
         this._els.root.classList.remove('vplayer--mini');
         this._setVisible(true);
         this._installKeyHandler();
-        this._showOverlay();
+        this.showControls();
         this._dispatchEvent('player:fullscreen');
     }
 
@@ -265,9 +266,31 @@ class VideoPlayer {
         v.addEventListener('waiting', this._onWaiting);
         v.addEventListener('canplay', this._onCanPlay);
 
-        // Channel nav buttons
-        this._els.prevBtn?.addEventListener('click', () => this._dispatchEvent('player:channel-up'));
-        this._els.nextBtn?.addEventListener('click', () => this._dispatchEvent('player:channel-down'));
+    }
+
+    _bindControls() {
+        const { root, playBtn, prevBtn, nextBtn, progressTrack } = this._els;
+        root.addEventListener('mousemove', () => {
+            if (this._isFullscreen) this._showOverlay();
+        });
+        root.addEventListener('click', () => {
+            if (this._isFullscreen) this._showOverlay();
+        });
+        for (const button of [prevBtn, playBtn, nextBtn]) {
+            button.addEventListener('click', () => {
+                this._focusRow = 1;
+                this._focusCol = this._getControlButtons().indexOf(button);
+                this._updateFocus();
+                this._activateFocused();
+            });
+        }
+        progressTrack.addEventListener('click', e => {
+            const { left, width } = progressTrack.getBoundingClientRect();
+            if (!width || this._isLive) return;
+            this._focusRow = 0;
+            this._updateFocus();
+            this.seekTo((e.clientX - left) / width * this.getDuration());
+        });
     }
 
     _unbindVideoEvents() {
@@ -491,6 +514,7 @@ class VideoPlayer {
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = Math.max(0, Math.min(video.duration, seconds));
         video.currentTime = this._savedTime;
+        if (!this._isPlaying) this._updateProgress();
     }
 
     _syncPlayState(playing) {
@@ -504,10 +528,11 @@ class VideoPlayer {
         if (playing) {
             // Progress rAF loop only runs when overlay is visible
             const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
-            if (overlayVisible) this._startProgressLoop();
+            if (overlayVisible) this._showOverlay();
             this._els.errorWrap.classList.remove('vplayer__error--active');
             this._showLoading(false);
         } else {
+            clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
         }
     }
@@ -630,7 +655,7 @@ class VideoPlayer {
 
     _showOverlay() {
         this._els.overlay.classList.add('vplayer__overlay--visible');
-        if (this._isPlaying) this._startProgressLoop();
+        if (this._isPlaying && this._rafId === null) this._startProgressLoop();
         clearTimeout(this._overlayTimer);
 
         if (this._isPlaying) {

@@ -124,3 +124,55 @@ test('holding OK to confirm Yes does not pass repeats to the playback button', a
     key('Enter');
     assert.equal(video.paused, true);
 });
+
+test('OK reveals hidden controls without toggling play and remote seeks once per press', async t => {
+    const { runTimer, key, video, node } = await mount(t);
+    video.currentTime = 42;
+    runTimer(4000);
+    assert.equal(node('overlay').classList.contains('vplayer__overlay--visible'), false);
+    key('Enter');
+    assert.equal(document.activeElement, node('play-btn'));
+    assert.equal(video.paused, false);
+    key('ArrowUp');
+    key('ArrowRight');
+    assert.equal(video.currentTime, 52);
+    key('ArrowLeft');
+    assert.equal(video.currentTime, 42);
+    key('ArrowDown');
+    key('Enter');
+    assert.equal(video.paused, true);
+});
+
+test('pointer activates play and seeks by track position, then arrows retain focus', async t => {
+    const { video, node, key } = await mount(t);
+    node('play-btn').send('click');
+    assert.equal(video.paused, true);
+    const track = node('progress-track');
+    track.getBoundingClientRect = () => ({ left: 100, width: 600 });
+    track.send('click', { clientX: 250 });
+    assert.equal(video.currentTime, 75);
+    assert.equal(node('time-current').textContent, '1:15');
+    assert.equal(document.activeElement, track);
+    key('ArrowRight');
+    assert.equal(video.currentTime, 85);
+    node('play-btn').send('click');
+    assert.equal(video.paused, false);
+});
+
+test('pointer movement reveals controls while video keeps playing', async t => {
+    const { controls, node, video, runTimer } = await mount(t);
+    runTimer(4000);
+    controls.send('mousemove');
+    assert.equal(node('overlay').classList.contains('vplayer__overlay--visible'), true);
+    assert.equal(video.paused, false);
+});
+
+test('a pause event keeps controls visible even after the previous hide deadline', async t => {
+    const { video, timers, key } = await mount(t);
+    key('Enter');
+    assert.equal(video.paused, true);
+    assert.ok(![...timers.values()].includes(4000));
+    key('Enter');
+    assert.equal(video.paused, false);
+    assert.ok([...timers.values()].includes(4000));
+});
