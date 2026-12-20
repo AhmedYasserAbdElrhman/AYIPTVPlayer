@@ -58,6 +58,7 @@ globalThis.document = Object.assign(new EventTarget(), { createElement: () => ne
 const { default: VirtualList } = await import('../src/components/VirtualList/VirtualList.js');
 const { default: MoviesPage } = await import('../src/pages/movies/MoviesPage.js');
 const { default: SeriesPage } = await import('../src/pages/series/SeriesPage.js');
+const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
 
 function listFixture(t, count, columns, itemHeight) {
     const container = new Element();
@@ -252,3 +253,97 @@ for (const Page of [MoviesPage, SeriesPage]) {
         assert.match(page._vlist.getCellElement(4, 2).className, /focused/);
     });
 }
+
+function liveFixture(t) {
+    const page = new LiveTVPage();
+    const ids = ['count', 'back', 'catList', 'chList', 'empty', 'catEmpty', 'catSearch', 'chSearch',
+        'infoName', 'infoStop', 'infoFs', 'playerMount', 'playerPanel'];
+    page._el = Object.fromEntries(ids.map(id => [id, new Element()]));
+    new Element().appendChild(page._el.catSearch);
+    new Element().appendChild(page._el.chSearch);
+    page._cats = [{ category_id: 2, category_name: 'Travel' }];
+    page._allStreams = page._catStreams = page._viewStreams = items;
+    page._buildIndex();
+    page._renderCats();
+    page._renderCh();
+    page._bind();
+    page._focusTo(2, 0);
+    t.after(() => page.destroy());
+    return page;
+}
+
+test('Live TV wheel → Down → OK plays a visible channel and Up reverses direction', t => {
+    const page = liveFixture(t);
+    const play = t.mock.method(page, '_play', () => {});
+    key(page, 'ArrowRight');
+    const box = page._el.chList;
+    const height = page._vlist._itemHeight;
+    box.scrollTop = 42 * height + 16;
+    box.dispatchEvent(new Event('scroll'));
+    flush(frames);
+    key(page, 'ArrowDown');
+    const row = page.getState().chIdx;
+    assert.ok(row >= 43 && row <= 51);
+    assert.match(page._vlist.getCellElement(row, 0).className, /focused/);
+    key(page, 'Enter');
+    assert.equal(play.mock.calls[0].arguments[0], items[row]);
+    key(page, 'ArrowUp');
+    assert.match(page._vlist.getCellElement(row - 1, 0).className, /focused/);
+});
+
+test('Live TV empty category search keeps a usable input until matching categories return', t => {
+    const page = liveFixture(t);
+    const { catSearch, catEmpty } = page._el;
+    input(catSearch, 'not a category');
+    key(page, 'ArrowDown');
+    assert.equal(catEmpty.style.display, 'block');
+    assert.match(catSearch.parentElement.className, /focused/);
+    input(catSearch, 'Travel');
+    key(page, 'ArrowDown');
+    assert.equal(catEmpty.style.display, 'none');
+    assert.match(page._visCatEls[0].className, /focused/);
+    assert.equal(page._visCatEls[0].dataset.cid, '2');
+});
+
+test('Live TV applies a pending channel filter before moving down from the keyboard', t => {
+    const page = liveFixture(t);
+    input(page._el.chSearch, 'Part 61');
+    key(page, 'ArrowDown');
+    assert.equal(page._viewStreams.length, 11);
+    assert.match(page._vlist.getCellElement(0, 0).className, /focused/);
+    assert.equal(page._vlist.getCellElement(0, 0).dataset.sid, '62');
+});
+
+test('Live TV restores both filters before restoring the channel and scroll position', t => {
+    const page = liveFixture(t);
+    const state = { activeCat: '2', catIdx: 0, chIdx: 25, region: 4, catQ: 'Travel',
+        chQ: 'Part', chScrollTop: 21 * page._vlist._itemHeight + 20, catScrollTop: 0 };
+    page._restoreState = state;
+    page._applyRestoredState();
+    assert.equal(page._viewStreams.length, 310);
+    assert.equal(page.getState().chIdx, 25);
+    assert.equal(page.getState().chScrollTop, state.chScrollTop);
+    assert.match(page._vlist.getCellElement(25, 0).className, /focused/);
+});
+
+test('a second pointer click on the playing channel opens fullscreen and consumes one Back entry', async t => {
+    const { default: historyService } = await import('../src/services/WatchHistoryService.js');
+    const { default: liveService } = await import('../src/api/LiveService.js');
+    const page = liveFixture(t);
+    t.mock.method(liveService, 'getStreamUrl', () => 'mock:live');
+    t.mock.method(historyService, 'add', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    t.mock.method(page._player, 'isActive', () => load.mock.calls.length > 0);
+    globalThis.history = { pushState(state) { this.state = state; }, back: t.mock.fn() };
+    globalThis.window = { location: {}, history };
+    const channel = page._vlist.getCellElement(0, 0);
+    channel.dispatchEvent(new Event('click'));
+    channel.dispatchEvent(new Event('click'));
+    assert.equal(load.mock.calls.length, 1);
+    assert.equal(page.getState().fullscreen, true);
+    page._el.playerMount.dispatchEvent(new Event('player:back'));
+    assert.equal(history.back.mock.calls.length, 1);
+    page.onHistoryBack();
+    assert.equal(page.getState().fullscreen, false);
+    assert.match(channel.className, /focused/);
+});

@@ -107,8 +107,8 @@ class App {
     async _showLiveTV(skipPush, restoreState) {
         this._destroyCurrent();
         this._currentPage = new LiveTVPage();
-        await this._currentPage.mount(this._container, restoreState);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
+        await this._currentPage.mount(this._container, restoreState);
     }
 
     async _showMovies(skipPush, restoreState) {
