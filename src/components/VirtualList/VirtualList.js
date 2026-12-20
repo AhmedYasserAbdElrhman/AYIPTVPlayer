@@ -4,15 +4,14 @@
  * Performance strategy:
  *  - Only renders items in the visible viewport + a buffer zone
  *  - Uses transform: translateY for positioning (GPU composited)
- *  - Items are created in chunks via requestIdleCallback / rAF
- *    to avoid blocking the main thread
- *  - Recycles DOM nodes when items scroll out of view
+ *  - Visible rows are immediately focusable, buffer rows are built during idle time
+ *  - Drops DOM nodes when items scroll out of the buffered range
  *  - No third-party dependencies
  *
  * Usage:
  *   const vlist = new VirtualList({
  *       container:  scrollEl,
- *       itemHeight: 380,
+ *       itemHeight: 410,
  *       columns:    6,
  *       items:      dataArray,
  *       renderItem: (item, index) => domElement,
@@ -25,11 +24,11 @@
 // Use requestIdleCallback if available, else fallback to rAF
 const scheduleIdle = typeof requestIdleCallback === 'function'
     ? requestIdleCallback
-    : (cb) => requestAnimationFrame(() => cb({ timeRemaining: () => 8 }));
+    : (cb) => requestAnimationFrame(() => cb({ timeRemaining: () => 0 }));
 
 const cancelIdle = typeof cancelIdleCallback === 'function'
     ? cancelIdleCallback
-    : cancelAnimationFrame;
+    : id => cancelAnimationFrame(id);
 
 class VirtualList {
     /**
@@ -39,6 +38,7 @@ class VirtualList {
      * @param {number}      opts.columns     - Number of columns per row
      * @param {Array}       opts.items       - Full data array
      * @param {Function}    opts.renderItem  - (item, index) => HTMLElement
+     * @param {number}      [opts.scrollTop=0] - Restore before drawing the first rows
      * @param {number}      [opts.buffer=2]  - Extra rows to render above/below viewport
      */
     constructor(opts) {
@@ -54,12 +54,13 @@ class VirtualList {
         this._visibleEnd = -1;
         this._nodeMap = new Map(); // rowIndex → DOM element
         this._viewport = null;
-        this._spacer = null;
+        this._scrollRaf = null;
         this._scrollHandler = this._onScroll.bind(this);
         this._idleId = null;
 
         this._setup();
         this._calcRows();
+        this._container.scrollTop = opts.scrollTop || 0;
         this._render();
         this._container.addEventListener('scroll', this._scrollHandler, { passive: true });
     }
@@ -73,14 +74,8 @@ class VirtualList {
         this._viewport.style.position = 'relative';
         this._viewport.style.width = '100%';
 
-        // Spacer sets the scrollable height
-        this._spacer = document.createElement('div');
-        this._spacer.className = 'vlist__spacer';
-        this._spacer.style.width = '1px';
-        this._spacer.style.pointerEvents = 'none';
-
+        // This is the only in-flow element. Its height sets the entire scroll range.
         this._container.appendChild(this._viewport);
-        this._container.appendChild(this._spacer);
     }
 
     // ─── Public API ─────────────────────────────────────────
@@ -112,19 +107,28 @@ class VirtualList {
     scrollToRow(row) {
         const top = row * this._itemHeight;
         this._container.scrollTop = top;
+        this._render();
+    }
+
+    // Wheel scrolling can move the remote selection outside the rendered window.
+    // Prefer a whole row, even when the first row is only a few pixels clipped.
+    nearestVisibleRow(row) {
+        const top = this._container.scrollTop;
+        const bottom = top + this._container.clientHeight;
+        const first = Math.ceil(top / this._itemHeight);
+        const last = Math.floor(bottom / this._itemHeight) - 1;
+        return Math.min(this._totalRows - 1, Math.max(0, first, Math.min(row, last)));
     }
 
     ensureRowVisible(row) {
-        const rowTop = row * this._itemHeight;
-        const rowBottom = rowTop + this._itemHeight;
-        const viewTop = this._container.scrollTop;
-        const viewBottom = viewTop + this._container.clientHeight;
-
-        if (rowTop < viewTop) {
-            this._container.scrollTop = rowTop;
-        } else if (rowBottom > viewBottom) {
-            this._container.scrollTop = rowBottom - this._container.clientHeight;
-        }
+        if (row < 0 || row >= this._totalRows) return;
+        const top = row * this._itemHeight;
+        const height = this._container.clientHeight;
+        const current = this._container.scrollTop;
+        const next = Math.min(top, Math.max(current, top + this._itemHeight - height));
+        if (next !== current) this._container.scrollTop = next;
+        // Callers read the focused cell in this same key event, before scroll/rAF.
+        if (!this._nodeMap.has(row)) this._render();
     }
 
     /**
@@ -139,11 +143,9 @@ class VirtualList {
 
     destroy() {
         this._container.removeEventListener('scroll', this._scrollHandler);
-        if (this._idleId) cancelIdle(this._idleId);
+        if (this._scrollRaf !== null) cancelAnimationFrame(this._scrollRaf);
         this._clearAll();
         if (this._viewport?.parentNode) this._viewport.remove();
-        if (this._spacer?.parentNode) this._spacer.remove();
-        this._nodeMap.clear();
     }
 
     // ─── Internal ───────────────────────────────────────────
@@ -151,13 +153,12 @@ class VirtualList {
     _calcRows() {
         this._totalRows = Math.ceil(this._items.length / this._columns);
         const totalHeight = this._totalRows * this._itemHeight;
-        this._spacer.style.height = totalHeight + 'px';
         this._viewport.style.height = totalHeight + 'px';
     }
 
     _onScroll() {
         // Debounce via rAF to avoid multiple reflows per frame
-        if (!this._scrollRaf) {
+        if (this._scrollRaf === null) {
             this._scrollRaf = requestAnimationFrame(() => {
                 this._scrollRaf = null;
                 this._render();
@@ -166,58 +167,48 @@ class VirtualList {
     }
 
     _render() {
-        const scrollTop = this._container.scrollTop;
-        const viewHeight = this._container.clientHeight;
+        const height = this._container.clientHeight;
+        const maxTop = Math.max(0, this._totalRows * this._itemHeight - height);
+        const top = Math.max(0, Math.min(this._container.scrollTop, maxTop));
+        const first = Math.floor(top / this._itemHeight);
+        const last = Math.min(this._totalRows, Math.ceil((top + height) / this._itemHeight)) - 1;
+        if (first === this._visibleStart && last === this._visibleEnd) return;
 
-        const startRow = Math.max(0, Math.floor(scrollTop / this._itemHeight) - this._buffer);
-        const endRow = Math.min(
-            this._totalRows - 1,
-            Math.ceil((scrollTop + viewHeight) / this._itemHeight) + this._buffer
-        );
-
-        if (startRow === this._visibleStart && endRow === this._visibleEnd) return;
-
-        // Remove rows that scrolled out
-        for (const [rowIdx, el] of this._nodeMap) {
-            if (rowIdx < startRow || rowIdx > endRow) {
+        this._cancelBuffer();
+        this._visibleStart = first;
+        this._visibleEnd = last;
+        const start = Math.max(0, first - this._buffer);
+        const end = Math.min(this._totalRows - 1, last + this._buffer);
+        for (const [index, el] of this._nodeMap) {
+            if (index < start || index > end) {
                 el.remove();
-                this._nodeMap.delete(rowIdx);
+                this._nodeMap.delete(index);
             }
         }
 
-        // Add rows that scrolled in — chunked to avoid jank
-        const rowsToAdd = [];
-        for (let r = startRow; r <= endRow; r++) {
-            if (!this._nodeMap.has(r)) {
-                rowsToAdd.push(r);
-            }
+        const buffer = [];
+        for (let row = start; row <= end; row++) {
+            if (this._nodeMap.has(row)) continue;
+            if (row < first || row > last) buffer.push(row);
+            else this._createRow(row);
         }
-
-        if (rowsToAdd.length > 0) {
-            this._addRowsChunked(rowsToAdd, 0);
-        }
-
-        this._visibleStart = startRow;
-        this._visibleEnd = endRow;
+        if (buffer.length) this._scheduleBuffer(buffer);
     }
 
-    /**
-     * Add rows in small chunks to keep the main thread responsive.
-     * Renders up to 4 rows per idle/rAF frame.
-     */
-    _addRowsChunked(rows, offset) {
-        const CHUNK = 4;
-        const end = Math.min(offset + CHUNK, rows.length);
+    _scheduleBuffer(rows) {
+        this._idleId = scheduleIdle(deadline => {
+            this._idleId = null;
+            // Make progress even on a busy TV, but yield between offscreen rows.
+            do {
+                this._createRow(rows.shift());
+            } while (rows.length && deadline.timeRemaining() > 2);
+            if (rows.length) this._scheduleBuffer(rows);
+        });
+    }
 
-        for (let i = offset; i < end; i++) {
-            this._createRow(rows[i]);
-        }
-
-        if (end < rows.length) {
-            this._idleId = scheduleIdle(() => {
-                this._addRowsChunked(rows, end);
-            });
-        }
+    _cancelBuffer() {
+        if (this._idleId !== null) cancelIdle(this._idleId);
+        this._idleId = null;
     }
 
     _createRow(rowIndex) {
@@ -225,12 +216,11 @@ class VirtualList {
         rowEl.className = 'vlist__row';
         rowEl.style.position = 'absolute';
         rowEl.style.top = '0';
+        rowEl.style.height = this._itemHeight + 'px';
         rowEl.style.transform = 'translateY(' + (rowIndex * this._itemHeight) + 'px)';
         rowEl.style.willChange = 'transform';
         rowEl.style.left = '0';
         rowEl.style.right = '0';
-        rowEl.style.display = 'flex';
-        rowEl.style.gap = '20px';
 
         const start = rowIndex * this._columns;
         const end = Math.min(start + this._columns, this._items.length);
@@ -245,6 +235,7 @@ class VirtualList {
     }
 
     _clearAll() {
+        this._cancelBuffer();
         for (const [, el] of this._nodeMap) {
             el.remove();
         }
