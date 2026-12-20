@@ -79,6 +79,7 @@ class MediaCard {
 
         const nameSpan = document.createElement('span');
         nameSpan.className = 'mcard__name';
+        nameSpan.dir = 'auto';
         nameSpan.textContent = name;
         info.appendChild(nameSpan);
 

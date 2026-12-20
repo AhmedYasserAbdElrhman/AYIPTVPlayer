@@ -25,7 +25,7 @@ import ImageCache from '../../utils/ImageCache.js';
  */
 
 const GRID_COLUMNS = 6;
-const GRID_ROW_HEIGHT = 380;
+const GRID_ROW_HEIGHT = 410;
 const GRID_BUFFER = 2;
 const ALL_CATEGORIES_ID = '__all__';
 const SEARCH_DELAY = 200;
@@ -104,8 +104,8 @@ class SeriesPage {
         this._setupImgObserver();
 
         this._showLoading(true);
+        this._setFocus(0);
         this._loadData();
-        if (!this._restoreState) this._setFocus(2, 0);
     }
 
     destroy() {
@@ -141,36 +141,16 @@ class SeriesPage {
         if (!s) return;
         this._restoreState = null;
 
-        if (s.activeCatId && s.activeCatId !== ALL_CATEGORIES_ID) {
-            this._selectCategory(String(s.activeCatId));
-        }
+        if (s.activeCatId) this._selectCategory(String(s.activeCatId), false);
+        this._searchQ = s.searchQ || '';
+        this._els.search.value = this._searchQ;
+        this._filterItems(s.scrollTop);
 
-        if (s.sidebarIdx != null) this._sidebarIdx = s.sidebarIdx;
-        if (s.catScrollTop && this._els.categoryList) {
-            this._els.categoryList.scrollTop = s.catScrollTop;
-        }
-
-        if (s.searchQ) {
-            this._searchQ = s.searchQ;
-            if (this._els.search) this._els.search.value = s.searchQ;
-            this._filterItems();
-        }
-
-        if (s.gridRow != null) this._gridRow = s.gridRow;
-        if (s.gridCol != null) this._gridCol = s.gridCol;
-
-        if (s.scrollTop && this._els.contentGrid) {
-            this._els.contentGrid.scrollTop = s.scrollTop;
-        }
-
-        const region = s.region != null ? s.region : 2;
-        if (region === 3) {
-            this._setFocus(3);
-        } else if (region === 2) {
-            this._setFocus(2, this._sidebarIdx);
-        } else {
-            this._setFocus(region, 0);
-        }
+        this._sidebarIdx = s.sidebarIdx || 0;
+        this._els.categoryList.scrollTop = s.catScrollTop || 0;
+        this._gridRow = s.gridRow || 0;
+        this._gridCol = s.gridCol || 0;
+        this._setFocus(s.region ?? 2, this._sidebarIdx);
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -180,6 +160,7 @@ class SeriesPage {
         this._els = {
             time: q('#topbar-time'),
             itemCount: q('#item-count'),
+            selection: q('#grid-selection'),
             btnBack: q('#btn-back'),
             search: q('#grid-search'),
             categoryList: q('#category-list'),
@@ -212,12 +193,21 @@ class SeriesPage {
         this._els.btnBack.addEventListener('click', () => this._goBack());
 
         if (this._els.search) {
+            // webOS can deliver input without a preceding DOM focus event.
+            const startEditing = () => {
+                this._inputActive = true;
+                if (this._region !== 1) this._setFocus(1);
+            };
+            this._els.search.addEventListener('focus', startEditing);
             this._els.search.addEventListener('input', () => {
-                this._searchQ = this._els.search.value.toLowerCase().trim();
+                startEditing();
+                this._searchQ = this._els.search.value;
                 this._debouncedFilter();
             });
-            this._els.search.addEventListener('focus', () => { this._inputActive = true; this._region = 1; });
-            this._els.search.addEventListener('blur', () => { this._inputActive = false; });
+            this._els.search.addEventListener('blur', () => {
+                this._inputActive = false;
+                if (this._searchTid !== null) this._filterItems();
+            });
         }
 
         // Event delegation for category clicks (avoids 100+ individual listeners)
@@ -244,16 +234,19 @@ class SeriesPage {
             this._buildIndex();
             this._catItems = items;
             this._viewItems = items;
-            this._updateCount();
             this._renderCategories();
-            this._renderGrid();
+            if (this._restoreState) this._applyRestoredState();
+            else {
+                this._filterItems();
+                if (!this._inputActive) this._setFocus(2, 0);
+            }
             this._showLoading(false);
-            this._applyRestoredState();
         } catch (err) {
             if (this._isDestroyed) return;
             console.error('[Series] Load failed:', err);
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
+            this._els.gridEmpty.querySelector('span').textContent = 'Failed to load series';
         }
     }
 
@@ -308,7 +301,7 @@ class SeriesPage {
 
     /* ═══════════════ RENDER GRID — VirtualList ═══════════════ */
 
-    _renderGrid() {
+    _renderGrid(scrollTop = 0) {
         if (this._vlist) { this._vlist.destroy(); this._vlist = null; }
         const items = this._viewItems;
         if (!items.length) { this._els.gridEmpty.style.display = 'flex'; this._updateCount(); return; }
@@ -319,6 +312,7 @@ class SeriesPage {
             container: this._els.contentGrid,
             itemHeight: GRID_ROW_HEIGHT,
             columns: GRID_COLUMNS,
+            scrollTop,
             items: items,
             buffer: GRID_BUFFER,
             renderItem: (item, index) => this._createCard(item, index),
@@ -346,7 +340,7 @@ class SeriesPage {
 
     /* ═══════════════ CATEGORY — O(1) Map ═══════════════ */
 
-    _selectCategory(catId) {
+    _selectCategory(catId, render = true) {
         if (this._activeCatId === catId) return;
         this._activeCatId = catId;
 
@@ -355,7 +349,7 @@ class SeriesPage {
             this._catEls[i].className =
                 this._catEls[i].dataset.catId === active ? 'cat-item cat-item--active' : 'cat-item';
         }
-        if (this._region === 2 && this._visCatEls[this._sidebarIdx]) {
+        if (render && this._region === 2 && this._visCatEls[this._sidebarIdx]) {
             this._visCatEls[this._sidebarIdx].className += ' focused';
         }
 
@@ -363,12 +357,11 @@ class SeriesPage {
             ? this._allItems
             : (this._byCat.get(catId) || []);
 
-        this._searchQ = '';
-        if (this._els.search) this._els.search.value = '';
-        this._viewItems = this._catItems;
-        this._gridRow = 0;
-        this._gridCol = 0;
-        this._renderGrid();
+        if (render) {
+            this._searchQ = '';
+            this._els.search.value = '';
+            this._filterItems();
+        }
     }
 
     /* ═══════════════ SEARCH ═══════════════ */
@@ -378,8 +371,10 @@ class SeriesPage {
         this._searchTid = setTimeout(() => this._filterItems(), SEARCH_DELAY);
     }
 
-    _filterItems() {
-        const q = this._searchQ;
+    _filterItems(scrollTop = 0) {
+        clearTimeout(this._searchTid);
+        this._searchTid = null;
+        const q = this._searchQ.trim().toLowerCase();
         if (!q) { this._viewItems = this._catItems; }
         else {
             const out = [];
@@ -390,7 +385,7 @@ class SeriesPage {
         }
         this._gridRow = 0;
         this._gridCol = 0;
-        this._renderGrid();
+        this._renderGrid(scrollTop);
     }
 
     /* ═══════════════ DETAIL NAVIGATION ═══════════════ */
@@ -419,6 +414,16 @@ class SeriesPage {
         e.preventDefault();
         e.stopPropagation();
 
+        // The wheel moves the viewport without moving the remote selection.
+        if (this._region === 3 && this._vlist && action !== RemoteActions.BACK && action !== RemoteActions.OTHER) {
+            const row = this._vlist.nearestVisibleRow(this._gridRow);
+            if (row !== this._gridRow || this._prev !== this._vlist.getCellElement(row, this._gridCol)) {
+                this._gridRow = row;
+                this._setFocus(3);
+                if (action !== RemoteActions.OK) return;
+            }
+        }
+
         switch (action) {
             case RemoteActions.BACK:
                 this._goBack();
@@ -434,7 +439,8 @@ class SeriesPage {
     _closeInput() {
         this._inputActive = false;
         if (this._els.search) this._els.search.blur();
-        if (!this._searchQ) { this._viewItems = this._catItems; this._renderGrid(); }
+        // A missing blur must not let a late filter replace the next selection.
+        if (this._searchTid !== null) this._filterItems();
     }
 
     /* ═══════════════ NAVIGATION ═══════════════ */
@@ -468,7 +474,10 @@ class SeriesPage {
 
     _right() {
         if (this._region === 0 || this._region === 1 || this._region === 2) {
-            if (this._viewItems.length > 0) this._setFocus(3);
+            if (this._vlist) {
+                this._gridRow = this._vlist.nearestVisibleRow(this._gridRow);
+                this._setFocus(3);
+            }
         } else if (this._region === 3) {
             const cols = this._vlist ? this._vlist.getColumnsInRow(this._gridRow) : 0;
             if (this._gridCol + 1 < cols) { this._gridCol++; this._setFocus(3); }
@@ -497,11 +506,8 @@ class SeriesPage {
     /* ═══════════════ FOCUS ═══════════════ */
 
     _setFocus(region, index) {
-        if (this._prev) {
-            const c = this._prev.className;
-            if (c.includes(' focused')) this._prev.className = c.replace(' focused', '');
-        }
-
+        if (region === 2 && !this._visCatEls.length) region = 1;
+        if (region === 3 && !this._vlist) region = 1;
         this._region = region;
         let target = null;
 
@@ -514,12 +520,19 @@ class SeriesPage {
                 break;
             case 3:
                 if (this._vlist) {
+                    this._gridRow = Math.max(0, Math.min(this._gridRow, this._vlist.getRowCount() - 1));
+                    this._gridCol = Math.max(0, Math.min(this._gridCol, this._vlist.getColumnsInRow(this._gridRow) - 1));
                     this._vlist.ensureRowVisible(this._gridRow);
                     target = this._vlist.getCellElement(this._gridRow, this._gridCol);
                 }
                 break;
         }
 
+        // Measure the grid before collapsing the previous card's title.
+        this._prev?.classList.remove('focused');
+        this._els.selection.textContent = region === 3
+            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || 'Untitled'
+            : '';
         if (target) {
             target.className += ' focused';
             if (region === 2) this._scrollCat(target);

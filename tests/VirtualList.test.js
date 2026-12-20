@@ -56,6 +56,8 @@ class Element extends EventTarget {
 globalThis.localStorage = { getItem: () => null };
 globalThis.document = Object.assign(new EventTarget(), { createElement: () => new Element() });
 const { default: VirtualList } = await import('../src/components/VirtualList/VirtualList.js');
+const { default: MoviesPage } = await import('../src/pages/movies/MoviesPage.js');
+const { default: SeriesPage } = await import('../src/pages/series/SeriesPage.js');
 
 function listFixture(t, count, columns, itemHeight) {
     const container = new Element();
@@ -117,3 +119,136 @@ test('destroy cancels pending scroll and buffer callbacks', t => {
     assert.equal(frames.size, 0);
     assert.equal(idle.size, 0);
 });
+
+const items = Array.from({ length: 621 }, (_, i) => ({
+    name: 'قناة • A long title with the same opening words Part ' + i,
+    stream_id: i + 1, series_id: i + 1, category_id: i % 2 ? 2 : 3,
+}));
+
+function key(page, key) {
+    page._onKey({ key, preventDefault() {}, stopPropagation() {} });
+}
+
+function input(el, text) {
+    el.focus();
+    el.value = text;
+    el.dispatchEvent(new Event('input'));
+}
+
+function gridFixture(t, Page) {
+    const page = new Page();
+    page._container = new Element();
+    page._els = {
+        contentGrid: new Element(), gridEmpty: new Element(), itemCount: new Element(),
+        categoryList: new Element(), search: new Element(), btnBack: new Element(), selection: new Element(),
+    };
+    new Element().appendChild(page._els.search);
+    page._categories = [{ category_id: 2, category_name: 'Test' }];
+    page._allItems = page._catItems = page._viewItems = items;
+    page._buildIndex();
+    page._renderCategories();
+    page._renderGrid();
+    page._bindEvents();
+    page._setFocus(2, 0);
+    t.after(() => page.destroy());
+    return page;
+}
+
+for (const Page of [MoviesPage, SeriesPage]) {
+    test(Page.PAGE_ID + ' measures the viewport before changing the expanded card title', t => {
+        const page = gridFixture(t, Page);
+        key(page, 'ArrowRight');
+        const first = page._prev;
+        const reads = [];
+        Object.defineProperty(page._els.contentGrid, 'clientHeight', {
+            get() { reads.push(first.className.includes('focused')); return 850; },
+        });
+        key(page, 'ArrowDown');
+        assert.ok(reads.length > 0 && reads.every(Boolean));
+        assert.doesNotMatch(first.className, /focused/);
+        assert.match(page._prev.className, /focused/);
+    });
+
+    test(Page.PAGE_ID + ' handles TV input and Down even when focus and blur events are missing', t => {
+        const page = gridFixture(t, Page);
+        key(page, 'ArrowRight');
+        const search = page._els.search;
+        search.blur = () => {};
+        search.value = 'Part 61';
+        search.dispatchEvent(new Event('input'));
+        key(page, 'ArrowDown');
+        key(page, 'ArrowRight');
+        assert.equal(page._searchTid, null);
+        assert.equal(page._viewItems.length, 11);
+        assert.equal(page.getState().gridRow, 0);
+        assert.match(page._vlist.getCellElement(0, 0).className, /focused/);
+        assert.equal(page._els.selection.textContent, page._viewItems[0].name);
+    });
+
+    test(Page.PAGE_ID + ' wheel jump → Down → OK opens a fully visible card before the next frame', t => {
+        const page = gridFixture(t, Page);
+        key(page, 'ArrowRight');
+        key(page, 'ArrowRight');
+        const box = page._els.contentGrid;
+        const height = page._vlist._itemHeight;
+        box.scrollTop = 42 * height + 12;
+        box.dispatchEvent(new Event('scroll'));
+        key(page, 'ArrowDown');
+        const { gridRow, gridCol } = page.getState();
+        assert.ok(gridRow * height >= 42 * height + 12);
+        assert.ok((gridRow + 1) * height <= box.scrollTop + box.clientHeight);
+        assert.equal(gridCol, 1);
+        flush(frames);
+        flush(idle);
+        const card = page._vlist.getCellElement(gridRow, gridCol);
+        assert.match(card.className, /focused/);
+        const open = t.mock.method(page, '_showDetail', () => {});
+        key(page, 'Enter');
+        assert.equal(open.mock.calls[0].arguments[0].stream_id, card.dataset.id);
+        assert.equal(page._els.selection.textContent, open.mock.calls[0].arguments[0].name);
+    });
+
+    test(Page.PAGE_ID + ' restores the filtered grid, exact scroll offset and focused column on Back', t => {
+        const page = gridFixture(t, Page);
+        const state = { activeCatId: '2', sidebarIdx: 1, gridRow: 10, gridCol: 4, searchQ: 'Part',
+            region: 3, scrollTop: 9 * page._vlist._itemHeight + 19, catScrollTop: 7 };
+        page._restoreState = state;
+        page._applyRestoredState();
+        assert.equal(page._viewItems.length, 310);
+        assert.deepEqual(page.getState(), state);
+        const card = page._vlist.getCellElement(10, 4);
+        assert.match(card?.className || '', /focused/);
+        assert.equal(card.dataset.id, page._viewItems[64].stream_id);
+        flush(idle);
+        assert.equal(page._vlist.getCellElement(10, 4), card);
+    });
+
+    test(Page.PAGE_ID + ' keyboard dismissal applies the latest query before Right and clamps the last column', t => {
+        const page = gridFixture(t, Page);
+        input(page._els.search, 'no-such-movie');
+        input(page._els.search, 'Part 61');
+        page._els.search.blur();
+        key(page, 'ArrowDown');
+        key(page, 'ArrowRight');
+        assert.equal(page._viewItems.length, 11);
+        for (let i = 0; i < 5; i++) key(page, 'ArrowRight');
+        key(page, 'ArrowDown');
+        assert.equal(page.getState().gridCol, 4);
+        assert.match(page._vlist.getCellElement(1, 4).className, /focused/);
+        key(page, 'ArrowUp');
+        assert.match(page._vlist.getCellElement(0, 4).className, /focused/);
+    });
+}
+
+for (const Page of [MoviesPage, SeriesPage]) {
+    test(Page.PAGE_ID + ' fresh Back to a filtered grid leaves no extra category highlight', t => {
+        const page = gridFixture(t, Page);
+        // A fresh page restoring a non-default category has no previously highlighted DOM node.
+        page._prev = null;
+        page._renderCategories();
+        page._restoreState = { activeCatId: '2', sidebarIdx: 1, gridRow: 4, gridCol: 2, region: 3 };
+        page._applyRestoredState();
+        assert.equal(page._visCatEls.filter(el => el.className.includes('focused')).length, 0);
+        assert.match(page._vlist.getCellElement(4, 2).className, /focused/);
+    });
+}
