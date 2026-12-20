@@ -31,10 +31,11 @@ const RETRY_DELAY = 2000; // ms between retries
 const LOADING_DEBOUNCE = 300; // ms before showing spinner
 
 class VideoPlayer {
-    constructor() {
+    constructor({ onRemoteAction } = {}) {
         this._container = null;
         this._els = {};
         this._keyHandler = this._onKeyDown.bind(this);
+        this._onRemoteAction = onRemoteAction;
         this._overlayTimer = null;
         this._rafId = null;
         this._isPlaying = false;
@@ -218,6 +219,14 @@ class VideoPlayer {
         return this._els.video?.duration || 0;
     }
 
+    showControls() {
+        if (!this._isMounted || !this._isFullscreen) return;
+        this._focusRow = 1;
+        this._focusCol = this._hasNavButtons() ? 1 : 0;
+        this._updateFocus();
+        this._showOverlay();
+    }
+
     _cacheDom() {
         const root = this._container.querySelector('.vplayer');
         this._els = {
@@ -302,6 +311,11 @@ class VideoPlayer {
         e.preventDefault();
         e.stopPropagation();
 
+        if (e.repeat && (action === RemoteActions.OK || action === RemoteActions.BACK)) return;
+
+        // Use a single document listener so remote OK/Back cannot act on both layers.
+        if (this._onRemoteAction?.(action)) return;
+
         if (action === RemoteActions.BACK) {
             this._dispatchEvent('player:back');
             return;
@@ -318,10 +332,7 @@ class VideoPlayer {
         // Show overlay on any key if hidden
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
         if (!overlayVisible) {
-            this._showOverlay();
-            this._focusRow = 1; // reset to controls row
-            this._focusCol = this._hasNavButtons() ? 1 : 0; // play button
-            this._updateFocus();
+            this.showControls();
             return;
         }
 

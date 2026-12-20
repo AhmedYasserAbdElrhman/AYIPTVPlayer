@@ -135,8 +135,8 @@ class App {
     async _showPlayer(streamInfo) {
         this._destroyCurrent();
         this._currentPage = new PlayerPage();
-        await this._currentPage.mount(this._container, streamInfo);
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
+        await this._currentPage.mount(this._container, streamInfo);
     }
 
     // ─── Global events ───────────────────────────────────────────
@@ -204,6 +204,13 @@ class App {
             // after logout.
             if (!XtreamAuth.isAuthenticated() && state?.page !== PAGES.LOGIN) {
                 this._showLogin(true);
+                return;
+            }
+
+            // webOS Back may be delivered solely as a popstate. If the prompt
+            // consumed it, replace the popped player entry for the next Back.
+            if (this._currentPage?.constructor.PAGE_ID === PAGES.PLAYER && this._currentPage.onHistoryBack()) {
+                WebOSBackHandler.pushPageState(PAGES.PLAYER);
                 return;
             }
 
