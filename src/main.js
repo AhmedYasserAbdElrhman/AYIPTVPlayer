@@ -15,6 +15,7 @@ import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
+import Settings from './config/settings.js';
 import LiveService from './api/LiveService.js';
 import VodService from './api/VodService.js';
 import SeriesService from './api/SeriesService.js';
@@ -71,6 +72,7 @@ class App {
         // SplashPage owns the startup sequence: auth + preload.
         // It returns the session if successful, null if unauthenticated.
         const session = await this._splash.run();
+        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
 
         if (session) {
             await this._showHome(session);
@@ -167,8 +169,6 @@ class App {
                 this._showMovies();
             } else if (target === PAGES.SERIES) {
                 this._showSeries();
-            } else if (target === 'settings') {
-                // TODO: Handle navigation to settings
             }
         });
 

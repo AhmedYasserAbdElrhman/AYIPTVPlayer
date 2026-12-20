@@ -1,6 +1,8 @@
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
+import Settings from '../../config/settings.js';
+import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import { EVENTS } from '../../config/AppConstants.js';
 import RecentCard from '../../components/RecentCard/RecentCard.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
@@ -50,10 +52,11 @@ class HomePage {
         this._newEpisodeCards = [];
         this._newEpisodeItems = [];
         this._prevFocused = null; // cache for perf
-        this._rowListWidth = 0;  // cached on first scroll
+        this._scrollFrame = null;
 
         // Data
         this._session = null;
+        this._settingsFocus = null;
         this._showFavourites = false;
         this._recentItems = [];
         this._favouriteItems = [];
@@ -86,6 +89,8 @@ class HomePage {
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
         document.removeEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
+        if (this._scrollFrame !== null) cancelAnimationFrame(this._scrollFrame);
+        this._scrollFrame = null;
         if (this._clockTimer) clearInterval(this._clockTimer);
         if (this._container) this._container.innerHTML = '';
         this._rows = [];
@@ -115,6 +120,10 @@ class HomePage {
             recentList: this._container.querySelector('#recent-list'),
             recentEmpty: this._container.querySelector('#recent-empty'),
             btnSettings: this._container.querySelector('#btn-settings'),
+            settingsDialog: this._container.querySelector('#home-settings'),
+            contrastButton: this._container.querySelector('#settings-contrast'),
+            contrastValue: this._container.querySelector('#settings-contrast-value'),
+            doneButton: this._container.querySelector('#settings-done'),
             btnLogout: this._container.querySelector('#btn-logout'),
             expDate: this._container.querySelector('#bottom-exp-date'),
             expDays: this._container.querySelector('#bottom-exp-days'),
@@ -143,6 +152,15 @@ class HomePage {
         } else {
             this._rows[2] = this._recentCards || [];
         }
+        if (this._focusRow !== 2) return;
+        const cards = this._rows[2];
+        if (!cards.length) {
+            this._setFocus(1, this._showFavourites ? 1 : 0);
+            return;
+        }
+        const id = this._prevFocused?.dataset.itemId;
+        const index = cards.findIndex(card => card.dataset.itemId === id);
+        this._setFocus(2, index >= 0 ? index : Math.min(this._focusCol, cards.length - 1));
     }
 
     // ─── Events ────────────────────────────────────────────────
@@ -164,7 +182,11 @@ class HomePage {
         this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
         this._els.cardMovies.addEventListener('click', () => this._navigate('movies'));
         this._els.cardSeries.addEventListener('click', () => this._navigate('series'));
-        this._els.btnSettings.addEventListener('click', () => this._navigate('settings'));
+        this._els.tabRecent.addEventListener('click', () => this._selectTab(false));
+        this._els.tabFavourites.addEventListener('click', () => this._selectTab(true));
+        this._els.btnSettings.addEventListener('click', () => this._openSettings());
+        this._els.contrastButton.addEventListener('click', () => this._toggleContrast());
+        this._els.doneButton.addEventListener('click', () => history.back());
         this._els.btnLogout.addEventListener('click', () => this._handleLogout());
     }
 
@@ -172,6 +194,21 @@ class HomePage {
 
     _onKeyDown(e) {
         const action = mapRemoteEvent(e);
+        if (this._settingsFocus) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (action === RemoteActions.UP || action === RemoteActions.LEFT) {
+                this._focusSetting(this._els.contrastButton);
+            } else if (action === RemoteActions.DOWN || action === RemoteActions.RIGHT) {
+                this._focusSetting(this._els.doneButton);
+            } else if (action === RemoteActions.OK && !e.repeat) {
+                if (this._settingsFocus === this._els.contrastButton) this._toggleContrast();
+                else history.back();
+            } else if (action === RemoteActions.BACK && !e.repeat) {
+                history.back();
+            }
+            return;
+        }
         let nr, nc;
 
         if (action === RemoteActions.DOWN) {
@@ -269,9 +306,15 @@ class HomePage {
             this._els.redHint.classList.toggle('visible', row === 2);
         }
 
-        // Instant scroll for content row only — manual scrollLeft avoids reflow on WebOS
-        if ((row === 2 || row === 3) && col >= 0) {
-            this._scrollCard(target, col);
+        // Repeated arrows can arrive in one frame. Keep OK synchronous, but
+        // measure only the last focused card after its title has expanded.
+        if ((row === 2 || row === 3) && target.parentElement && this._scrollFrame === null) {
+            this._scrollFrame = requestAnimationFrame(() => {
+                this._scrollFrame = null;
+                if (this._focusRow === 2 || this._focusRow === 3) {
+                    this._scrollCard(this._prevFocused, this._focusCol);
+                }
+            });
         }
     }
 
@@ -281,8 +324,7 @@ class HomePage {
         const STEP = cardWidth + GAP;
         const list = card.parentElement;
         if (!list) return;
-        if (!this._rowListWidth) this._rowListWidth = list.clientWidth || 1776;
-        const cw = this._rowListWidth;
+        const cw = list.clientWidth;
         const cardStart = col * STEP;
         const cardEnd = cardStart + cardWidth;
         const sl = list.scrollLeft;
@@ -300,7 +342,7 @@ class HomePage {
         if (focused === this._els.cardLive) return this._navigate('livetv');
         if (focused === this._els.cardMovies) return this._navigate('movies');
         if (focused === this._els.cardSeries) return this._navigate('series');
-        if (focused === this._els.btnSettings) return this._navigate('settings');
+        if (focused === this._els.btnSettings) return this._openSettings();
         if (focused === this._els.btnLogout) return this._handleLogout();
 
         // Tab buttons
@@ -325,6 +367,11 @@ class HomePage {
 
     // ─── Tab Toggle ────────────────────────────────────────────
 
+    _selectTab(showFavourites) {
+        this._setFocus(1, showFavourites ? 1 : 0);
+        this._switchTab(showFavourites);
+    }
+
     _switchTab(showFavourites) {
         if (this._showFavourites === showFavourites) return;
         this._showFavourites = showFavourites;
@@ -339,6 +386,45 @@ class HomePage {
 
         // Rebuild the content row in focus grid
         this._rebuildContentRow();
+    }
+
+    _openSettings() {
+        if (this._settingsFocus) return;
+        WebOSBackHandler.pushPageState(HomePage.PAGE_ID, { settings: true });
+        this._setFocus(4, 0);
+        this._prevFocused.classList.remove('focused');
+        this._els.settingsDialog.hidden = false;
+        this._renderContrast();
+        this._focusSetting(this._els.contrastButton);
+    }
+
+    _focusSetting(button) {
+        this._settingsFocus?.classList.remove('focused');
+        this._settingsFocus = button;
+        button.classList.add('focused');
+        button.focus({ preventScroll: true });
+    }
+
+    _toggleContrast() {
+        Settings.setUiConfig({ highContrast: !Settings.ui.highContrast });
+        this._renderContrast();
+        this._focusSetting(this._els.contrastButton);
+    }
+
+    _renderContrast() {
+        const enabled = !!Settings.ui.highContrast;
+        document.documentElement.classList.toggle('high-contrast', enabled);
+        this._els.contrastButton.setAttribute('aria-pressed', String(enabled));
+        this._els.contrastValue.textContent = enabled ? 'On' : 'Off';
+    }
+
+    onHistoryBack() {
+        if (!this._settingsFocus) return;
+        this._settingsFocus.classList.remove('focused');
+        this._settingsFocus = null;
+        this._els.settingsDialog.hidden = true;
+        this._setFocus(4, 0);
+        this._els.btnSettings.focus({ preventScroll: true });
     }
 
     // ─── Clock ─────────────────────────────────────────────────
@@ -447,19 +533,21 @@ class HomePage {
         const items = this._favouriteItems;
         const list = this._els.favouritesList;
 
-        if (this._favouriteCards) {
-            this._favouriteCards.forEach(c => c.remove());
-        }
-        this._favouriteCards = [];
+        const cards = this._favouriteCards;
+        this._els.favouritesEmpty.style.display = items.length ? 'none' : 'flex';
 
-        if (items.length === 0) {
-            this._els.favouritesEmpty.style.display = 'flex';
+        // Keep decoded posters and the horizontal scroll offset on a single removal.
+        const removed = cards.length === items.length + 1
+            ? cards.findIndex((card, i) => card.dataset.itemId !== items[i]?.id)
+            : -1;
+        if (removed >= 0 && items.every((item, i) => cards[i < removed ? i : i + 1].dataset.itemId === item.id)) {
+            cards.splice(removed, 1)[0].remove();
         } else {
-            this._els.favouritesEmpty.style.display = 'none';
-            items.forEach((item) => {
+            cards.forEach(card => card.remove());
+            this._favouriteCards = items.map(item => {
                 const card = this._createRecentCard(item);
                 list.appendChild(card);
-                this._favouriteCards.push(card);
+                return card;
             });
         }
         this._rebuildContentRow();
@@ -556,7 +644,8 @@ class HomePage {
 
         if (this._focusRow === 3) {
             if (this._newEpisodeCards.length === 0) {
-                this._setFocus(2, Math.min(this._focusCol, Math.max(0, this._rows[2].length - 1)));
+                if (this._rows[2].length) this._setFocus(2, Math.min(this._focusCol, this._rows[2].length - 1));
+                else this._setFocus(1, this._showFavourites ? 1 : 0);
             } else {
                 this._setFocus(3, Math.min(this._focusCol, this._newEpisodeCards.length - 1));
             }
