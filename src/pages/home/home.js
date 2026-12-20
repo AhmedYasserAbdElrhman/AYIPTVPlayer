@@ -398,21 +398,22 @@ class HomePage {
 
     // ─── Counts ────────────────────────────────────────────────
 
-    /**
-     * Update category counts externally after data loads.
-     */
-    setCounts(live, movies, series) {
-        this._els.liveCount.textContent = `${live} channel${live !== 1 ? 's' : ''}`;
-        this._els.moviesCount.textContent = `${movies} movie${movies !== 1 ? 's' : ''}`;
-        this._els.seriesCount.textContent = `${series} series`;
+    _loadCounts() {
+        this._loadCount('liveCount', LiveService.getStreams(), 'channel');
+        this._loadCount('moviesCount', VodService.getStreams(), 'movie');
+        this._loadCount('seriesCount', SeriesService.getSeries(), 'series');
     }
 
-    _loadCounts() {
-        const live = LiveService.getCachedCount();
-        const movies = VodService.getCachedCount();
-        const series = SeriesService.getCachedCount();
-        if (live != null && movies != null && series != null) {
-            this.setCounts(live, movies, series);
+    async _loadCount(key, request, label) {
+        const target = this._els[key];
+        target.textContent = 'Loading…';
+        try {
+            const { length } = await request;
+            if (target !== this._els[key]) return;
+            const suffix = length === 1 || label === 'series' ? '' : 's';
+            target.textContent = `${length} ${label}${suffix}`;
+        } catch {
+            if (target === this._els[key]) target.textContent = 'Unavailable';
         }
     }
 

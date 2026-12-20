@@ -15,6 +15,7 @@ class Cache {
     constructor(defaultTTL = 300000) {
         /** @type {Map<string, { data: any, expiresAt: number, createdAt: number }>} */
         this._store = new Map();
+        this._pending = new Map();
         this._defaultTTL = defaultTTL;
         this._hits = 0;
         this._misses = 0;
@@ -47,6 +48,22 @@ class Cache {
 
         this._hits++;
         return entry.data;
+    }
+
+    // Home and a newly opened catalogue can request the same list concurrently.
+    async load(key, fetchFn, forceRefresh = false) {
+        if (!forceRefresh && this._pending.has(key)) return this._pending.get(key);
+
+        const request = fetchFn();
+        this._pending.set(key, request);
+        try {
+            const data = await request;
+            // A refresh or logout may have superseded this request.
+            if (this._pending.get(key) === request) this.set(key, data);
+            return data;
+        } finally {
+            if (this._pending.get(key) === request) this._pending.delete(key);
+        }
     }
 
     /**
@@ -99,6 +116,7 @@ class Cache {
      * @returns {boolean} True if entry existed and was removed
      */
     delete(key) {
+        this._pending.delete(key);
         return this._store.delete(key);
     }
 
@@ -130,6 +148,7 @@ class Cache {
      */
     clear() {
         this._store.clear();
+        this._pending.clear();
         this._hits = 0;
         this._misses = 0;
     }

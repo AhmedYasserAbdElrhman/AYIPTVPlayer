@@ -26,8 +26,5 @@ export async function fetchWithCache(cache, key, fetchFn, options = {}) {
         }
     }
 
-    const result = await fetchFn();
-    cache.set(key, result);
-    return result;
+    return cache.load(key, fetchFn, forceRefresh);
 }
-
