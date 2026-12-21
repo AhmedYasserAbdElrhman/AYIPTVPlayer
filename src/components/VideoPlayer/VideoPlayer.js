@@ -730,7 +730,6 @@ class VideoPlayer {
         // Non-recoverable or retries exhausted — show final error
         this._retryOnOK = retryLimit > 0;
         console.warn(`[VideoPlayer] Playback failed: ${msg} (code ${code})`);
-        console.log(`[VideoPlayer] URL: ${this._currentInfo.url}`);
         if (retryLimit) msg += '. Press OK to retry.';
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');
