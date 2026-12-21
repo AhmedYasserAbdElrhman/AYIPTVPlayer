@@ -356,3 +356,192 @@ test('return from suspension puts OK on Play even when Next episode had focus', 
     assert.equal(page._episodeIdx, 0);
     assert.equal(video.currentTime, 42);
 });
+
+test('a play rejection without a media error leaves a working OK retry', async t => {
+    const { page, video, node, key, play } = await mount(t);
+    play.mock.mockImplementationOnce(async () => {
+        video.paused = true;
+        throw new DOMException('User action required', 'NotAllowedError');
+    });
+    page._player.load({ ...movie, mode: 'fullscreen' });
+    await Promise.resolve();
+    assert.equal(node('loading').classList.contains('vplayer__loading--active'), false);
+    assert.match(node('error-text').textContent, /OK to retry/);
+    key('Enter');
+    assert.equal(play.mock.callCount(), 3);
+    assert.equal(video.paused, false);
+});
+
+test('an older play rejection cannot cancel the controls for a newer channel', async t => {
+    const { page, play, video, node } = await mount(t);
+    const player = page._player;
+    let rejectOld;
+    play.mock.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject; }));
+    player.load({ url: 'https://example.invalid/old.m3u8', live: true });
+    player.load({ url: 'https://example.invalid/current.m3u8', live: true });
+    video.paused = true; // The replacement decoder has queued play but is not advancing yet.
+    rejectOld(new DOMException('Source changed', 'AbortError'));
+    await Promise.resolve();
+    assert.equal(node('play-btn').classList.contains('vplayer__play-btn--paused'), true);
+    assert.equal(node('error').classList.contains('vplayer__error--active'), false);
+});
+
+test('a movie waiting at 0.26 seconds after playing gets a bounded startup retry', async t => {
+    const { video, play, runTimer, node, key, timers } = await mount(t);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        video.send('playing');
+        video.currentTime = 0.26;
+        video.send('timeupdate');
+        video.send('waiting');
+        runTimer(300);
+        assert.equal(node('loading').classList.contains('vplayer__loading--active'), true);
+        runTimer(12000);
+        if (attempt < 2) runTimer(2000);
+    }
+    assert.equal(play.mock.callCount(), 3);
+    assert.match(node('error-text').textContent, /OK to retry/);
+    assert.equal(timers.size, 0);
+    key('Enter');
+    assert.equal(play.mock.callCount(), 4);
+});
+
+test('a silent live start can be cancelled by selecting another source during retry', async t => {
+    const { page, video, play, runTimer, timers, node } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, ready: false,
+    });
+    runTimer(25000);
+    assert.match(node('error-text').textContent, /Retrying/);
+    page._player.load({ url: 'https://example.invalid/other.m3u8', live: true });
+    assert.equal([...timers.values()].includes(2000), false);
+    video.send('playing');
+    for (const position of [1, 2, 3]) {
+        video.currentTime = position;
+        video.send('timeupdate');
+    }
+    assert.equal([...timers.values()].some(ms => ms === 25000 || ms === 12000), false);
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('late metadata and playing from a timed-out request cannot cancel its replacement', async t => {
+    const { video, play, runTimer, node } = await mount(t, { ready: false });
+    runTimer(25000);
+    video.send('loadedmetadata');
+    video.send('playing');
+    video.send('waiting');
+    assert.equal(node('error').classList.contains('vplayer__error--active'), true);
+    runTimer(2000);
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('explicit pause, stop and Back disarm startup checks without replaying the source', async t => {
+    const { page, timers, play, video } = await mount(t);
+    const player = page._player;
+    const watching = () => [...timers.values()].includes(25000);
+    assert.equal(watching(), true);
+    player.pause();
+    assert.equal(watching(), false);
+    player.resume();
+    assert.equal(watching(), true);
+    player.stop();
+    video.send('waiting');
+    assert.equal(watching(), false);
+    assert.equal([...timers.values()].includes(300), false);
+    page.destroy();
+    assert.equal(timers.size, 0);
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('a slow HLS connection gets time to open and a moving clock cancels the shorter stall timer', async t => {
+    const { video, play, timers, runTimer } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, ready: false,
+    });
+    video.send('stalled');
+    assert.equal([...timers.values()].includes(12000), false);
+    assert.equal([...timers.values()].includes(25000), true);
+    video.send('playing');
+    video.currentTime = 0.04;
+    video.send('timeupdate');
+    video.send('waiting');
+    runTimer(300);
+    assert.equal([...timers.values()].includes(12000), true);
+    video.send('playing');
+    video.currentTime = 1;
+    video.send('timeupdate');
+    video.currentTime = 2.1;
+    video.send('timeupdate');
+    assert.equal([...timers.values()].some(ms => ms === 12000 || ms === 25000), false);
+    assert.equal(play.mock.callCount(), 1);
+});
+
+test('a timed-out source keeps its retry prompt until one explicit restart', async t => {
+    const { page, play, video, runTimer, node } = await mount(t, { ready: false });
+    const player = page._player;
+    const failed = t.mock.fn();
+    page._rootEl.addEventListener('player:error', failed);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        runTimer(25000);
+        if (attempt < 2) runTimer(2000);
+    }
+    assert.equal(failed.mock.calls[0].arguments[0].detail.retryable, true);
+    assert.equal(player.retryIfFailed(), true);
+    assert.equal(player.retryIfFailed(), false);
+    assert.equal(play.mock.callCount(), 4);
+    assert.equal(video.paused, false);
+    assert.equal(node('error').classList.contains('vplayer__error--active'), false);
+});
+
+test('opening a stalled movie gives a growing native buffer one extra interval', async t => {
+    const { video, runTimer, play, node } = await mount(t);
+    let end = 2;
+    video.buffered = { length: 1, start: () => 0, end: () => end };
+    video.send('playing');
+    video.currentTime = 0.26;
+    video.send('timeupdate');
+    video.send('waiting');
+    end = 3;
+    runTimer(12000);
+    assert.equal(node('error').classList.contains('vplayer__error--active'), false);
+    end = 4;
+    runTimer(12000);
+    runTimer(2000);
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('a live-edge jump to 19.28 seconds is not sustained playback', async t => {
+    const { video, runTimer, node } = await mount(t, { stream: { ...movie, contentType: 'live' } });
+    video.send('playing');
+    video.currentTime = 19.28;
+    video.send('timeupdate');
+    video.send('waiting');
+    runTimer(12000);
+    assert.match(node('error-text').textContent, /Retrying/);
+});
+
+test('OK on a failed mini-player reconnects once and keeps the selected channel', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { page, play, root, runTimer, key } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, ready: false,
+    });
+    const live = new LiveTVPage();
+    live._player = page._player;
+    live._player.enterMini();
+    live._container = new Element();
+    live._cache();
+    live._el.playerMount = root;
+    live._playingId = 7;
+    live._region = 4;
+    live._viewStreams = [{ stream_id: 7 }];
+    const stop = t.mock.method(live, '_stop', () => {});
+    live._bind();
+    for (let attempt = 0; attempt < 3; attempt++) {
+        runTimer(25000);
+        if (attempt < 2) runTimer(2000);
+    }
+    assert.equal(stop.mock.callCount(), 0);
+    key('Enter');
+    assert.equal(live._playingId, 7);
+    assert.equal(live._isFS, false);
+    assert.equal(play.mock.callCount(), 4);
+    root.send('player:error', { detail: { retryable: false } });
+    assert.equal(stop.mock.callCount(), 1);
+});

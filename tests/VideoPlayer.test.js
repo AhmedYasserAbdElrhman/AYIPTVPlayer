@@ -28,7 +28,7 @@ function setup(t) {
     player._els = { video, root: el, errorWrap: el, errorText: {}, timeTotal: {}, progressFill: el, timeCurrent: {} };
     player._isMounted = true;
     player._currentInfo = { url: episode };
-    t.mock.method(player, '_isWebOSVod', () => true);
+    t.mock.method(player, '_isWebOSHttp', () => true);
     player._bindVideoEvents();
     function fail(code) {
         video.error = { code };
@@ -126,10 +126,53 @@ test('a failed seek cannot save an unconfirmed position as watched', t => {
 test('live playback ignores seek and keeps its normal unsupported-source handling', t => {
     const { player, video, loads, timers, fail } = setup(t);
     player._isLive = true;
-    player._isWebOSVod.mock.restore();
     player.seekTo(654);
     fail(4);
     assert.equal(video.currentTime, 714);
     assert.deepEqual(loads, []);
     assert.equal(timers.size, 0);
+});
+
+test('webOS bounds repeated source errors even when playing fires before the clock moves', t => {
+    const { video, loads, timers, fail, retry, player } = setup(t);
+    video.currentTime = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        video.dispatchEvent(new Event('playing'));
+        fail(4);
+        retry();
+    }
+    video.dispatchEvent(new Event('playing'));
+    fail(4);
+    assert.equal(loads.length, 2);
+    assert.match(player._els.errorText.textContent, /OK to retry/);
+    assert.equal(timers.size, 0);
+});
+
+test('sustained media time restores the retry budget after a successful reconnect', t => {
+    const { player, video, fail, retry } = setup(t);
+    video.currentTime = 0;
+    fail(4);
+    retry();
+    video.dispatchEvent(new Event('playing'));
+    for (const time of [0.26, 0.75, 1.25, 1.75, 2.25, 2.75]) {
+        video.currentTime = time;
+        video.dispatchEvent(new Event('timeupdate'));
+    }
+    fail(4);
+    assert.match(player._els.errorText.textContent, /Retrying \(1\/2\)/);
+});
+
+test('webOS retries an HTTP live HLS source error without seeking into a previous channel', t => {
+    const { player, video, fail, retry, loads, timers } = setup(t);
+    player._isLive = true;
+    player._currentInfo = { url: 'https://example.invalid/channel.m3u8', live: true };
+    for (let i = 0; i < 2; i++) {
+        fail(4);
+        retry();
+        assert.equal(video.currentTime, 0);
+    }
+    fail(4);
+    assert.equal(timers.size, 0);
+    assert.equal(loads.length, 2);
+    assert.match(player._els.errorText.textContent, /OK to retry/);
 });
