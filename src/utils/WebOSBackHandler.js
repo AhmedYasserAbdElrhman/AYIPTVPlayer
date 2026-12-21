@@ -65,7 +65,7 @@ class WebOSBackHandler {
     /**
      * Trigger app exit
      */
-    static exitApp() {
+    exitApp() {
         if (window.webOS && window.webOS.platformBack) {
             console.log('[WebOSBackHandler] Exiting app via webOS.platformBack');
             window.webOS.platformBack();
