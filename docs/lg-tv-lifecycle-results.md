@@ -27,7 +27,7 @@ The viewer used the TV remote to leave and reopen AY. The tests used real provid
 | Live mini-player, second channel | 5 → 6 | Paused on hide at 80.032 s. The same channel reconnected once. One moving video, no error and no pending marker. | Mini-player, same category, both filters, focused row and 1,127 px offset |
 | Quick Home and return, second channel | 6 → 6 | Hidden for 3.621 s. The clock paused at 132.359 s and a record was present while hidden. The same document cleared it and made one reconnect request. | Same mini-player and filtered selection at 1,127 px → Home |
 
-Both VOD launches had zero play requests before OK and zero resume prompts. The native element still reported a pending seek while paused. After one injected Enter key, the seek finished, the clock advanced and exactly one video was playing. Back was exercised through the browser history API. On the first live channel the initial source stopped at 6.2 s before Home. The marker was consumed and one video element remained. That trial verifies state restoration only. The [playback report](lg-tv-playback-results.md) covers native error 4 and retries. Its cause on this stream is unknown.
+Both VOD launches had zero play requests before OK and zero resume prompts. The native element still reported a pending seek while paused. After one injected Enter key, the seek finished, the clock advanced and exactly one video was playing. Back was exercised through the browser history API. On the first live channel the initial source stopped at 6.2 s before Home. The marker was consumed and one video element remained. That trial verifies state restoration only. The cause of native error 4 on this stream is unknown.
 
 ### Earlier episode and one-time consumption on the installed build
 
