@@ -1,5 +1,8 @@
 import Settings from '../config/settings.js';
 import { Router } from './Router.js';
+import readCatalogue from './readCatalogue.js';
+
+const CATALOGUE_ACTIONS = new Set(['get_live_streams', 'get_vod_streams', 'get_series']);
 
 /**
  * Low-level HTTP client for Xtream Codes API.
@@ -19,7 +22,8 @@ class XtreamClient {
      */
     async execute(endpoint, options = {}) {
         const urlRequest = Router.request(endpoint);
-        return this._performRequest(urlRequest, options);
+        const catalogue = CATALOGUE_ACTIONS.has(endpoint.action) && !endpoint.params.category_id;
+        return this._performRequest(urlRequest, options, catalogue);
     }
 
     /**
@@ -39,7 +43,7 @@ class XtreamClient {
      * @returns {Promise<any>}
      * @private
      */
-    async _performRequest(urlRequest, options = {}) {
+    async _performRequest(urlRequest, options = {}, catalogue = false) {
         const { timeout, retryAttempts, retryDelay } = Settings.api;
         const { requestId } = options;
 
@@ -88,8 +92,8 @@ class XtreamClient {
                     throw new XtreamApiError('Unexpected HTML response from server', 0, urlRequest.url);
                 }
 
-                const data = await response.json();
-                return data;
+                if (catalogue) return await readCatalogue(response);
+                return await response.json();
 
             } catch (error) {
                 clearTimeout(timeoutId);

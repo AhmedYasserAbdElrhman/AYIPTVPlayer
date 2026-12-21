@@ -23,7 +23,10 @@ class XtreamAuth {
     async login(host, port, username, password, useSSL = false) {
         Settings.setServer(host, port, useSSL);
         Settings.setCredentials(username, password);
+        return this._authenticate();
+    }
 
+    async _authenticate() {
         const validation = Settings.validate();
         if (!validation.valid) {
             throw new Error(`Missing required fields: ${validation.missing.join(', ')}`);
@@ -86,14 +89,10 @@ class XtreamAuth {
      */
     async restoreSession() {
         try {
-            const { host, port, useSSL } = Settings.server;
-            const { username, password } = Settings.credentials;
-
-            if (!host || !port || !username || !password) {
-                return null;
-            }
-
-            return await this.login(host, port, username, password, useSSL);
+            // Settings.init() already loaded this account. Re-saving it would
+            // start two more encryption jobs while Home is being mounted.
+            if (!Settings.validate().valid) return null;
+            return await this._authenticate();
         } catch (error) {
             console.warn('[XtreamAuth] Failed to restore session:', error.message);
             return null;

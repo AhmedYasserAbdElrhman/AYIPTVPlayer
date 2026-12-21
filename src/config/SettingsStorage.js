@@ -31,8 +31,11 @@ class SettingsStorage {
                 data.credentials = JSON.parse(
                     await CryptoHelper.decrypt(data.credentials),
                 );
+            } else if (data.credentials && typeof data.credentials === 'object') {
+                // Restoring an existing account no longer saves settings.
+                // Finish the one-time legacy migration before returning them.
+                await this.save(data);
             }
-            // else: legacy plain-text credentials — re-encrypted on next save
 
             delete data._version;
             return data;

@@ -148,3 +148,29 @@ test('rapid arrows measure and scroll only the final Home card before paint', t 
     page.destroy();
     assert.equal(frames.size, 0);
 });
+
+test('Down works with three pending catalogues and late counts cannot update a new Home', async t => {
+    const page = home();
+    const complete = [];
+    for (const [service, method] of [[LiveService, 'getStreams'], [VodService, 'getStreams'], [SeriesService, 'getSeries']]) {
+        t.mock.method(service, 'getCategories', async () => []);
+        t.mock.method(service, 'getCachedCount', () => null);
+        t.mock.method(service, method, () => new Promise(resolve => complete.push(resolve)));
+    }
+    page._loadCounts();
+    assert.equal(complete.length, 3);
+    page._onKeyDown({ key: 'ArrowDown', preventDefault() {}, stopPropagation() {} });
+    assert.equal(page._prevFocused, page._els.tabRecent);
+    complete[2]([{}, {}]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page._els.seriesCount.textContent, '2 series');
+    assert.equal(page._els.moviesCount.textContent, 'Loading…');
+    assert.equal(page._prevFocused, page._els.tabRecent);
+
+    page._els = { liveCount: {}, moviesCount: {} };
+    complete[0]([{}]);
+    complete[1]([{}]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page._els.liveCount.textContent, undefined);
+    assert.equal(page._els.moviesCount.textContent, undefined);
+});

@@ -40,3 +40,44 @@ test('an old request cannot overwrite the current catalogue after cache reset or
         assert.deepEqual(cache.get('items'), ['new']);
     }
 });
+
+test('restoring saved settings authenticates once without encrypting and saving them again', async t => {
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const previous = { server: Settings.server, credentials: Settings.credentials };
+    Settings.server = { host: 'example.invalid', port: '80', useSSL: false };
+    Settings.credentials = { username: 'test', password: 'test' };
+    t.after(() => { Object.assign(Settings, previous); XtreamAuth.logout(); });
+    const save = t.mock.method(Settings, '_saveToStorage', () => {});
+    const authenticate = t.mock.method(client, 'execute', async () => ({ user_info: { auth: 1 } }));
+    const session = await XtreamAuth.restoreSession();
+    assert.ok(session.userInfo.isAuthenticated());
+    assert.equal(authenticate.mock.callCount(), 1);
+    assert.equal(save.mock.callCount(), 0);
+    await XtreamAuth.login('new.invalid', '81', 'new', 'test');
+    assert.equal(Settings.server.host, 'new.invalid');
+    assert.equal(Settings.credentials.username, 'new');
+    assert.ok(save.mock.callCount() > 0);
+});
+
+test('only legacy settings need a one-time encrypted write during startup', async t => {
+    const { default: storage } = await import('../src/config/SettingsStorage.js');
+    const { default: cryptoHelper } = await import('../src/utils/CryptoHelper.js');
+    const legacy = { credentials: { username: 'test', password: 'demo' }, ui: { highContrast: true } };
+    let saved = JSON.stringify({ ...legacy, _version: 1 });
+    const write = t.mock.fn((key, value) => { saved = value; });
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true, value: { getItem: () => saved, setItem: write },
+    });
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'localStorage', original);
+        else delete globalThis.localStorage;
+    });
+    t.mock.method(cryptoHelper, 'encrypt', async () => 'encrypted');
+    t.mock.method(cryptoHelper, 'decrypt', async () => JSON.stringify(legacy.credentials));
+    assert.deepEqual(await storage.load(), legacy);
+    assert.equal(write.mock.callCount(), 1);
+    assert.equal(JSON.parse(saved).credentials, 'encrypted');
+    assert.deepEqual(await storage.load(), legacy);
+    assert.equal(write.mock.callCount(), 1);
+});
