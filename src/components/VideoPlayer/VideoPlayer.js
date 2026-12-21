@@ -29,6 +29,10 @@ const MAX_RETRIES = 5;
 const WEBOS_RETRIES = 2;
 const RETRY_DELAY = 2000; // ms between retries
 const LOADING_DEBOUNCE = 300; // ms before showing spinner
+const STARTUP_PROGRESS = 2; // seconds of media time, excluding seeks
+// Slow native HLS loads on LG can take more than 13s before metadata.
+const CONNECT_TIMEOUT = 25000;
+const STARTUP_STALL_TIMEOUT = 12000;
 
 class VideoPlayer {
     constructor({ onRemoteAction } = {}) {
@@ -49,6 +53,11 @@ class VideoPlayer {
         this._retryCount = 0;
         this._retryTimer = null;
         this._savedTime = 0; // position to restore after retry
+        this._playRequest = null;
+        this._startupTimer = null;
+        this._lastPosition = 0;
+        this._progressStart = 0;
+        this._retryOnOK = false;
 
         // Loading debounce timer
         this._loadingTimer = null;
@@ -62,7 +71,7 @@ class VideoPlayer {
 
         // Bind event callbacks once to avoid GC churn
         this._onPlay = () => {
-            if (!this.isActive() || this._paused) this._els.video.pause();
+            if (!this.isActive() || this._paused || this._retryOnOK) this._els.video.pause();
             else this._syncPlayState(true);
         };
         this._onPause = () => this._syncPlayState(false);
@@ -70,22 +79,35 @@ class VideoPlayer {
         this._onError = () => this._handleError();
         this._onLoadedMeta = () => this._onMetadataReady();
         this._onWaiting = () => {
-            if (this._paused || this._els.video.error || this._retryTimer !== null) return;
+            if (!this.isActive() || this._paused || this._retryOnOK || this._els.video.error || this._retryTimer !== null) return;
             clearTimeout(this._loadingTimer);
             this._loadingTimer = setTimeout(() => this._showLoading(true), LOADING_DEBOUNCE);
         };
         this._onCanPlay = () => this._showLoading(false);
         this._onPlaying = () => {
-            if (!this.isActive() || this._paused) {
+            if (!this.isActive() || this._paused || this._retryOnOK) {
                 this._els.video.pause();
                 return;
             }
             if (this._els.video.error) return;
             this._cancelRetry();
-            // Metadata can arrive even when the subsequent media request fails.
+            this._showLoading(false);
+        };
+        this._onTimeUpdate = () => {
+            const video = this._els.video;
+            if (this._startupTimer === null || video.paused || video.seeking || video.error) return;
+            // A live-edge timestamp jump can precede the very first decoded frame.
+            if (this._isLive && video.currentTime - this._lastPosition > STARTUP_PROGRESS) {
+                this._progressStart = video.currentTime;
+            }
+            // webOS can report playing and then freeze on the first frame.
+            if (video.currentTime - this._progressStart < STARTUP_PROGRESS) {
+                if (video.currentTime > this._lastPosition) this._watchStartup(STARTUP_STALL_TIMEOUT);
+                return;
+            }
+            this._cancelStartup();
             this._retryCount = 0;
             this._savedTime = 0;
-            this._showLoading(false);
         };
     }
 
@@ -108,6 +130,7 @@ class VideoPlayer {
         this._unbindVideoEvents();
         this._stopProgressLoop();
         clearTimeout(this._overlayTimer);
+        this._cancelStartup();
         this._cancelRetry();
         clearTimeout(this._loadingTimer);
 
@@ -175,6 +198,7 @@ class VideoPlayer {
         const video = this._els.video;
         const wasActive = !video.ended && (!video.error || this._retryTimer !== null);
         this._paused = true;
+        this._cancelStartup();
         this._cancelRetry();
         this._showLoading(false);
         video.pause();
@@ -191,7 +215,7 @@ class VideoPlayer {
         this._paused = false;
         // Reconnect live streams at the live edge instead of replaying stale buffers.
         if (this._isLive || video.error) this._retrySource();
-        else this._els.video.play().catch(() => this._syncPlayState(false));
+        else this._playVideo();
     }
 
     /**
@@ -199,6 +223,7 @@ class VideoPlayer {
      */
     stop() {
         if (!this._isMounted) return;
+        this._cancelStartup();
         this._cancelRetry();
         const video = this._els.video;
         video.pause();
@@ -245,6 +270,14 @@ class VideoPlayer {
 
     isFullscreen() {
         return this._isFullscreen;
+    }
+
+    retryIfFailed() {
+        if (!this.isActive() || !this._retryOnOK || this._retryTimer !== null) return false;
+        this._retryCount = 0;
+        this._paused = false;
+        this._retrySource();
+        return true;
     }
 
     getCurrentTime() {
@@ -301,6 +334,7 @@ class VideoPlayer {
         const v = this._els.video;
         v.addEventListener('play', this._onPlay);
         v.addEventListener('playing', this._onPlaying);
+        v.addEventListener('timeupdate', this._onTimeUpdate);
         v.addEventListener('pause', this._onPause);
         v.addEventListener('ended', this._onEnded);
         v.addEventListener('error', this._onError);
@@ -340,6 +374,7 @@ class VideoPlayer {
         if (!v) return;
         v.removeEventListener('play', this._onPlay);
         v.removeEventListener('playing', this._onPlaying);
+        v.removeEventListener('timeupdate', this._onTimeUpdate);
         v.removeEventListener('pause', this._onPause);
         v.removeEventListener('ended', this._onEnded);
         v.removeEventListener('error', this._onError);
@@ -352,11 +387,65 @@ class VideoPlayer {
 
     _loadSource(url) {
         const video = this._els.video;
+        this._progressStart = 0;
+        this._retryOnOK = false;
+        this._cancelStartup();
         clearTimeout(this._loadingTimer);
         this._showLoading(true);
         video.src = url;
         video.load();
-        if (!this._paused) video.play().catch(() => this._syncPlayState(false));
+        if (!this._paused) this._playVideo();
+    }
+
+    _playVideo() {
+        const video = this._els.video;
+        this._watchStartup(CONNECT_TIMEOUT);
+        const request = video.play();
+        this._playRequest = request;
+        request?.catch(() => {
+            // The same video element is reused when switching channels.
+            if (this._playRequest !== request || !this.isActive() || this._paused || video.error) return;
+            this._cancelStartup();
+            this._syncPlayState(false);
+            this._showLoading(false);
+            this._retryOnOK = true;
+            this._els.errorText.textContent = 'Playback failed. Press OK to retry.';
+            this._els.errorWrap.classList.add('vplayer__error--active');
+        });
+    }
+
+    _watchStartup(delay, allowBufferGrace = true) {
+        const video = this._els.video;
+        this._lastPosition = video.currentTime;
+        const bufferedEnd = () => {
+            const ranges = video.buffered;
+            if (!ranges) return 0;
+            for (let i = 0; i < ranges.length; i++) {
+                if (ranges.start(i) <= video.currentTime && ranges.end(i) >= video.currentTime) return ranges.end(i);
+            }
+            return 0;
+        };
+        const initialEnd = bufferedEnd();
+        clearTimeout(this._startupTimer);
+        this._startupTimer = setTimeout(() => {
+            if (!this.isActive() || this._paused || document.hidden || video.ended || video.error) return;
+            if (!video.paused && !video.seeking && video.currentTime > this._lastPosition) {
+                this._onTimeUpdate();
+                return;
+            }
+            // Allow one more interval when bytes are still reaching the playhead.
+            if (allowBufferGrace && (video.seeking || bufferedEnd() > initialEnd)) {
+                this._watchStartup(STARTUP_STALL_TIMEOUT, false);
+                return;
+            }
+            this._handleError(true);
+        }, delay);
+    }
+
+    _cancelStartup() {
+        clearTimeout(this._startupTimer);
+        this._startupTimer = null;
+        this._playRequest = null;
     }
 
     // ─── Key Handling (fullscreen only) ──────────────────────
@@ -386,14 +475,7 @@ class VideoPlayer {
             return;
         }
 
-        const error = this._els.video.error;
-        if (action === RemoteActions.OK && error && this._retryLimit(error.code)) {
-            if (this._retryTimer !== null) return;
-            this._retryCount = 0;
-            this._paused = false;
-            this._retrySource();
-            return;
-        }
+        if (action === RemoteActions.OK && (this._retryTimer !== null || this.retryIfFailed())) return;
 
         // Show overlay on any key if hidden
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
@@ -552,7 +634,9 @@ class VideoPlayer {
 
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = Math.max(0, Math.min(video.duration, seconds));
+        this._progressStart = this._savedTime;
         video.currentTime = this._savedTime;
+        if (this._startupTimer !== null) this._watchStartup(CONNECT_TIMEOUT);
         if (!this._isPlaying) this._updateProgress();
     }
 
@@ -569,7 +653,6 @@ class VideoPlayer {
             const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
             if (overlayVisible) this._showOverlay();
             this._els.errorWrap.classList.remove('vplayer__error--active');
-            this._showLoading(false);
         } else {
             clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
@@ -577,19 +660,22 @@ class VideoPlayer {
     }
 
     _handleEnded() {
+        this._cancelStartup();
         this._syncPlayState(false);
         this._showOverlay();
         this._dispatchEvent('player:ended');
     }
 
-    _isWebOSVod() {
-        return !this._isLive && /^https?:\/\//i.test(this._currentInfo?.url)
-            && /web[o0]s/i.test(navigator.userAgent);
+    _isWebOSHttp() {
+        return /^https?:\/\//i.test(this._currentInfo?.url)
+            && /web[o0]s/i.test(globalThis.navigator?.userAgent);
     }
 
     _retryLimit(code) {
         // On LG, a failed HTTP request can surface as a source error, even mid-stream.
-        if (code === 4 && this._isWebOSVod()) return WEBOS_RETRIES;
+        if (code === 4 && this._isWebOSHttp()) {
+            if (!this._isLive || /\.m3u8(?:[?#]|$)/i.test(this._currentInfo.url)) return WEBOS_RETRIES;
+        }
         return !code || code <= 2 ? MAX_RETRIES : 0;
     }
 
@@ -605,15 +691,20 @@ class VideoPlayer {
         this._loadSource(this._currentInfo.url);
     }
 
-    _handleError() {
+    _handleError(timedOut = false) {
         if (!this._currentInfo || this._retryTimer !== null) return;
+        this._cancelStartup();
         this._syncPlayState(false);
         this._showLoading(false);
 
         const video = this._els.video;
         const code = video.error?.code;
-        const retryLimit = this._retryLimit(code);
-        let msg = 'Playback error';
+        const retryLimit = timedOut ? WEBOS_RETRIES : this._retryLimit(code);
+        let msg = timedOut ? 'Playback timed out' : 'Playback error';
+        if (timedOut) {
+            this._retryOnOK = true;
+            video.pause();
+        }
         if (code === 2) msg = 'Network error';
         if (code === 3) msg = 'Decode error';
         if (code === 4) msg = retryLimit ? 'Could not load video' : 'Source not supported';
@@ -636,12 +727,12 @@ class VideoPlayer {
         }
 
         // Non-recoverable or retries exhausted — show final error
+        this._retryOnOK = retryLimit > 0;
         console.warn(`[VideoPlayer] Playback failed: ${msg} (code ${code})`);
-        console.log(`[VideoPlayer] URL: ${this._currentInfo.url}`);
         if (retryLimit) msg += '. Press OK to retry.';
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');
-        this._dispatchEvent('player:error', { code, message: msg });
+        this._dispatchEvent('player:error', { code, message: msg, retryable: this._retryOnOK });
     }
 
     // ─── Progress Loop (rAF for smooth bar, minimal DOM) ────
@@ -678,11 +769,11 @@ class VideoPlayer {
     }
 
     _onMetadataReady() {
-        if (this._els.video.error) return;
+        if (!this.isActive() || this._retryOnOK || this._els.video.error) return;
         this._cancelRetry();
         this._els.errorWrap.classList.remove('vplayer__error--active');
-        this._showLoading(false);
-
+        // A paused metadata-only load may not emit canplay until the first OK.
+        if (this._paused) this._showLoading(false);
         const v = this._els.video;
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');

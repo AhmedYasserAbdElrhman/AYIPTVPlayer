@@ -365,6 +365,37 @@ test('Live TV restores both filters before restoring the channel and scroll posi
     assert.match(page._vlist.getCellElement(25, 0).className, /focused/);
 });
 
+test('Live TV reconnects once after suspension and leaves an already paused stream paused', t => {
+    const page = liveFixture(t);
+    let playing = true;
+    page._player.pause = () => { const active = playing; playing = false; return active; };
+    page._player.resume = t.mock.fn();
+    page.onBackground();
+    page.onBackground();
+    page.onForeground();
+    page.onForeground();
+    assert.equal(page._player.resume.mock.calls.length, 1);
+    page.onBackground();
+    page.onForeground();
+    assert.equal(page._player.resume.mock.calls.length, 1);
+});
+
+test('Live TV can restore fullscreen even if its channel is outside the current filter', async t => {
+    const { default: historyService } = await import('../src/services/WatchHistoryService.js');
+    const { default: liveService } = await import('../src/api/LiveService.js');
+    const page = liveFixture(t);
+    t.mock.method(liveService, 'getStreamUrl', id => 'mock:' + id);
+    const save = t.mock.method(historyService, 'add', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    const fullscreen = t.mock.method(page, '_goFullscreen', () => { page._isFS = true; });
+    page._restoreState = { playingId: 1, activeCat: '2', chQ: 'Part 61', fullscreen: true };
+    page._applyRestoredState();
+    assert.equal(load.mock.calls[0]?.arguments[0].url, 'mock:1');
+    assert.equal(save.mock.calls.length, 0);
+    assert.equal(fullscreen.mock.calls.length, 1);
+    assert.equal(page.getState().fullscreen, true);
+});
+
 test('a second pointer click on the playing channel opens fullscreen and consumes one Back entry', async t => {
     const { default: historyService } = await import('../src/services/WatchHistoryService.js');
     const { default: liveService } = await import('../src/api/LiveService.js');

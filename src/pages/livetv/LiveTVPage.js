@@ -255,7 +255,8 @@ class LiveTVPage {
                 this._stop();
             }
         });
-        this._el.playerMount.addEventListener('player:error', () => {
+        this._el.playerMount.addEventListener('player:error', e => {
+            if (e.detail?.retryable) return; // Keep the existing OK prompt and channel selection.
             if (this._isFS) history.back();
             this._stop();
         });
@@ -690,6 +691,7 @@ class LiveTVPage {
      */
     _goFullscreen() {
         if (this._isFS || !this._player.isActive()) return;
+        if (this._player.retryIfFailed()) return;
         this._isFS = true;
         this._player.enterFullscreen();
         document.removeEventListener('keydown', this._keyHandler);
