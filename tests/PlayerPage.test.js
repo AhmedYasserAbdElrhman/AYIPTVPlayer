@@ -264,6 +264,25 @@ test('a late error while suspended cannot stop the selected live channel', async
     assert.equal(play.mock.callCount(), 2);
 });
 
+test('loading stays visible until ready, and Back during a retry prevents a restart', async t => {
+    const { node, video, back, key, page, play, timers } = await mount(t);
+    page._player.load({ url: movie.url, mode: 'fullscreen' });
+    const loading = () => node('loading').classList.contains('vplayer__loading--active');
+    assert.equal(loading(), true);
+    video.send('loadedmetadata');
+    assert.equal(loading(), true);
+    video.send('canplay');
+    assert.equal(loading(), false);
+    video.error = { code: 2 };
+    video.send('error');
+    assert.match(node('error-text').textContent, /Retrying/);
+    back.mock.mockImplementation(() => page.destroy());
+    key('Back');
+    assert.equal(back.mock.callCount(), 1);
+    assert.equal(timers.size, 0);
+    assert.equal(play.mock.callCount(), 2);
+});
+
 test('a live stream opened from Last Watched reconnects exactly once on return', async t => {
     const { page, video, play } = await mount(t, { stream: { ...movie, contentType: 'live' } });
     page.onBackground();

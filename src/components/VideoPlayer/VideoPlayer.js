@@ -653,7 +653,6 @@ class VideoPlayer {
             const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
             if (overlayVisible) this._showOverlay();
             this._els.errorWrap.classList.remove('vplayer__error--active');
-            this._showLoading(false);
         } else {
             clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
@@ -773,8 +772,8 @@ class VideoPlayer {
         if (!this.isActive() || this._retryOnOK || this._els.video.error) return;
         this._cancelRetry();
         this._els.errorWrap.classList.remove('vplayer__error--active');
-        this._showLoading(false);
-
+        // A paused metadata-only load may not emit canplay until the first OK.
+        if (this._paused) this._showLoading(false);
         const v = this._els.video;
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');
