@@ -15,10 +15,11 @@ import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
-import Settings from './config/settings.js';
 import LiveService from './api/LiveService.js';
 import VodService from './api/VodService.js';
 import SeriesService from './api/SeriesService.js';
+import Settings from './config/settings.js';
+import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
 import SeriesPage from './pages/series/SeriesPage.js';
@@ -61,22 +62,28 @@ class App {
 
         this._bindGlobalEvents();
 
-        // Pause video when app goes to background (webOS Home button)
-        // Prevents webOS from killing the app for excessive background resource usage
+        const session = await this._splash.run();
+        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden && this._currentPage?._player) {
-                this._currentPage._player.pause();
+            if (document.hidden) {
+                this._currentPage?.onBackground?.();
+                savePlayback(this._currentPage, {
+                    fromDetails: this._playerFromDetails,
+                    listPage: this._savedPageId,
+                    listState: this._savedPageState,
+                });
+            } else {
+                clearPlayback();
+                this._currentPage?.onForeground?.();
             }
         });
 
-        // SplashPage owns the startup sequence: auth + preload.
-        // It returns the session if successful, null if unauthenticated.
-        const session = await this._splash.run();
-        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
-
         if (session) {
-            await this._showHome(session);
+            const recovery = takePlayback();
+            if (recovery) await this._restorePlayback(recovery);
+            else await this._showHome(session);
         } else {
+            clearPlayback();
             await this._showLogin();
         }
 
@@ -89,6 +96,19 @@ class App {
     }
 
     // ─── Page navigation ─────────────────────────────────────────
+
+    async _restorePlayback({ liveState, streamInfo, listPage, listState, itemInfo }) {
+        // Rebuild Back destinations without mounting or fetching the intermediate pages.
+        WebOSBackHandler.pushPageState(PAGES.HOME);
+        if (liveState) return this._showLiveTV(false, liveState);
+        if (listPage) {
+            this._savedPageId = listPage;
+            this._savedPageState = listState;
+            WebOSBackHandler.pushPageState(listPage);
+        }
+        if (itemInfo) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
+        await this._showPlayer(streamInfo);
+    }
 
     async _showLogin(skipPush) {
         this._destroyCurrent();
@@ -133,6 +153,7 @@ class App {
     }
 
     async _showPlayer(streamInfo) {
+        this._playerFromDetails = history.state?.page === PAGES.DETAILS;
         this._destroyCurrent();
         this._currentPage = new PlayerPage();
         WebOSBackHandler.pushPageState(PAGES.PLAYER);

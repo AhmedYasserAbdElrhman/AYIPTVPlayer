@@ -150,6 +150,15 @@ class SeriesPage {
         this._els.categoryList.scrollTop = s.catScrollTop || 0;
         this._gridRow = s.gridRow || 0;
         this._gridCol = s.gridCol || 0;
+        // After a cold launch the provider may have inserted titles before this card.
+        const savedIndex = this._gridRow * GRID_COLUMNS + this._gridCol;
+        if (s.focusedId != null && String(this._viewItems[savedIndex]?.series_id) !== s.focusedId) {
+            const index = this._viewItems.findIndex(item => String(item.series_id) === s.focusedId);
+            if (index >= 0) {
+                this._gridRow = Math.floor(index / GRID_COLUMNS);
+                this._gridCol = index % GRID_COLUMNS;
+            }
+        }
         this._setFocus(s.region ?? 2, this._sidebarIdx);
     }
 

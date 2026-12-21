@@ -81,6 +81,7 @@ class LiveTVPage {
         // DOM arrays
         this._catEls = [];
         this._visCatEls = [];
+        this._resumeLive = false;
 
         // Search
         this._catQ = '';
@@ -132,6 +133,8 @@ class LiveTVPage {
     }
 
     getState() {
+        // A second suspension can happen before the replacement catalogue arrives.
+        if (this._restoreState) return this._restoreState;
         return {
             activeCat: this._activeCat,
             catIdx: this._catIdx,
@@ -146,6 +149,16 @@ class LiveTVPage {
             catScrollTop: this._el.catList ? this._el.catList.scrollTop : 0,
             chScrollTop: this._el.chList ? this._el.chList.scrollTop : 0,
         };
+    }
+
+    onBackground() {
+        if (this._player.pause()) this._resumeLive = true;
+    }
+
+    onForeground() {
+        if (!this._resumeLive) return;
+        this._resumeLive = false;
+        this._player.resume();
     }
 
     _applyRestoredState() {
@@ -631,6 +644,7 @@ class LiveTVPage {
             live: true,
         });
 
+        if (document.hidden) this._resumeLive = true;
         if (!record) return;
         // Record in watch history
         const entry = WatchHistoryEntry.fromPlayRequest({
@@ -657,6 +671,7 @@ class LiveTVPage {
     }
 
     _stop() {
+        this._resumeLive = false;
         this._player.stop();
         this._playingId = null;
         this._el.playerPanel.classList.remove('info-panel--active');
