@@ -53,7 +53,6 @@ class CryptoHelper {
             key,
             cipherBuf,
         );
-        console.log('plainBuf', new TextDecoder().decode(plainBuf));
         return new TextDecoder().decode(plainBuf);
     }
 
