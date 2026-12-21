@@ -39,6 +39,7 @@ class VideoPlayer {
         this._overlayTimer = null;
         this._rafId = null;
         this._isPlaying = false;
+        this._paused = false;
         this._isFullscreen = false;
         this._isMounted = false;
         this._isLive = false;
@@ -60,18 +61,25 @@ class VideoPlayer {
         this._lastTimeSec = -1;
 
         // Bind event callbacks once to avoid GC churn
-        this._onPlay = () => this._syncPlayState(true);
+        this._onPlay = () => {
+            if (!this.isActive() || this._paused) this._els.video.pause();
+            else this._syncPlayState(true);
+        };
         this._onPause = () => this._syncPlayState(false);
         this._onEnded = () => this._handleEnded();
         this._onError = () => this._handleError();
         this._onLoadedMeta = () => this._onMetadataReady();
         this._onWaiting = () => {
-            if (this._els.video.error || this._retryTimer !== null) return;
+            if (this._paused || this._els.video.error || this._retryTimer !== null) return;
             clearTimeout(this._loadingTimer);
             this._loadingTimer = setTimeout(() => this._showLoading(true), LOADING_DEBOUNCE);
         };
         this._onCanPlay = () => this._showLoading(false);
         this._onPlaying = () => {
+            if (!this.isActive() || this._paused) {
+                this._els.video.pause();
+                return;
+            }
             if (this._els.video.error) return;
             this._cancelRetry();
             // Metadata can arrive even when the subsequent media request fails.
@@ -120,14 +128,16 @@ class VideoPlayer {
 
     /**
      * Load and play a stream.
-     * @param {{ url: string, title?: string, subtitle?: string, mode?: 'mini'|'fullscreen' }} info
+     * @param {{ url: string, title?: string, subtitle?: string, mode?: 'mini'|'fullscreen',
+     * live?: boolean, episodes?: boolean, startPaused?: boolean, startTime?: number }} info
      */
     load(info) {
         if (!this._isMounted) return;
 
         this._currentInfo = info;
         this._retryCount = 0;
-        this._savedTime = 0;
+        this._paused = !!info.startPaused || document.hidden === true;
+        this._savedTime = Number.isFinite(info.startTime) ? info.startTime : 0;
         this._cancelRetry();
 
         // Reset previous state
@@ -141,12 +151,7 @@ class VideoPlayer {
             this._els.root.classList.remove('vplayer--live');
         }
 
-        // Show nav buttons for episodes too
-        if (info.episodes) {
-            this._els.root.classList.add('vplayer--has-nav');
-        } else {
-            this._els.root.classList.remove('vplayer--has-nav');
-        }
+        this.setEpisodeNavigation(!!info.episodes);
 
         // Update overlay text
         this._els.title.textContent = info.title || '';
@@ -162,6 +167,31 @@ class VideoPlayer {
         // Load source (HLS or native)
         this._loadSource(info.url);
         this._showOverlay();
+    }
+
+    /** Returns whether playback was requested, including a pending automatic retry. */
+    pause() {
+        if (!this.isActive() || this._paused) return false;
+        const video = this._els.video;
+        const wasActive = !video.ended && (!video.error || this._retryTimer !== null);
+        this._paused = true;
+        this._cancelRetry();
+        this._showLoading(false);
+        video.pause();
+        this._syncPlayState(false);
+        if (video.error && wasActive) this._els.errorText.textContent = 'Playback paused. Press OK to retry.';
+        if (this._isFullscreen) this._showOverlay();
+        return wasActive;
+    }
+
+    resume() {
+        if (!this.isActive() || document.hidden || this._retryTimer !== null) return;
+        const video = this._els.video;
+        if (!this._paused && !video.paused && !video.error) return;
+        this._paused = false;
+        // Reconnect live streams at the live edge instead of replaying stale buffers.
+        if (this._isLive || video.error) this._retrySource();
+        else this._els.video.play().catch(() => this._syncPlayState(false));
     }
 
     /**
@@ -202,6 +232,13 @@ class VideoPlayer {
         this._dispatchEvent('player:mini');
     }
 
+    setEpisodeNavigation(enabled) {
+        // Keep the same button selected when a restored season finishes loading.
+        const hadNavigation = this._hasNavButtons();
+        this._els.root.classList.toggle('vplayer--has-nav', enabled);
+        if (hadNavigation !== this._hasNavButtons()) this._focusCol = enabled ? 1 : 0;
+    }
+
     isActive() {
         return this._isMounted && this._currentInfo !== null;
     }
@@ -214,6 +251,11 @@ class VideoPlayer {
         const video = this._els.video;
         // Skip progress saves while the native player reports an unconfirmed position.
         return !video || video.seeking || video.error ? 0 : video.currentTime;
+    }
+
+    getRecoveryTime() {
+        // A pending seek/retry is a valid restart target, but isn't watched progress.
+        return this.getCurrentTime() || this._savedTime;
     }
 
     getDuration() {
@@ -314,7 +356,7 @@ class VideoPlayer {
         this._showLoading(true);
         video.src = url;
         video.load();
-        video.play().catch(() => this._syncPlayState(false));
+        if (!this._paused) video.play().catch(() => this._syncPlayState(false));
     }
 
     // ─── Key Handling (fullscreen only) ──────────────────────
@@ -348,6 +390,7 @@ class VideoPlayer {
         if (action === RemoteActions.OK && error && this._retryLimit(error.code)) {
             if (this._retryTimer !== null) return;
             this._retryCount = 0;
+            this._paused = false;
             this._retrySource();
             return;
         }
@@ -494,12 +537,8 @@ class VideoPlayer {
     // ─── Playback Controls ───────────────────────────────────
 
     _togglePlay() {
-        const v = this._els.video;
-        if (v.paused) {
-            v.play().catch(() => { });
-        } else {
-            v.pause();
-        }
+        if (this._paused || this._els.video.paused) this.resume();
+        else this.pause();
     }
 
     _seek(seconds) {
@@ -561,7 +600,7 @@ class VideoPlayer {
 
     _retrySource() {
         this._retryTimer = null;
-        if (!this._isMounted || !this._currentInfo) return;
+        if (!this._isMounted || !this._currentInfo || this._paused) return;
         this._els.errorWrap.classList.remove('vplayer__error--active');
         this._loadSource(this._currentInfo.url);
     }
@@ -579,7 +618,12 @@ class VideoPlayer {
         if (code === 3) msg = 'Decode error';
         if (code === 4) msg = retryLimit ? 'Could not load video' : 'Source not supported';
 
-        if (retryLimit && !this._isLive) this._savedTime = video.currentTime || this._savedTime;
+        if (retryLimit && !this._isLive && !video.seeking) this._savedTime = video.currentTime || this._savedTime;
+        if (this._paused) {
+            this._els.errorText.textContent = 'Playback paused. Press OK to retry.';
+            this._els.errorWrap.classList.add('vplayer__error--active');
+            return;
+        }
         if (this._retryCount < retryLimit) {
             this._retryCount++;
             console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit} — ${msg}`);

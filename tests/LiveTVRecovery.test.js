@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import LiveTVPage from '../src/pages/livetv/LiveTVPage.js';
+
+function fixture(t, ids) {
+    const page = new LiveTVPage();
+    page._allStreams = ids.map(stream_id => ({ stream_id, name: 'TV ' + stream_id, category_id: 4 }));
+    page._buildIndex();
+    page._catEls = ['__all__', '4'].map(cid => ({ dataset: { cid }, style: {} }));
+    page._catNameLC = ['all', 'news'];
+    page._el = {
+        catSearch: {}, chSearch: {}, catList: {}, chList: {}, catEmpty: { style: {} },
+    };
+    t.mock.method(page, '_renderCh', offset => { page._el.chList.scrollTop = offset; });
+    t.mock.method(page, '_play', stream => { page._playingId = stream.stream_id; });
+    t.mock.method(page, '_goFullscreen', () => { page._isFS = true; });
+    t.mock.method(page, '_focusTo', region => { page._region = region; });
+    return page;
+}
+
+for (const fullscreen of [false, true]) {
+    test('restoring live ' + (fullscreen ? 'Fullscreen' : 'mini') + ' keeps focus distinct from playback after reordering', t => {
+        globalThis.localStorage = { getItem: () => null };
+        t.after(() => { delete globalThis.localStorage; });
+        const first = fixture(t, [10, 20, 30]);
+        first._restoreState = {
+            activeCat: '4', catIdx: 0, chIdx: 1, region: 4, catQ: 'news', chQ: 'TV',
+            playingId: 30, fullscreen, catScrollTop: 12, chScrollTop: 84,
+        };
+        first._applyRestoredState();
+        const fresh = fixture(t, [20, 30, 10]);
+        fresh._restoreState = JSON.parse(JSON.stringify(first.getState()));
+        fresh._applyRestoredState();
+        assert.equal(fresh._viewStreams[fresh._chIdx].stream_id, 20);
+        assert.equal(fresh._playingId, 30);
+        assert.equal(fresh._play.mock.callCount(), 1);
+        assert.equal(fresh._play.mock.calls[0].arguments[1], false);
+        assert.equal(fresh._isFS, fullscreen);
+        assert.equal(fresh._el.catSearch.value, 'news');
+        assert.equal(fresh._el.chSearch.value, 'TV');
+        assert.equal(fresh._activeCat, '4');
+        assert.equal(fresh._el.chList.scrollTop, 84);
+        assert.equal(fresh._el.catList.scrollTop, 12);
+    });
+}
+
+test('suspending while the replacement catalogue loads keeps the pending live selection', () => {
+    const page = new LiveTVPage();
+    const state = { activeCat: '4', chIdx: 12, chQ: 'TV', playingId: 30, fullscreen: true };
+    page._restoreState = state;
+    page.onBackground();
+    assert.deepEqual(page.getState(), state);
+});

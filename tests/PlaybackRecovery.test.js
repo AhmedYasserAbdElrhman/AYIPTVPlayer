@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import WatchHistoryEntry from '../src/models/WatchHistoryEntry.js';
+import WatchHistoryService from '../src/services/WatchHistoryService.js';
+import VodService from '../src/api/VodService.js';
+import LiveService from '../src/api/LiveService.js';
+import SeriesService from '../src/api/SeriesService.js';
+import Settings from '../src/config/settings.js';
+import PlayerPage from '../src/pages/player/PlayerPage.js';
+import MoviesPage from '../src/pages/movies/MoviesPage.js';
+import SeriesPage from '../src/pages/series/SeriesPage.js';
+import { savePlayback, takePlayback, clearPlayback } from '../src/services/PlaybackRecovery.js';
+
+function fixture(t, type = 'movie') {
+    const store = new Map();
+    globalThis.localStorage = {
+        getItem: key => store.get(key), setItem: (key, value) => store.set(key, value),
+        removeItem: key => store.delete(key),
+    };
+    t.after(() => { delete globalThis.localStorage; });
+    Settings.server = { host: 'example.invalid', port: '1234' };
+    Settings.credentials = { username: 'demo', password: 'secret' };
+    const entry = WatchHistoryEntry.fromPlayRequest({
+        contentId: '7', title: 'Movie name', contentType: type,
+        url: type === 'live' ? LiveService.getStreamUrl('7') :
+            type === 'episode' ? SeriesService.getEpisodeUrl('7', 'mp4') : VodService.getStreamUrl('7', 'mp4'),
+        ...(type === 'episode' && { seriesId: '12', season: '1', episodeIdx: 2 }),
+    });
+    t.mock.method(WatchHistoryService, 'getById', id => id === entry.id ? entry : null);
+    const player = {
+        constructor: { PAGE_ID: 'player' },
+        getRecoveryState: () => ({ historyId: entry.id, progressKey: entry.getProgressKey(), currentTime: 62.5 }),
+    };
+    return { store, entry, player };
+}
+
+test('a fresh launch can resume a paused movie once and return to the same grid', t => {
+    const { store, player } = fixture(t);
+    const grid = { gridRow: 5, gridCol: 1, scrollTop: 1920, searchQ: 'adventure' };
+    savePlayback(player, { fromDetails: true, listPage: 'movies', listState: grid });
+    assert.doesNotMatch([...store.values()][0], /demo|secret|example.invalid|Movie name/);
+    const state = takePlayback();
+    assert.equal(state.streamInfo.startPaused, true);
+    assert.equal(state.streamInfo.startTime, 62.5);
+    assert.equal(state.itemInfo.item.stream_id, '7');
+    assert.equal(state.listPage, 'movies');
+    assert.deepEqual(state.listState, { ...grid, focusedId: '7' });
+    assert.equal(takePlayback(), null);
+});
+
+test('suspended Live TV restores the channel, filters and fullscreen flag', t => {
+    fixture(t, 'live');
+    const liveState = { playingId: 7, activeCat: '4', chIdx: 20, chQ: 'TV', fullscreen: true };
+    savePlayback({ constructor: { PAGE_ID: 'livetv' }, getState: () => liveState });
+    assert.deepEqual(takePlayback().liveState, liveState);
+});
+
+test('expired, dismissed, malformed and different-account recovery records are ignored', t => {
+    const { store, player } = fixture(t);
+    savePlayback(player);
+    clearPlayback();
+    assert.equal(takePlayback(), null);
+    savePlayback(player);
+    const clock = t.mock.method(Date, 'now', () => Date.parse('2100-01-01T00:00:00Z'));
+    assert.equal(takePlayback(), null);
+    clock.mock.restore();
+    savePlayback(player);
+    store.set([...store.keys()][0], '{broken');
+    assert.equal(takePlayback(), null);
+    savePlayback(player);
+    Settings.credentials.username = 'different';
+    assert.equal(takePlayback(), null);
+    globalThis.localStorage.setItem = () => { throw new Error('full'); };
+    assert.doesNotThrow(() => savePlayback(player));
+});
+
+test('an episode can be restored but a different episode from the same series never plays', t => {
+    const { player, entry } = fixture(t, 'episode');
+    savePlayback(player, { fromDetails: true });
+    const state = takePlayback();
+    assert.equal(state.itemInfo.type, 'series');
+    assert.equal(state.streamInfo.contentId, '7');
+    assert.equal(state.streamInfo.season, '1');
+    savePlayback(player);
+    entry.contentId = '8';
+    assert.equal(takePlayback(), null);
+});
+
+test('a recovery expires at 30 minutes, and even a rejected record is consumed', t => {
+    const { player, store } = fixture(t);
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
+    savePlayback(player);
+    now += 30 * 60 * 1000 - 1;
+    assert.equal(takePlayback().streamInfo.startTime, 62.5);
+    savePlayback(player);
+    now += 30 * 60 * 1000;
+    assert.equal(takePlayback(), null);
+    assert.equal(store.size, 0);
+});
+
+test('a launch cannot reuse a record when storage refuses to consume it', t => {
+    const { player } = fixture(t);
+    savePlayback(player);
+    localStorage.removeItem = () => { throw new Error('read-only storage'); };
+    assert.equal(takePlayback(), null);
+    assert.equal(takePlayback(), null);
+});
+
+test('replaying an earlier episode survives a fresh history read without replacing Continue', t => {
+    const { entry, store } = fixture(t, 'episode');
+    WatchHistoryService.getById.mock.restore();
+    WatchHistoryService._cache = null;
+    t.after(() => { WatchHistoryService._cache = null; });
+    WatchHistoryService.add(entry);
+    const page = new PlayerPage();
+    t.mock.method(page._player, 'isActive', () => true);
+    t.mock.method(page._player, 'getCurrentTime', () => 41.75);
+    page._recordHistory({
+        contentId: '5', contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 0,
+        url: SeriesService.getEpisodeUrl('5', 'mkv'), title: 'Test series', subtitle: 'Earlier episode',
+    });
+    const grid = { activeCatId: '4', gridRow: 6, gridCol: 2, scrollTop: 1240, searchQ: 'test' };
+    const save = () => savePlayback(page, { fromDetails: true, listPage: 'series', listState: grid });
+    save();
+    assert.doesNotMatch(store.get('iptv_suspended_playback'), /secret|demo|example.invalid|Test series|Earlier episode/);
+    WatchHistoryService._cache = null;
+    assert.equal(WatchHistoryService.getById('series:12').contentId, '7');
+    const restored = takePlayback();
+    assert.ok(restored, 'expected the currently playing episode, even when Continue is ahead');
+    assert.equal(restored.streamInfo.url, SeriesService.getEpisodeUrl('5', 'mkv'));
+    assert.equal(restored.streamInfo.startTime, 41.75);
+    assert.equal(restored.streamInfo.startPaused, true);
+    assert.equal(restored.streamInfo.episodeIdx, 0);
+    assert.equal(restored.itemInfo.detailsFocus.episodeId, '5');
+    assert.deepEqual(restored.listState, { ...grid, focusedId: '12' });
+    assert.equal(takePlayback(), null);
+    save();
+    Settings.credentials.username = 'other';
+    assert.equal(takePlayback(), null);
+    Settings.credentials.username = 'demo';
+    save();
+    WatchHistoryService.remove('series:12');
+    assert.equal(takePlayback(), null);
+});
+
+for (const [Page, field, type] of [[MoviesPage, 'stream_id', 'movie'], [SeriesPage, 'series_id', 'episode']]) {
+    test(Page.PAGE_ID + ' Back keeps the selected card if the catalogue changes during restart', t => {
+        const { player } = fixture(t, type);
+        const first = new Page();
+        const items = Array.from({ length: 18 }, (_, i) => ({ [field]: i + 1, name: 'Test ' + i, category_id: 4 }));
+        first._viewItems = items;
+        first._activeCatId = '4';
+        first._searchQ = 'Test';
+        first._region = 3;
+        first._gridRow = 1;
+        first._gridCol = type === 'movie' ? 0 : 5;
+        const selected = items[6 + first._gridCol][field];
+        savePlayback(player, { fromDetails: true, listPage: Page.PAGE_ID, listState: first.getState() });
+
+        const fresh = new Page();
+        fresh._restoreState = takePlayback().listState;
+        fresh._els = { search: {}, categoryList: {} };
+        fresh._allItems = [{ [field]: 99, name: 'Test new', category_id: 4 }, ...items];
+        fresh._buildIndex();
+        t.mock.method(fresh, '_renderGrid', () => {});
+        t.mock.method(fresh, '_setFocus', () => {});
+        fresh._applyRestoredState();
+        assert.equal(fresh._els.search.value, 'Test');
+        assert.equal(fresh._viewItems[fresh._gridRow * 6 + fresh._gridCol][field], selected);
+    });
+}

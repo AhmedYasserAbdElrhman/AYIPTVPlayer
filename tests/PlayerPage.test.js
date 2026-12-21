@@ -176,3 +176,183 @@ test('a pause event keeps controls visible even after the previous hide deadline
     assert.equal(video.paused, false);
     assert.ok([...timers.values()].includes(4000));
 });
+
+test('background pauses the player, saves progress and exposes only safe recovery data', async t => {
+    const { page, video, save, key } = await mount(t);
+    video.currentTime = 42.5;
+    page.onBackground();
+    assert.equal(video.paused, true);
+    assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 42.5, 300]);
+    assert.deepEqual(page.getRecoveryState(), {
+        historyId: 'movie:123', progressKey: 'movie:123', currentTime: 42.5,
+    });
+    key('Enter');
+    assert.equal(video.paused, false);
+    page.destroy();
+    assert.doesNotThrow(() => page.onBackground());
+    assert.equal(page.getRecoveryState(), null);
+});
+
+test('background cancels automatic retry and OK resumes the interrupted stream once', async t => {
+    const { video, page, timers, key, play } = await mount(t);
+    video.currentTime = 42;
+    video.error = { code: 2 };
+    video.send('error');
+    assert.ok([...timers.values()].includes(2000));
+    page.onBackground();
+    assert.ok(![...timers.values()].includes(2000));
+    video.send('error');
+    assert.ok(![...timers.values()].includes(2000));
+    assert.equal(play.mock.callCount(), 1);
+    key('Enter');
+    video.send('loadedmetadata');
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(video.currentTime, 42);
+});
+
+test('cold recovery starts paused at the specified time without a second resume prompt', async t => {
+    const { video, root, key, play, seek } = await mount(t, {
+        stream: { ...movie, startPaused: true, startTime: 33 }, savedTime: 62,
+    });
+    assert.equal(play.mock.callCount(), 0);
+    assert.equal(video.paused, true);
+    assert.equal(video.currentTime, 33);
+    assert.equal(seek.mock.callCount(), 1);
+    assert.ok(!root.child);
+    key('Enter');
+    assert.equal(video.paused, false);
+});
+
+test('live pause suppresses a late play event and foreground resume reconnects once', async t => {
+    const { page, video, play } = await mount(t, { stream: { ...movie, contentType: 'live' } });
+    const player = page._player;
+    player.pause();
+    video.paused = false;
+    video.send('play');
+    assert.equal(video.paused, true);
+    const load = t.mock.method(video, 'load');
+    player.resume();
+    player.resume();
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(video.paused, false);
+});
+
+test('pause reports whether live TV should resume, including an interrupted retry', async t => {
+    const { page, video } = await mount(t, { stream: { ...movie, contentType: 'live' } });
+    const player = page._player;
+    assert.equal(player.pause(), true);
+    assert.equal(player.pause(), false);
+    player.resume();
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(player.pause(), true);
+    player.destroy();
+    assert.equal(player.pause(), false);
+    assert.doesNotThrow(() => player.resume());
+});
+
+test('a late error while suspended cannot stop the selected live channel', async t => {
+    const { root, page, video, timers, play } = await mount(t, { stream: { ...movie, contentType: 'live' } });
+    root.addEventListener('player:error', () => page._player.stop());
+    page._player.pause();
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(page._player.isActive(), true);
+    assert.ok(![...timers.values()].includes(2000));
+    page._player.resume();
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('a live stream opened from Last Watched reconnects exactly once on return', async t => {
+    const { page, video, play } = await mount(t, { stream: { ...movie, contentType: 'live' } });
+    page.onBackground();
+    assert.equal(video.paused, true);
+    page.onForeground();
+    page.onForeground();
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('a restored Last Watched live player mounted while hidden waits for its first foreground', async t => {
+    const { page, video, play } = await mount(t, { stream: { ...movie, contentType: 'live' }, hidden: true });
+    assert.equal(play.mock.callCount(), 0);
+    document.hidden = false;
+    page.onForeground();
+    page.onForeground();
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, false);
+});
+
+test('cold episode recovery restores channel navigation from the matching season', async t => {
+    const { default: service } = await import('../src/api/SeriesService.js');
+    const episodes = [{ id: '123' }, { id: '124' }];
+    t.mock.method(service, 'getInfo', async () => ({ episodes: { 1: episodes } }));
+    const { page, controls } = await mount(t, {
+        stream: { ...movie, contentType: 'episode', seriesId: '12', season: '1', startPaused: true },
+    });
+    assert.ok(controls.classList.contains('vplayer--has-nav'));
+    assert.equal(page._episodes, episodes);
+    assert.equal(page._episodeIdx, 0);
+});
+
+test('while episode controls are being restored the Play button stays selected', async t => {
+    const { default: service } = await import('../src/api/SeriesService.js');
+    t.mock.method(service, 'getInfo', async () => ({ episodes: { 1: [{ id: '123' }] } }));
+    const { key, video } = await mount(t, {
+        stream: { ...movie, contentType: 'episode', seriesId: '12', season: '1', startPaused: true },
+    });
+    key('Enter');
+    assert.equal(video.paused, false);
+});
+
+test('a second suspension before metadata keeps the restored time without saving watched progress', async t => {
+    const { page, save, play } = await mount(t, {
+        stream: { ...movie, startPaused: true, startTime: 81.5 }, ready: false,
+    });
+    page.onBackground();
+    assert.equal(page.getRecoveryState().currentTime, 81.5);
+    assert.equal(save.mock.callCount(), 0);
+    assert.equal(play.mock.callCount(), 0);
+});
+
+test('suspending during a seek or decoder retry keeps the target separate from watched progress', async t => {
+    const { page, video, save } = await mount(t);
+    page._player.seekTo(57.25);
+    video.seeking = true;
+    assert.equal(page.getRecoveryState().currentTime, 57.25);
+    video.currentTime = 0;
+    video.seeking = false;
+    video.error = { code: 2 };
+    video.send('error');
+    page.onBackground();
+    assert.equal(page.getRecoveryState().currentTime, 57.25);
+    assert.equal(save.mock.callCount(), 0);
+});
+
+test('returning before the first canplay does not put a stale resume prompt over the paused movie', async t => {
+    const { page, video, root, key, play } = await mount(t, { savedTime: 63, ready: false });
+    page.onBackground();
+    page.onForeground();
+    video.send('loadedmetadata');
+    root.send('canplay');
+    await Promise.resolve();
+    assert.ok(!root.child);
+    assert.equal(video.paused, true);
+    key('Enter');
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('return from suspension puts OK on Play even when Next episode had focus', async t => {
+    const { page, video, key, play, node } = await mount(t, {
+        stream: { ...movie, contentType: 'episode', seriesId: '12', season: '1', episodes: [{ id: 123 }, { id: 124 }] },
+    });
+    key('ArrowRight');
+    video.currentTime = 42;
+    page.onBackground();
+    page.onForeground();
+    assert.equal(document.activeElement, node('play-btn'));
+    key('Enter');
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(video.currentTime, 42);
+});

@@ -44,6 +44,8 @@ class PlayerPage {
             onRemoteAction: action => this._resumeAlert.handleAction(action),
         });
         this._isDestroyed = false;
+        this._resumeLive = false;
+        this._pendingPrompt = null;
         this._rootEl = null;
         this._backHandler = () => this._goBack();
         this._channelUpHandler = () => this._prevEpisode();
@@ -58,7 +60,7 @@ class PlayerPage {
         this._seriesThumbnail = '';
 
         // Watch history / progress tracking
-        this._historyEntryId = null;  // series:{id} or movie:{id}
+        this._historyEntry = null;
         this._progressKey = null;     // episode:{...} per-episode, or same as historyEntryId
         this._progressInterval = null;
     }
@@ -76,11 +78,15 @@ class PlayerPage {
 
         const root = this._container.querySelector('#player-page');
         await this._player.mount(root);
+        if (this._isDestroyed) {
+            this._player.destroy();
+            return;
+        }
         this._rootEl = root;
 
         // Store episode list for next/prev navigation
-        if (streamInfo?.episodes?.length) {
-            this._episodes = streamInfo.episodes;
+        if (streamInfo?.contentType === 'episode' || streamInfo?.episodes?.length) {
+            this._episodes = streamInfo.episodes || null;
             this._episodeIdx = streamInfo.episodeIdx || 0;
             this._season = streamInfo.season || '';
             this._seriesName = streamInfo.title || 'Series';
@@ -90,9 +96,10 @@ class PlayerPage {
 
         // Record in watch history
         this._recordHistory(streamInfo);
-        this._showResumeAlertIfNeeded();
+        if (!streamInfo?.startPaused) this._showResumeAlertIfNeeded();
 
         if (streamInfo) {
+            this._resumeLive = streamInfo.contentType === 'live' && document.hidden;
             this._player.load({
                 url: streamInfo.url,
                 title: streamInfo.title || '',
@@ -100,7 +107,13 @@ class PlayerPage {
                 mode: 'fullscreen',
                 live: streamInfo.contentType === 'live',
                 episodes: !!streamInfo?.episodes?.length,
+                startPaused: streamInfo.startPaused,
+                startTime: streamInfo.startTime,
             });
+        }
+
+        if (streamInfo?.contentType === 'episode' && !this._episodes) {
+            this._restoreEpisodeControls(streamInfo.contentId);
         }
 
         // Listen for VideoPlayer events
@@ -132,6 +145,43 @@ class PlayerPage {
         return this._resumeAlert.dismiss();
     }
 
+    onBackground() {
+        if (this._isDestroyed) return;
+        if (this._pendingPrompt) {
+            this._rootEl.removeEventListener('canplay', this._pendingPrompt, { capture: true });
+            this._pendingPrompt = null;
+        }
+        this._resumeAlert.dismiss();
+        if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
+        this._saveCurrentProgress(true);
+    }
+
+    onForeground() {
+        if (this._isDestroyed) return;
+        if (this._resumeLive) {
+            this._resumeLive = false;
+            this._player.resume();
+        } else if (this._historyEntry && this._historyEntry.contentType !== 'live') {
+            this._player.showControls();
+        }
+    }
+
+    getRecoveryState() {
+        const entry = this._historyEntry;
+        if (!entry || !this._player.isActive()) return null;
+        return {
+            historyId: entry.id,
+            progressKey: this._progressKey,
+            currentTime: entry.contentType === 'live' ? 0 : this._player.getRecoveryTime(),
+            ...(entry.contentType === 'episode' && {
+                episode: {
+                    contentId: entry.contentId, season: entry.season, episodeIdx: entry.episodeIdx,
+                    ext: entry.url.match(/\.([a-z0-9]+)$/i)?.[1],
+                },
+            }),
+        };
+    }
+
     // ─── Watch History ────────────────────────────────────────
 
     _recordHistory(streamInfo) {
@@ -139,7 +189,7 @@ class PlayerPage {
 
         const entry = WatchHistoryEntry.fromPlayRequest(streamInfo);
         WatchHistoryService.add(entry);
-        this._historyEntryId = entry.id;
+        this._historyEntry = entry;
         this._progressKey = entry.getProgressKey();
     }
 
@@ -152,13 +202,15 @@ class PlayerPage {
         if (!progress || progress.currentTime < 10) return;
 
         // canplay does not bubble. Capture it once, even if startup takes several retries.
-        this._rootEl.addEventListener('canplay', async () => {
-            if (this._isDestroyed || key !== this._progressKey) return;
+        this._pendingPrompt = async () => {
+            this._pendingPrompt = null;
+            if (this._isDestroyed || key !== this._progressKey || document.hidden) return;
             const resume = await this._resumeAlert.show(this._rootEl, progress.currentTime);
             if (this._isDestroyed || key !== this._progressKey) return;
             if (resume) this._player.seekTo(progress.currentTime);
             this._player.showControls();
-        }, { capture: true, once: true });
+        };
+        this._rootEl.addEventListener('canplay', this._pendingPrompt, { capture: true, once: true });
     }
 
     // ─── Progress Tracking ────────────────────────────────────
@@ -197,6 +249,21 @@ class PlayerPage {
     }
 
     // ─── Episode Navigation ───────────────────────────────────
+
+    async _restoreEpisodeControls(contentId) {
+        try {
+            const info = await SeriesService.getInfo(this._seriesId);
+            if (this._isDestroyed) return;
+            const episodes = info?.episodes?.[this._season];
+            const index = episodes?.findIndex(ep => String(ep.id) === String(contentId)) ?? -1;
+            if (index < 0) return;
+            this._episodes = episodes;
+            this._episodeIdx = index;
+            this._player.setEpisodeNavigation(true);
+        } catch {
+            // The current episode can play even when the season is unavailable.
+        }
+    }
 
     _prevEpisode() {
         if (!this._episodes || this._episodeIdx <= 0) return;
