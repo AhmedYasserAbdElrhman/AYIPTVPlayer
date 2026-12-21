@@ -1,8 +1,5 @@
 /* ═══════════════════════════════════════════════════════
    LiveTV — 1920×1080 LG WebOS
-   
-   VideoPlayer handles its own positioning (mini=PiP, fullscreen=overlay).
-   We do NOT override any .vplayer classes.
    ═══════════════════════════════════════════════════════ */
 
 .livetv-page {
@@ -370,7 +367,7 @@
     padding: 0 2px;
 }
 
-/* ─── Info Panel (right side — text + buttons, NO video) ─── */
+/* ─── Live channel preview and controls ─── */
 
 .info-panel {
     flex: 1;
@@ -381,48 +378,45 @@
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 16px;
     padding: 28px 24px;
-    cursor: pointer;
-}
-
-.info-panel.focused {
-    border-color: var(--border-focus);
 }
 
 .info-panel--active {
+    justify-content: space-between;
     border-color: rgba(108, 92, 231, 0.2);
 }
 
-.info-panel--active.focused {
-    border-color: var(--border-focus);
+.info-panel__header,
+.info-panel__preview,
+.info-panel__actions,
+.info-panel--active .info-panel__body {
+    display: none;
+}
+
+.info-panel--active .info-panel__header,
+.info-panel--active .info-panel__actions {
+    display: flex;
+    flex-direction: column;
 }
 
 /* Header */
 .info-panel__header {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
-    margin-bottom: 24px;
 }
 
 .info-panel__badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 13px;
+    gap: 8px;
+    font-size: 19px;
     font-weight: 700;
     color: #ff4466;
     text-transform: uppercase;
     letter-spacing: 1px;
-    opacity: 0;
-}
-
-.info-panel--active .info-panel__badge {
-    opacity: 1;
 }
 
 .info-panel__dot {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: #ff4466;
     animation: livePulse 1.5s ease-in-out infinite;
@@ -441,16 +435,44 @@
 }
 
 .info-panel__name {
-    font-size: 26px;
+    font-size: 32px;
     font-weight: 700;
-    color: var(--text-secondary);
-    white-space: nowrap;
+    line-height: 1.25;
+    height: 2.5em; /* Keep the video still when switching between one- and two-line names. */
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
     overflow: hidden;
-    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
-.info-panel--active .info-panel__name {
-    color: #e8e8f0;
+/* Reserve 16:9 on webOS versions without CSS aspect-ratio support.
+   Only the preview is positioned here. Fullscreen stays fixed to the page. */
+.info-panel--active .info-panel__preview {
+    display: block;
+    position: relative;
+    width: 100%;
+    padding-top: 56.25%;
+    flex: none;
+}
+
+.info-panel__preview .vplayer--mini {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: auto;
+    right: auto;
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    cursor: pointer;
+}
+
+.info-panel__preview .vplayer--mini .vplayer__loading--active {
+    display: flex;
 }
 
 /* Body — icon + hint when no channel selected */
@@ -464,7 +486,7 @@
 }
 
 .info-panel__icon {
-    color: #2a2a3a;
+    color: var(--text-placeholder);
 }
 
 .info-panel__icon svg {
@@ -472,52 +494,34 @@
     height: 80px;
 }
 
-.info-panel--active .info-panel__icon {
-    display: none;
-}
-
 .info-panel__hint {
-    font-size: 20px;
+    font-size: 24px;
     color: var(--text-secondary);
     text-align: center;
 }
 
-.info-panel--active .info-panel__hint {
-    color: var(--text-secondary);
-}
-
 /* Action buttons */
 .info-panel__actions {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: auto;
+    gap: 16px;
 }
 
 .info-panel__btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    padding: 16px;
+    gap: 12px;
+    height: 76px;
     font-family: inherit;
-    font-size: 18px;
+    font-size: 24px;
     font-weight: 600;
     border-radius: 12px;
     cursor: pointer;
     border: 2px solid rgba(255, 255, 255, 0.04);
-    opacity: 0;
-    pointer-events: none;
-}
-
-.info-panel--active .info-panel__btn {
-    opacity: 1;
-    pointer-events: auto;
 }
 
 .info-panel__btn svg {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
 }
 
 .info-panel__btn--fs {
@@ -529,6 +533,13 @@
 .info-panel__btn--stop {
     color: var(--text-secondary);
     background: #1a1a26;
+}
+
+.info-panel__btn.focused {
+    background: #604acb;
+    color: var(--text-primary);
+    border-color: transparent;
+    box-shadow: 0 0 0 3px #171224, 0 0 0 6px var(--player-focus);
 }
 
 /* ─── Empty State ─── */
@@ -548,16 +559,4 @@
 .livetv-empty svg {
     width: 56px;
     height: 56px;
-}
-
-/* ─── Player mount — invisible container at page level ─── */
-
-#player-mount {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    overflow: visible;
-    z-index: 50;
 }

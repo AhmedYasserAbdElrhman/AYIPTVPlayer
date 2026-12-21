@@ -13,7 +13,7 @@ import FavouritesService from '../../services/FavouritesService.js';
 /**
  * LiveTV Page — LG WebOS TV
  *
- * Layout (fixed px):  [Sidebar 270px] [Channels 530px] [Player 580px + gaps]
+ * Layout: [Sidebar 340px] [Channels 480px] [Player and controls]
  *
  * CRITICAL PERF RULES:
  *  1. Images: NEVER set img.src on creation. data-src + IntersectionObserver only
@@ -188,7 +188,6 @@ class LiveTVPage {
             empty: q('#grid-empty'),
             catSearch: q('#cat-search'),
             chSearch: q('#ch-search'),
-            infoPanel: q('#info-panel'),
             infoName: q('#info-ch-name'),
             infoStop: q('#info-btn-stop'),
             infoFs: q('#info-btn-fullscreen'),
@@ -227,10 +226,8 @@ class LiveTVPage {
 
         this._el.back.addEventListener('click', () => this._goBack());
 
-        // Player panel click → fullscreen (except stop button)
-        this._el.playerPanel.addEventListener('click', (e) => {
-            if (e.target.closest('#info-btn-stop') || e.target.closest('#info-btn-fullscreen')) return;
-            if (this._player.isActive()) this._goFullscreen();
+        this._el.playerMount.addEventListener('click', () => {
+            if (!this._isFS && this._player.isActive()) this._goFullscreen();
         });
 
         this._el.infoStop.addEventListener('click', () => this._stop());
