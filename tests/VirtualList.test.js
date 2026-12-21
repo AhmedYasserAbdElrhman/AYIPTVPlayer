@@ -291,6 +291,45 @@ test('Live TV wheel → Down → OK plays a visible channel and Up reverses dire
     assert.match(page._vlist.getCellElement(row - 1, 0).className, /focused/);
 });
 
+test('Live TV remote reaches Fullscreen and Stop separately, then returns to the channel', t => {
+    const page = liveFixture(t);
+    page._playingId = 1;
+    t.mock.method(page._player, 'isActive', () => page._playingId !== null);
+    const fullscreen = t.mock.method(page, '_goFullscreen', () => {});
+    const stop = t.mock.method(page._player, 'stop', () => {});
+    key(page, 'ArrowRight');
+    key(page, 'ArrowRight');
+    assert.match(page._el.infoFs.className, /focused/);
+    key(page, 'Enter');
+    assert.equal(fullscreen.mock.callCount(), 1);
+    key(page, 'ArrowDown');
+    assert.match(page._el.infoStop.className, /focused/);
+    assert.doesNotMatch(page._el.infoFs.className, /focused/);
+    key(page, 'ArrowUp');
+    assert.match(page._el.infoFs.className, /focused/);
+    key(page, 'ArrowDown');
+    key(page, 'Enter');
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(fullscreen.mock.callCount(), 1);
+    assert.doesNotMatch(page._el.infoStop.className, /focused/);
+    assert.match(page._vlist.getCellElement(0, 0).className, /focused/);
+    key(page, 'ArrowRight');
+    assert.match(page._vlist.getCellElement(0, 0).className, /focused/);
+});
+
+test('Live TV cannot leave focus on a hidden action after a filter or missing channel', t => {
+    const page = liveFixture(t);
+    page._playingId = 1;
+    t.mock.method(page._player, 'isActive', () => page._playingId !== null);
+    input(page._el.chSearch, 'no matching channel');
+    key(page, 'ArrowDown');
+    key(page, 'ArrowRight');
+    key(page, 'Escape');
+    assert.match(page._el.chSearch.parentElement.className, /focused/);
+    page._focusTo(5, 0);
+    assert.match(page._el.chSearch.parentElement.className, /focused/);
+});
+
 test('Live TV empty category search keeps a usable input until matching categories return', t => {
     const page = liveFixture(t);
     const { catSearch, catEmpty } = page._el;

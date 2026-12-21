@@ -29,7 +29,8 @@ import FavouritesService from '../../services/FavouritesService.js';
  *  2 = Sidebar list
  *  3 = Channel search (highlight only, OK opens keyboard)
  *  4 = Channel list (VirtualList)
- *  5 = Player panel (OK = fullscreen)
+ *  5 = Fullscreen button
+ *  6 = Stop button
  */
 
 const ALL_CAT_ID = '__all__';
@@ -660,6 +661,7 @@ class LiveTVPage {
         this._playingId = null;
         this._el.playerPanel.classList.remove('info-panel--active');
         this._el.infoName.textContent = 'No channel selected';
+        if (this._region === 5 || this._region === 6) this._focusTo(4, this._chIdx);
 
         for (const el of this._el.chList.querySelectorAll('.ch-card--playing')) {
             el.classList.toggle('ch-card--playing', false);
@@ -782,6 +784,9 @@ class LiveTVPage {
             case 5:
                 this._focusTo(4, this._chIdx);
                 break;
+            case 6:
+                this._focusTo(5, 0);
+                break;
         }
     }
 
@@ -805,6 +810,9 @@ class LiveTVPage {
                 if (this._chIdx < this._viewStreams.length - 1) this._focusTo(4, this._chIdx + 1);
                 else if (this._player.isActive()) this._focusTo(5, 0);
                 break;
+            case 5:
+                this._focusTo(6, 0);
+                break;
         }
     }
 
@@ -825,9 +833,8 @@ class LiveTVPage {
             case 3: case 4:
                 this._focusTo(2, this._catIdx);
                 break;
-            case 5:
-                if (this._viewStreams.length) this._focusTo(4, this._chIdx);
-                else this._focusTo(2, this._catIdx);
+            case 5: case 6:
+                this._focusTo(4, this._chIdx);
                 break;
         }
     }
@@ -861,6 +868,9 @@ class LiveTVPage {
             case 5:
                 if (this._player.isActive()) this._goFullscreen();
                 break;
+            case 6:
+                this._stop();
+                break;
         }
     }
 
@@ -875,6 +885,10 @@ class LiveTVPage {
             }
         }
 
+        if ((region === 5 || region === 6) && !this._player.isActive()) {
+            region = 4;
+            index = this._chIdx;
+        }
         if (region === 2 && !this._visCatEls.length) region = 1;
         if (region === 4 && !this._vlist) region = 3;
         this._region = region;
@@ -906,7 +920,10 @@ class LiveTVPage {
                 break;
             }
             case 5:
-                target = this._el.playerPanel;
+                target = this._el.infoFs;
+                break;
+            case 6:
+                target = this._el.infoStop;
                 break;
         }
 
