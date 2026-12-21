@@ -17,8 +17,8 @@
     --bg-input-focus: #252540;
 
     --text-primary: #ffffff;
-    --text-secondary: #8888aa;
-    --text-placeholder: #555570;
+    --text-secondary: #c4c4d8;
+    --text-placeholder: #acacc4;
     --text-error: #ff4466;
     --text-success: #44ffaa;
 
@@ -28,7 +28,8 @@
     --accent-gradient: linear-gradient(135deg, #6c5ce7 0%, #a855f7 100%);
 
     --border: #2a2a40;
-    --border-focus: #6c5ce7;
+    --border-focus: #77e5ff;
+    --player-focus: #fff;
     --border-error: #ff4466;
 
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
@@ -70,6 +71,13 @@
     /* TV Safe Area */
     --safe-area-x: 60px;
     --safe-area-y: 30px;
+}
+
+:root.high-contrast {
+    --border-focus: #ffeb3b;
+    --player-focus: #ffeb3b;
+    --text-secondary: #fff;
+    --text-placeholder: #f0f0f8;
 }
 
 html,

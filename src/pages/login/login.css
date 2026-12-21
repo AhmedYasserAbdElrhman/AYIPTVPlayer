@@ -117,7 +117,7 @@
 
 .login-header__subtitle {
     font-size: 15px;
-    color: #6b6b80;
+    color: var(--text-secondary);
     margin-top: 6px;
 }
 
@@ -139,7 +139,7 @@
     display: block;
     font-size: 12px;
     font-weight: 600;
-    color: #6b6b80;
+    color: var(--text-secondary);
     text-transform: uppercase;
     letter-spacing: 1.2px;
     margin-bottom: 8px;
@@ -156,7 +156,7 @@
     left: 18px;
     width: 22px;
     height: 22px;
-    color: #4a4a5e;
+    color: var(--text-secondary);
     pointer-events: none;
     transition: color 150ms ease;
 }
@@ -179,12 +179,12 @@
 }
 
 .input-group__input::placeholder {
-    color: #3e3e52;
+    color: var(--text-placeholder);
 }
 
 /* ── Highlighted state (arrow-key navigation, keyboard stays closed) ── */
 .input-group__input.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
     box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.2);
 }
 
@@ -236,7 +236,7 @@
 
 .toggle-group__label {
     font-size: 15px;
-    color: #6b6b80;
+    color: var(--text-secondary);
 }
 
 .toggle {
@@ -254,7 +254,7 @@
 }
 
 .toggle.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
     box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.2);
 }
 
@@ -306,7 +306,7 @@
     box-shadow:
         0 0 0 3px rgba(108, 92, 231, 0.25),
         0 8px 32px rgba(108, 92, 231, 0.3);
-    border-color: rgba(255, 255, 255, 0.15);
+    border-color: var(--border-focus);
 }
 
 .login-btn--loading {
@@ -374,7 +374,7 @@
 }
 
 .login-status--loading {
-    color: #8b8ba0;
+    color: var(--text-secondary);
     background: transparent;
 }
 
@@ -384,7 +384,7 @@
     text-align: center;
     margin-top: 24px;
     font-size: 13px;
-    color: #3e3e52;
+    color: var(--text-secondary);
 }
 
 .login-footer kbd {
@@ -392,7 +392,7 @@
     padding: 2px 10px;
     font-family: inherit;
     font-size: 12px;
-    color: #6b6b80;
+    color: var(--text-secondary);
     background: #1a1a26;
     border: 1px solid #2a2a3a;
     border-radius: 5px;

@@ -1,8 +1,5 @@
 /* ═══════════════════════════════════════════════════════
    LiveTV — 1920×1080 LG WebOS
-   
-   VideoPlayer handles its own positioning (mini=PiP, fullscreen=overlay).
-   We do NOT override any .vplayer classes.
    ═══════════════════════════════════════════════════════ */
 
 .livetv-page {
@@ -52,7 +49,7 @@
     background: #12121a;
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
-    color: #8b8ba0;
+    color: var(--text-secondary);
     cursor: pointer;
     font-family: inherit;
 }
@@ -63,7 +60,7 @@
 }
 
 .livetv-back.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
     color: #e8e8f0;
 }
 
@@ -78,7 +75,7 @@
 
 .livetv-topbar__count {
     font-size: 20px;
-    color: #6b6b80;
+    color: var(--text-secondary);
 }
 
 .livetv-topbar__right {
@@ -118,13 +115,13 @@
 }
 
 .livetv-search.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
 }
 
 .livetv-search svg {
     width: 20px;
     height: 20px;
-    color: #4a4a5e;
+    color: var(--text-secondary);
     flex-shrink: 0;
 }
 
@@ -134,7 +131,7 @@
     border: none;
     outline: none;
     font-family: inherit;
-    font-size: 20px;
+    font-size: 23px;
     color: #c8c8d8;
     caret-color: #6c5ce7;
     min-width: 0;
@@ -142,13 +139,13 @@
 }
 
 .livetv-search input::placeholder {
-    color: #cccccc;
+    color: var(--text-placeholder);
 }
 
-/* ─── Sidebar — 270px ─── */
+/* ─── Sidebar — 340px ─── */
 
 .livetv-sidebar {
-    width: 270px;
+    width: 340px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -173,26 +170,28 @@
     display: none;
 }
 
-/* Category — ZERO transitions, 22px font */
+/* Category — ZERO transitions, 28px font */
 .cat-item {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 14px 16px;
+    padding: 12px 14px;
     font-family: inherit;
-    font-size: 22px;
-    font-weight: 500;
-    color: #8b8ba0;
+    font-size: 28px;
+    font-weight: 600;
+    color: var(--text-secondary);
     background: transparent;
     border: none;
     border-left: 3px solid transparent;
     cursor: pointer;
     text-align: left;
+    line-height: 1.25;
 }
 
 .cat-item.focused {
-    border-left-color: #6c5ce7;
+    box-shadow: inset 0 0 0 3px var(--border-focus);
+    border-left-color: var(--border-focus);
     color: #e8e8f0;
     background: rgba(108, 92, 231, 0.06);
 }
@@ -203,7 +202,7 @@
 }
 
 .cat-item--active.focused {
-    border-left-color: #6c5ce7;
+    border-left-color: var(--border-focus);
     color: #fff;
     background: rgba(108, 92, 231, 0.12);
 }
@@ -213,13 +212,17 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
 .cat-item__count {
     margin-left: auto;
-    font-size: 17px;
-    color: #4a4a5e;
+    font-size: 21px;
+    color: var(--text-secondary);
     flex-shrink: 0;
 }
 
@@ -248,12 +251,23 @@
     display: none;
 }
 
-/* Channel Card — ZERO transitions, 20px font */
+#category-empty {
+    padding: 16px;
+    font-size: 21px;
+    color: var(--text-secondary);
+}
+
+.livetv-chlist .vlist__row {
+    padding-bottom: 8px;
+}
+
+/* Channel Card — ZERO transitions, 24px font */
 .ch-card {
+    height: 100%;
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 14px 16px;
+    padding: 6px 14px;
     font-family: inherit;
     background: #12121a;
     border: 3px solid rgba(255, 255, 255, 0.04);
@@ -267,7 +281,7 @@
 }
 
 .ch-card.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
 }
 
 .ch-card--playing {
@@ -275,14 +289,18 @@
 }
 
 .ch-card--playing.focused {
-    border-color: #6c5ce7;
+    border-color: var(--border-focus);
 }
 
 .ch-card--playing .ch-card__name {
-    color: #a855f7;
+    color: #d9b6ff;
 }
 
 .ch-card__logo {
+    position: relative;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text-secondary);
     width: 42px;
     height: 42px;
     border-radius: 10px;
@@ -295,6 +313,9 @@
 }
 
 .ch-card__logo img {
+    position: absolute;
+    inset: 0;
+    background: #1a1a26;
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -302,13 +323,18 @@
 
 .ch-card__name {
     flex: 1;
-    font-size: 20px;
+    font-size: 24px;
     font-weight: 600;
     color: #e8e8f0;
-    white-space: nowrap;
+    white-space: normal;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
+    line-height: 1.18;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
 /* Fav indicator on channel card */
@@ -341,7 +367,7 @@
     padding: 0 2px;
 }
 
-/* ─── Info Panel (right side — text + buttons, NO video) ─── */
+/* ─── Live channel preview and controls ─── */
 
 .info-panel {
     flex: 1;
@@ -352,48 +378,45 @@
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 16px;
     padding: 28px 24px;
-    cursor: pointer;
-}
-
-.info-panel.focused {
-    border-color: #6c5ce7;
 }
 
 .info-panel--active {
+    justify-content: space-between;
     border-color: rgba(108, 92, 231, 0.2);
 }
 
-.info-panel--active.focused {
-    border-color: #6c5ce7;
+.info-panel__header,
+.info-panel__preview,
+.info-panel__actions,
+.info-panel--active .info-panel__body {
+    display: none;
+}
+
+.info-panel--active .info-panel__header,
+.info-panel--active .info-panel__actions {
+    display: flex;
+    flex-direction: column;
 }
 
 /* Header */
 .info-panel__header {
-    display: flex;
-    flex-direction: column;
     gap: 8px;
-    margin-bottom: 24px;
 }
 
 .info-panel__badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 13px;
+    gap: 8px;
+    font-size: 19px;
     font-weight: 700;
     color: #ff4466;
     text-transform: uppercase;
     letter-spacing: 1px;
-    opacity: 0;
-}
-
-.info-panel--active .info-panel__badge {
-    opacity: 1;
 }
 
 .info-panel__dot {
-    width: 8px;
-    height: 8px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: #ff4466;
     animation: livePulse 1.5s ease-in-out infinite;
@@ -412,16 +435,44 @@
 }
 
 .info-panel__name {
-    font-size: 26px;
+    font-size: 32px;
     font-weight: 700;
-    color: #4a4a5e;
-    white-space: nowrap;
+    line-height: 1.25;
+    height: 2.5em; /* Keep the video still when switching between one- and two-line names. */
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
     overflow: hidden;
-    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
 }
 
-.info-panel--active .info-panel__name {
-    color: #e8e8f0;
+/* Reserve 16:9 on webOS versions without CSS aspect-ratio support.
+   Only the preview is positioned here. Fullscreen stays fixed to the page. */
+.info-panel--active .info-panel__preview {
+    display: block;
+    position: relative;
+    width: 100%;
+    padding-top: 56.25%;
+    flex: none;
+}
+
+.info-panel__preview .vplayer--mini {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: auto;
+    right: auto;
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    cursor: pointer;
+}
+
+.info-panel__preview .vplayer--mini .vplayer__loading--active {
+    display: flex;
 }
 
 /* Body — icon + hint when no channel selected */
@@ -435,7 +486,7 @@
 }
 
 .info-panel__icon {
-    color: #2a2a3a;
+    color: var(--text-placeholder);
 }
 
 .info-panel__icon svg {
@@ -443,52 +494,34 @@
     height: 80px;
 }
 
-.info-panel--active .info-panel__icon {
-    display: none;
-}
-
 .info-panel__hint {
-    font-size: 20px;
-    color: #3e3e52;
+    font-size: 24px;
+    color: var(--text-secondary);
     text-align: center;
-}
-
-.info-panel--active .info-panel__hint {
-    color: #6b6b80;
 }
 
 /* Action buttons */
 .info-panel__actions {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    margin-top: auto;
+    gap: 16px;
 }
 
 .info-panel__btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    padding: 16px;
+    gap: 12px;
+    height: 76px;
     font-family: inherit;
-    font-size: 18px;
+    font-size: 24px;
     font-weight: 600;
     border-radius: 12px;
     cursor: pointer;
     border: 2px solid rgba(255, 255, 255, 0.04);
-    opacity: 0;
-    pointer-events: none;
-}
-
-.info-panel--active .info-panel__btn {
-    opacity: 1;
-    pointer-events: auto;
 }
 
 .info-panel__btn svg {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
 }
 
 .info-panel__btn--fs {
@@ -498,8 +531,15 @@
 }
 
 .info-panel__btn--stop {
-    color: #8b8ba0;
+    color: var(--text-secondary);
     background: #1a1a26;
+}
+
+.info-panel__btn.focused {
+    background: #604acb;
+    color: var(--text-primary);
+    border-color: transparent;
+    box-shadow: 0 0 0 3px #171224, 0 0 0 6px var(--player-focus);
 }
 
 /* ─── Empty State ─── */
@@ -512,23 +552,11 @@
     gap: 14px;
     width: 100%;
     height: 100%;
-    color: #3e3e52;
+    color: var(--text-secondary);
     font-size: 22px;
 }
 
 .livetv-empty svg {
     width: 56px;
     height: 56px;
-}
-
-/* ─── Player mount — invisible container at page level ─── */
-
-#player-mount {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    overflow: visible;
-    z-index: 50;
 }

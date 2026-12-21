@@ -5,10 +5,7 @@
  *   - Full-page view with blurred poster background
  *   - Left: Poster  |  Right: Title, meta, plot, play/seasons/episodes
  *
- * Focus regions (TV navigation):
- *   0 = Back button
- *   1 = Play button (movies) / Season tabs (series)
- *   2 = Episode list (series only)
+ * Remote order: Back, overflowing title/plot, actions, seasons, episodes.
  *
  * Usage:
  *   const page = new MediaDetailsPage();
@@ -57,14 +54,14 @@ class MediaDetailsPage {
         this._favBtn = null;
         this._resetBtn = null;
         this._favItem = null;
-        this._resumeEpisodeIdx = null;
         this._notifyBtn = null;
         this._canSubscribe = false;
         this._watchPosition = null;   // { season, episodeIdx } or null — history or progress fallback
 
         // Focus
-        this._region = 0;       // 0=back, 1=play/seasons, 2=episodes
-        this._actionIdx = 0;    // 0=play, 1=fav within region 1
+        this._region = 'back';
+        this._focused = null;
+        this._actionIdx = 0;
         this._keyHandler = this._onKey.bind(this);
         this._favChangedHandler = null;
 
@@ -76,7 +73,7 @@ class MediaDetailsPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, { item, type }) {
+    async mount(container, { item, type, detailsFocus }) {
         this._container = container;
         this._item = item;
         this._type = type;
@@ -88,11 +85,10 @@ class MediaDetailsPage {
         this._bindEvents();
 
         // Focus back button initially
-        this._region = 0;
         this._setFocus();
 
         // Fetch full details
-        await this._loadDetails();
+        await this._loadDetails(detailsFocus);
     }
 
     destroy() {
@@ -125,6 +121,7 @@ class MediaDetailsPage {
             title: c.querySelector('#details-title'),
             meta: c.querySelector('#details-meta'),
             plot: c.querySelector('#details-plot'),
+            hint: c.querySelector('#details-hint'),
             actions: c.querySelector('#details-actions'),
             seasons: c.querySelector('#details-seasons'),
             episodes: c.querySelector('#details-episodes'),
@@ -138,18 +135,7 @@ class MediaDetailsPage {
         const cover = item.cover || item.stream_icon || '';
         const name = item.name || 'Untitled';
 
-        // Background
-        if (cover) {
-            this._el.bg.style.backgroundImage = 'url(' + cover + ')';
-        }
-
-        // Poster
-        if (cover) {
-            const img = document.createElement('img');
-            img.src = cover;
-            img.alt = '';
-            this._el.poster.appendChild(img);
-        } else {
+        const showPlaceholder = () => {
             this._el.poster.innerHTML =
                 '<div class="details-poster__placeholder">' +
                 '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">' +
@@ -158,6 +144,19 @@ class MediaDetailsPage {
                 '<line x1="17" y1="2" x2="17" y2="22"/>' +
                 '<line x1="2" y1="12" x2="22" y2="12"/>' +
                 '</svg></div>';
+        };
+        if (cover) {
+            const img = document.createElement('img');
+            img.decoding = 'async';
+            img.onload = () => {
+                if (!this._isDestroyed) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
+            };
+            img.onerror = showPlaceholder;
+            img.src = cover;
+            img.alt = '';
+            this._el.poster.appendChild(img);
+        } else {
+            showPlaceholder();
         }
 
         // Title
@@ -170,6 +169,14 @@ class MediaDetailsPage {
         this._el.actions.addEventListener('click', this._onActionClick);
         this._el.seasons.addEventListener('click', this._onSeasonClick);
         this._el.episodes.addEventListener('click', this._onEpisodeClick);
+        for (const region of ['title', 'plot']) {
+            this._el[region].addEventListener('click', () => {
+                if (this._canScroll(region)) {
+                    this._region = region;
+                    this._setFocus();
+                }
+            });
+        }
 
         this._favChangedHandler = () => {
             if (!this._favBtn || !this._favItem) return;
@@ -183,7 +190,7 @@ class MediaDetailsPage {
 
     /* ═══════════════ DATA LOADING ═══════════════ */
 
-    async _loadDetails() {
+    async _loadDetails(detailsFocus) {
         try {
             if (this._type === 'movie') {
                 const id = this._item.stream_id || this._item.id;
@@ -196,7 +203,7 @@ class MediaDetailsPage {
                 const full = await SeriesService.getInfo(id);
                 if (this._isDestroyed) return;
                 this._info = full;
-                this._renderSeriesDetails(full);
+                this._renderSeriesDetails(full, detailsFocus);
             }
         } catch (err) {
             console.error('[MediaDetailsPage] Failed to load details:', err);
@@ -209,12 +216,12 @@ class MediaDetailsPage {
             }
         }
 
-        this._el.loading.style.display = 'none';
     }
 
     /* ═══════════════ MOVIE DETAILS ═══════════════ */
 
     _renderMovieDetails(data) {
+        this._el.loading.style.display = 'none';
         const info = data?.info || data?.movie_data || this._item;
         const merged = { ...this._item, ...info };
 
@@ -230,7 +237,7 @@ class MediaDetailsPage {
         this._renderResetBtn();
 
         // Focus play button
-        this._region = 1;
+        this._region = 'actions';
         this._setFocus();
     }
 
@@ -241,8 +248,6 @@ class MediaDetailsPage {
         const rawExt = merged.container_extension || item.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = VodService.getStreamUrl(item.stream_id || item.id, ext);
-
-        console.log('[MediaDetailsPage] _playMovie called!', { url, ext, id: item.stream_id || item.id });
 
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.PLAY_REQUEST, {
@@ -261,63 +266,37 @@ class MediaDetailsPage {
 
     /* ═══════════════ SERIES DETAILS ═══════════════ */
 
-    _renderSeriesDetails(data) {
-        const info = data?.info || this._item;
-        const merged = { ...this._item, ...info };
-
+    _renderSeriesDetails(data, detailsFocus) {
+        this._el.loading.style.display = 'none';
+        const merged = { ...this._item, ...data?.info };
         this._renderMeta(merged);
         this._renderPlot(merged.plot || merged.description || '');
 
-        // Parse episodes
         const episodes = data?.episodes || {};
         this._seasonKeys = Object.keys(episodes).sort((a, b) => Number(a) - Number(b));
-        this._activeSeason = this._seasonKeys[0] || null;
-        this._seasonIdx = 0;
-        this._episodeIdx = 0;
-
-        // Check watch history for this series
         const seriesId = String(this._item.series_id || this._item.id);
-        const historyEntry = this._resolveWatchPosition(seriesId, episodes);
-        this._watchPosition = historyEntry;
+        const watched = this._resolveWatchPosition(seriesId, episodes);
+        this._watchPosition = watched && episodes[watched.season]?.[watched.episodeIdx] ? watched : null;
 
-        if (historyEntry && historyEntry.season != null) {
-            // Auto-select the last watched season
-            const resumeKey = String(historyEntry.season);
-            const idx = this._seasonKeys.indexOf(resumeKey);
-            if (idx >= 0) {
-                this._activeSeason = resumeKey;
-                this._seasonIdx = idx;
-            }
-            this._resumeEpisodeIdx = historyEntry.episodeIdx;
-        }
+        // Back from the player should return to the episode selected, even if the
+        // furthest-watched episode is in a different season or the list changed.
+        const savedIndex = detailsFocus
+            ? episodes[detailsFocus.season]?.findIndex(ep => String(ep.id) === detailsFocus.episodeId) ?? -1
+            : -1;
+        this._activeSeason = savedIndex >= 0 ? detailsFocus.season
+            : this._watchPosition?.season ?? this._seasonKeys[0] ?? null;
+        this._seasonIdx = Math.max(0, this._seasonKeys.indexOf(this._activeSeason));
+        this._episodeIdx = savedIndex >= 0 ? savedIndex : this._watchPosition?.episodeIdx ?? 0;
 
-        if (this._seasonKeys.length > 0) {
-            if (historyEntry) {
-                // Has history — show "Continue" button
-                this._renderContinueButton();
-            } else {
-                // No history — show "Play" button (starts S1E1)
-                this._renderPlayButton();
-            }
-
-            this._el.seasons.style.display = 'flex';
-            this._el.episodes.style.display = 'flex';
-            this._renderSeasonTabs();
-            this._renderEpisodes();
-
-            // Auto-select resume episode
-            if (this._resumeEpisodeIdx != null) {
-                const epIdx = Number(this._resumeEpisodeIdx);
-                const epList = episodes[this._activeSeason] || [];
-                if (epIdx >= 0 && epIdx < epList.length) {
-                    this._episodeIdx = epIdx;
-                }
-            }
-
-            // Focus action button or first season
-            this._region = 1;
-            this._setFocus();
-        }
+        this._el.seasons.style.display = this._seasonKeys.length ? 'flex' : 'none';
+        this._el.episodes.style.display = 'flex';
+        this._renderSeriesActions();
+        this._renderSeasonTabs();
+        this._renderEpisodes();
+        if (savedIndex >= 0) this._el.episodes.scrollTop = detailsFocus.scrollTop;
+        this._region = savedIndex >= 0 ? 'episodes' : 'actions';
+        this._setFocus();
+        this._ensureSeasonVisible();
     }
 
     _renderSeasonTabs() {
@@ -334,6 +313,7 @@ class MediaDetailsPage {
                 : 'details-season-btn';
             btn.textContent = 'Season ' + key;
             btn.dataset.season = key;
+            btn.setAttribute('aria-pressed', key === this._activeSeason);
 
             container.appendChild(btn);
             this._seasonBtns.push(btn);
@@ -343,10 +323,16 @@ class MediaDetailsPage {
     _renderEpisodes() {
         const container = this._el.episodes;
         container.innerHTML = '';
+        container.scrollTop = 0;
         this._episodeEls = [];
 
-        if (!this._info?.episodes || !this._activeSeason) return;
-        const episodes = this._info.episodes[this._activeSeason] || [];
+        const episodes = this._info?.episodes?.[this._activeSeason] || [];
+        if (!episodes.length) {
+            container.textContent = this._activeSeason == null
+                ? 'No episodes are available for this series.'
+                : 'No episodes are available for this season.';
+            return;
+        }
 
         for (let i = 0; i < episodes.length; i++) {
             const ep = episodes[i];
@@ -354,7 +340,7 @@ class MediaDetailsPage {
             el.className = 'details-ep';
             el.dataset.idx = i;
 
-            const num = ep.episode_num || ep.sort || '';
+            const num = ep.episode_num ?? ep.sort ?? i + 1;
             const title = ep.title || ep.name || 'Episode ' + num;
             const duration = ep.info?.duration || '';
 
@@ -366,6 +352,7 @@ class MediaDetailsPage {
             body.className = 'details-ep__body';
             const titleSpan = document.createElement('span');
             titleSpan.className = 'details-ep__title';
+            titleSpan.dir = 'auto';
             titleSpan.textContent = title;
             body.appendChild(titleSpan);
             if (duration) {
@@ -388,65 +375,47 @@ class MediaDetailsPage {
         }
     }
 
-    _switchSeason(key) {
-        this._activeSeason = key;
-        for (let i = 0; i < this._seasonBtns.length; i++) {
-            this._seasonBtns[i].className = this._seasonBtns[i].dataset.season === key
-                ? 'details-season-btn details-season-btn--active'
-                : 'details-season-btn';
-        }
-        if (this._seasonBtns[this._seasonIdx]) {
-            this._seasonBtns[this._seasonIdx].className += ' focused';
-        }
-        this._episodeIdx = 0;
-        this._renderEpisodes();
-    }
-
-    _renderPlayButton() {
-        const epList = this._info?.episodes?.[this._activeSeason] || [];
-        if (!epList.length) return;
-
-        this._el.actions.innerHTML =
-            '<button class="details-play" id="details-play-series">' + PLAY_SVG + ' Play</button>';
-        this._playSeriesBtn = this._el.actions.querySelector('#details-play-series');
-        this._actionIdx = 0;
-        this._renderFavBtn();
-        this._renderNotifyBtn();
-    }
-
-    _playFirstEpisode() {
-        const epList = this._info?.episodes?.[this._activeSeason] || [];
-        if (epList[0]) {
+    _switchSeason(index) {
+        this._region = 'seasons';
+        if (index !== this._seasonIdx) {
+            this._seasonBtns[this._seasonIdx].classList.remove('details-season-btn--active');
+            this._seasonBtns[this._seasonIdx].setAttribute('aria-pressed', 'false');
+            this._seasonIdx = index;
+            this._activeSeason = this._seasonKeys[index];
+            this._seasonBtns[index].classList.add('details-season-btn--active');
+            this._seasonBtns[index].setAttribute('aria-pressed', 'true');
             this._episodeIdx = 0;
-            this._playEpisode(epList[0]);
+            this._renderSeriesActions();
+            this._renderEpisodes();
         }
+        this._setFocus();
     }
 
-    _renderContinueButton() {
-        const epList = this._info?.episodes?.[this._activeSeason] || [];
-        const epIdx = Number(this._resumeEpisodeIdx);
-        const ep = epList[epIdx];
-        if (!ep) return;
+    _renderSeriesActions() {
+        const episodes = this._info?.episodes?.[this._activeSeason] || [];
+        const resume = this._watchPosition?.season === this._activeSeason
+            ? episodes[this._watchPosition.episodeIdx] : null;
 
-        const epTitle = ep.title || ep.name || 'Episode ' + (ep.episode_num || '');
-        this._el.actions.innerHTML =
-            '<button class="details-play details-play--continue" id="details-continue">' +
-            PLAY_SVG + ' Continue · S' + this._activeSeason + ' · ' + _escapeHtml(epTitle) +
-            '</button>';
-        this._continueBtn = this._el.actions.querySelector('#details-continue');
         this._actionIdx = 0;
+        this._continueBtn = null;
+        this._playSeriesBtn = null;
+        this._resetBtn = null;
+        this._el.actions.innerHTML = '';
+        if (resume) {
+            const title = resume.title || resume.name || 'Episode ' + (resume.episode_num ?? this._watchPosition.episodeIdx + 1);
+            this._el.actions.innerHTML =
+                '<button class="details-play details-play--continue" id="details-continue">' +
+                PLAY_SVG + '<span>Continue · S' + _escapeHtml(this._activeSeason) + ' · <bdi>' +
+                _escapeHtml(title) + '</bdi></span></button>';
+            this._continueBtn = this._el.actions.querySelector('#details-continue');
+        } else if (episodes.length) {
+            this._el.actions.innerHTML =
+                '<button class="details-play" id="details-play-series">' + PLAY_SVG + ' Play</button>';
+            this._playSeriesBtn = this._el.actions.querySelector('#details-play-series');
+        }
         this._renderFavBtn();
         this._renderResetBtn();
         this._renderNotifyBtn();
-    }
-
-    _playContinue() {
-        const epList = this._info?.episodes?.[this._activeSeason] || [];
-        const epIdx = Number(this._resumeEpisodeIdx);
-        if (epList[epIdx]) {
-            this._episodeIdx = epIdx;
-            this._playEpisode(epList[epIdx]);
-        }
     }
 
     _playEpisode(episode) {
@@ -456,6 +425,15 @@ class MediaDetailsPage {
         const seriesName = this._item?.name || 'Series';
         const epTitle = episode.title || episode.name || 'Episode ' + (episode.episode_num || '');
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
+        const state = globalThis.history?.state;
+        if (state?.page === MediaDetailsPage.PAGE_ID && state.itemInfo) {
+            const detailsFocus = this._region === 'episodes' ? {
+                episodeId: String(episode.id),
+                season: this._activeSeason,
+                scrollTop: this._el.episodes.scrollTop,
+            } : null;
+            history.replaceState({ ...state, itemInfo: { ...state.itemInfo, detailsFocus } }, '');
+        }
 
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.PLAY_REQUEST, {
@@ -480,22 +458,19 @@ class MediaDetailsPage {
     /* ═══════════════ DELEGATED CLICK HANDLERS ═══════════════ */
 
     _onActionClick(e) {
-        if (e.target.closest('#details-notify')) return this._toggleNotify();
-        if (e.target.closest('#details-fav')) return this._toggleFav();
-        if (e.target.closest('#details-reset')) return this._resetHistory();
-        if (e.target.closest('#details-continue')) return this._playContinue();
-        if (e.target.closest('#details-play-series')) return this._playFirstEpisode();
-        if (e.target.closest('#details-play')) this._playMovie();
+        const idx = this._actions.indexOf(e.target.closest('button'));
+        if (idx < 0) return;
+        this._region = 'actions';
+        this._actionIdx = idx;
+        this._setFocus();
+        this._navOk();
     }
 
     _onSeasonClick(e) {
         const btn = e.target.closest('[data-season]');
         if (!btn) return;
         const idx = this._seasonKeys.indexOf(btn.dataset.season);
-        if (idx >= 0) {
-            this._seasonIdx = idx;
-            this._switchSeason(btn.dataset.season);
-        }
+        if (idx >= 0) this._switchSeason(idx);
     }
 
     _onEpisodeClick(e) {
@@ -505,6 +480,8 @@ class MediaDetailsPage {
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
         if (episodes[idx]) {
             this._episodeIdx = idx;
+            this._region = 'episodes';
+            this._setFocus();
             this._playEpisode(episodes[idx]);
         }
     }
@@ -569,10 +546,12 @@ class MediaDetailsPage {
         if (this._type === 'movie') {
             this._renderMovieDetails(this._info);
         } else {
-            this._renderPlayButton();
+            this._watchPosition = null;
+            this._episodeIdx = 0;
+            this._renderSeriesActions();
         }
         this._actionIdx = 0;
-        this._region = 1;
+        this._region = 'actions';
         this._setFocus();
     }
 
@@ -610,7 +589,7 @@ class MediaDetailsPage {
         if (this._type !== 'series') return;
         const seriesId = String(this._item.series_id || this._item.id);
         const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        this._canSubscribe = !!this._watchPosition;
+        this._canSubscribe = subscribed || !!this._watchPosition;
 
         const btn = document.createElement('button');
         btn.id = 'details-notify';
@@ -621,6 +600,7 @@ class MediaDetailsPage {
         btn.innerHTML = BELL_SVG + '<span>' + (subscribed ? 'Following' : 'Notify me') + '</span>';
         if (!this._canSubscribe) {
             btn.title = 'Watch an episode to subscribe';
+            btn.disabled = true;
         }
         this._el.actions.appendChild(btn);
         this._notifyBtn = btn;
@@ -694,117 +674,79 @@ class MediaDetailsPage {
 
     /* ═══════════════ NAVIGATION ═══════════════ */
 
-    /** Region indices that adapt based on whether an action button exists */
-    get _hasActionBtn() { return !!(this._continueBtn || this._playSeriesBtn); }
-    get _seasonsRegion() { return this._hasActionBtn ? 2 : 1; }
-    get _episodesRegion() { return this._hasActionBtn ? 3 : 2; }
+    get _actions() {
+        return [this._playBtn, this._continueBtn, this._playSeriesBtn, this._favBtn, this._resetBtn, this._notifyBtn]
+            .filter(button => button && !button.disabled);
+    }
 
-    _navUp() {
-        const sr = this._seasonsRegion;
-        const er = this._episodesRegion;
+    _canScroll(region) {
+        const panel = this._el[region];
+        return panel.clientHeight > 0 && panel.scrollHeight > panel.clientHeight + 1;
+    }
 
-        if (this._region === er) {
-            if (this._episodeIdx > 0) {
-                this._episodeIdx--;
+    _navVertical(direction) {
+        if (this._region === 'episodes') {
+            if (this._episodeIdx === 0 && direction < 0) {
+                this._region = 'seasons';
             } else {
-                this._region = sr;
+                this._episodeIdx = Math.min(this._episodeIdx + direction, this._episodeEls.length - 1);
             }
-        } else if (this._region === sr && this._hasActionBtn) {
-            this._region = 1;
-        } else if (this._region <= 1 && this._region > 0) {
-            this._region = 0;
+        } else if (this._region === 'seasons') {
+            if (direction < 0) this._region = 'actions';
+            else if (this._episodeEls.length) this._region = 'episodes';
+        } else if (this._region === 'actions' && direction > 0 && this._seasonBtns.length) {
+            this._region = 'seasons';
+        } else {
+            if (this._region === 'title' || this._region === 'plot') {
+                const panel = this._el[this._region];
+                const step = Math.floor(panel.clientHeight * (this._region === 'title' ? 0.5 : 0.75));
+                const next = Math.max(0, Math.min(panel.scrollHeight - panel.clientHeight, panel.scrollTop + direction * step));
+                if (next !== panel.scrollTop) {
+                    panel.scrollTop = next;
+                    this._setFocus();
+                    return;
+                }
+            }
+
+            const text = ['title', 'plot'].filter(region => this._canScroll(region));
+            const regions = ['back', ...text];
+            if (this._actions.length) regions.push('actions');
+            // With no seasons underneath, Down on a movie is also a shortcut to read more.
+            if (this._region === 'actions' && direction > 0 && text.length) this._region = text[0];
+            else this._region = regions[regions.indexOf(this._region) + direction] || this._region;
         }
         this._setFocus();
     }
 
-    _navDown() {
-        const sr = this._seasonsRegion;
-        const er = this._episodesRegion;
-
-        if (this._region === 0) {
-            this._region = 1;
-        } else if (this._region === 1 && this._hasActionBtn) {
-            this._region = sr;
-        } else if (this._region === sr && this._type === 'series' && this._episodeEls.length > 0) {
-            this._region = er;
-            this._episodeIdx = 0;
-        } else if (this._region === er) {
-            if (this._episodeIdx < this._episodeEls.length - 1) {
-                this._episodeIdx++;
-            }
-        }
-        this._setFocus();
-    }
-
-    _navLeft() {
-        if (this._region === 1) {
-            if (this._actionIdx > 0) {
-                this._actionIdx--;
-                this._setFocus();
-            }
-            return;
-        }
-        const sr = this._seasonsRegion;
-        if (this._region === sr && this._type === 'series') {
-            if (this._seasonIdx > 0) {
-                this._seasonIdx--;
-                this._switchSeason(this._seasonKeys[this._seasonIdx]);
-                this._setFocus();
-            }
-        }
-    }
-
-    _navRight() {
-        if (this._region === 1) {
-            const maxIdx = this._notifyBtn ? 3 : (this._resetBtn ? 2 : (this._favBtn ? 1 : 0));
-            let next = this._actionIdx + 1;
-            while (next <= maxIdx) {
-                const hasBtn = next === 3 ? !!this._notifyBtn
-                    : next === 2 ? !!this._resetBtn
-                    : !!this._favBtn;
-                if (hasBtn) break;
-                next++;
-            }
-            if (next <= maxIdx) {
-                this._actionIdx = next;
-                this._setFocus();
-            }
-            return;
-        }
-        const sr = this._seasonsRegion;
-        if (this._region === sr && this._type === 'series') {
-            if (this._seasonIdx < this._seasonKeys.length - 1) {
-                this._seasonIdx++;
-                this._switchSeason(this._seasonKeys[this._seasonIdx]);
-                this._setFocus();
-            }
+    _navHorizontal(direction) {
+        if (this._region === 'actions') {
+            this._actionIdx = Math.max(0, Math.min(this._actions.length - 1, this._actionIdx + direction));
+            this._setFocus();
+        } else if (this._region === 'seasons') {
+            const index = this._seasonIdx + direction;
+            if (index >= 0 && index < this._seasonKeys.length) this._switchSeason(index);
         }
     }
 
     _navOk() {
-        const er = this._episodesRegion;
-        if (this._region === 0) {
-            this._goBack();
-        } else if (this._region === 1) {
-            if (this._actionIdx === 3 && this._notifyBtn) {
-                this._toggleNotify();
-            } else if (this._actionIdx === 2 && this._resetBtn) {
-                this._resetHistory();
-            } else if (this._actionIdx === 1) {
-                this._toggleFav();
-            } else if (this._type === 'movie') {
-                this._playMovie();
-            } else if (this._continueBtn) {
-                this._playContinue();
-            } else if (this._playSeriesBtn) {
-                this._playFirstEpisode();
-            }
-        } else if (this._region === er) {
-            const episodes = this._info?.episodes?.[this._activeSeason] || [];
-            if (episodes[this._episodeIdx]) {
-                this._playEpisode(episodes[this._episodeIdx]);
-            }
+        if (this._region === 'back') return this._goBack();
+        if (this._region === 'title' || this._region === 'plot') {
+            this._region = this._actions.length ? 'actions' : 'back';
+            this._setFocus();
+            return;
         }
+        if (this._region === 'seasons') return this._navVertical(1);
+        if (this._region === 'actions') {
+            const action = this._actions[this._actionIdx];
+            if (!action) return;
+            if (action === this._favBtn) return this._toggleFav();
+            if (action === this._notifyBtn) return this._toggleNotify();
+            if (action === this._resetBtn) return this._resetHistory();
+            if (action === this._playBtn) return this._playMovie();
+            this._episodeIdx = action === this._continueBtn ? this._watchPosition.episodeIdx : 0;
+        }
+        const episode = this._info?.episodes?.[this._activeSeason]?.[this._episodeIdx];
+        if (episode) this._playEpisode(episode);
     }
 
     _goBack() {
@@ -813,64 +755,54 @@ class MediaDetailsPage {
 
     /* ═══════════════ FOCUS MANAGEMENT ═══════════════ */
 
-    /**
-     * Focus regions:
-     *  0 = Back button
-     *  1 = Continue button (series with resume) / Play button (movie) / Season tabs
-     *  2 = Season tabs (when continue button is in region 1) / Episode list
-     *  3 = Episode list (when continue button pushes seasons to region 2)
-     */
     _setFocus() {
-        // Clear all focus
-        this._el.back.classList.remove('focused');
-        if (this._playBtn) this._playBtn.classList.remove('focused');
-        if (this._continueBtn) this._continueBtn.classList.remove('focused');
-        if (this._playSeriesBtn) this._playSeriesBtn.classList.remove('focused');
-        if (this._favBtn) this._favBtn.classList.remove('focused');
-        if (this._resetBtn) this._resetBtn.classList.remove('focused');
-        if (this._notifyBtn) this._notifyBtn.classList.remove('focused');
-        for (const btn of this._seasonBtns) btn.classList.remove('focused');
-        for (const el of this._episodeEls) el.classList.remove('focused');
-
-        const seasonsRegion = this._continueBtn ? 2 : 1;
-        const episodesRegion = this._continueBtn ? 3 : 2;
-
+        let target;
         switch (this._region) {
-            case 0:
-                this._el.back.classList.add('focused');
-                break;
-            case 1:
-                if (this._actionIdx === 3 && this._notifyBtn) {
-                    this._notifyBtn.classList.add('focused');
-                } else if (this._actionIdx === 2 && this._resetBtn) {
-                    this._resetBtn.classList.add('focused');
-                } else if (this._actionIdx === 1 && this._favBtn) {
-                    this._favBtn.classList.add('focused');
-                } else if (this._type === 'movie' && this._playBtn) {
-                    this._playBtn.classList.add('focused');
-                } else if (this._continueBtn) {
-                    this._continueBtn.classList.add('focused');
-                } else if (this._playSeriesBtn) {
-                    this._playSeriesBtn.classList.add('focused');
-                } else if (this._seasonBtns[this._seasonIdx]) {
-                    this._seasonBtns[this._seasonIdx].classList.add('focused');
-                }
-                break;
-            default:
-                if (this._region === seasonsRegion && this._seasonBtns[this._seasonIdx]) {
-                    this._seasonBtns[this._seasonIdx].classList.add('focused');
-                } else if (this._region === episodesRegion && this._episodeEls[this._episodeIdx]) {
-                    this._episodeEls[this._episodeIdx].classList.add('focused');
-                    this._ensureEpisodeVisible(this._episodeIdx);
-                }
-                break;
+            case 'actions': target = this._actions[this._actionIdx]; break;
+            case 'seasons': target = this._seasonBtns[this._seasonIdx]; break;
+            case 'episodes': target = this._episodeEls[this._episodeIdx]; break;
+            default: target = this._el[this._region];
+        }
+        if (!target) {
+            this._region = 'back';
+            target = this._el.back;
+        }
+
+        if (target !== this._focused) {
+            this._focused?.classList.remove('focused');
+            this._focused = target;
+            target.classList.add('focused');
+            target.focus({ preventScroll: true });
+        }
+
+        if (this._region === 'seasons') this._ensureSeasonVisible();
+        if (this._region === 'episodes') {
+            const panel = this._el.episodes;
+            const top = target.offsetTop;
+            const bottom = top + target.offsetHeight;
+            if (top < panel.scrollTop) panel.scrollTop = top;
+            else if (bottom > panel.scrollTop + panel.clientHeight) panel.scrollTop = bottom - panel.clientHeight;
+        }
+
+        const hint = this._el.hint;
+        if (this._region === 'title' || this._region === 'plot') {
+            const percent = Math.round(target.scrollTop * 100 / (target.scrollHeight - target.clientHeight));
+            hint.textContent = '↑ ↓ Scroll · ' + percent + '% · OK to return';
+        } else if (this._region === 'actions' && (this._canScroll('plot') || this._canScroll('title'))) {
+            hint.textContent = '↑ Read more';
+        } else if (hint.textContent) {
+            hint.textContent = '';
         }
     }
 
-    _ensureEpisodeVisible(idx) {
-        const el = this._episodeEls[idx];
-        if (!el) return;
-        el.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    _ensureSeasonVisible() {
+        const button = this._seasonBtns[this._seasonIdx];
+        if (!button) return;
+        const panel = this._el.seasons;
+        const left = button.offsetLeft;
+        const right = left + button.offsetWidth;
+        if (left < panel.scrollLeft) panel.scrollLeft = left;
+        else if (right > panel.scrollLeft + panel.clientWidth) panel.scrollLeft = right - panel.clientWidth;
     }
 
     /* ═══════════════ KEY HANDLER ═══════════════ */
@@ -887,22 +819,22 @@ class MediaDetailsPage {
 
             case RemoteActions.UP:
                 e.preventDefault();
-                this._navUp();
+                this._navVertical(-1);
                 return;
 
             case RemoteActions.DOWN:
                 e.preventDefault();
-                this._navDown();
+                this._navVertical(1);
                 return;
 
             case RemoteActions.LEFT:
                 e.preventDefault();
-                this._navLeft();
+                this._navHorizontal(-1);
                 return;
 
             case RemoteActions.RIGHT:
                 e.preventDefault();
-                this._navRight();
+                this._navHorizontal(1);
                 return;
 
             case RemoteActions.OK:

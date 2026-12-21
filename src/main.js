@@ -15,6 +15,10 @@ import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
+import Settings from './config/settings.js';
+import LiveService from './api/LiveService.js';
+import VodService from './api/VodService.js';
+import SeriesService from './api/SeriesService.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
 import SeriesPage from './pages/series/SeriesPage.js';
@@ -68,6 +72,7 @@ class App {
         // SplashPage owns the startup sequence: auth + preload.
         // It returns the session if successful, null if unauthenticated.
         const session = await this._splash.run();
+        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
 
         if (session) {
             await this._showHome(session);
@@ -102,8 +107,8 @@ class App {
     async _showLiveTV(skipPush, restoreState) {
         this._destroyCurrent();
         this._currentPage = new LiveTVPage();
-        await this._currentPage.mount(this._container, restoreState);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
+        await this._currentPage.mount(this._container, restoreState);
     }
 
     async _showMovies(skipPush, restoreState) {
@@ -123,15 +128,15 @@ class App {
     async _showDetails(itemInfo, skipPush) {
         this._destroyCurrent();
         this._currentPage = new MediaDetailsPage();
-        await this._currentPage.mount(this._container, itemInfo);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
+        await this._currentPage.mount(this._container, itemInfo);
     }
 
     async _showPlayer(streamInfo) {
         this._destroyCurrent();
         this._currentPage = new PlayerPage();
-        await this._currentPage.mount(this._container, streamInfo);
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
+        await this._currentPage.mount(this._container, streamInfo);
     }
 
     // ─── Global events ───────────────────────────────────────────
@@ -144,6 +149,9 @@ class App {
 
         this._container.addEventListener(EVENTS.HOME_LOGOUT, () => {
             localStorage.clear();
+            LiveService.clearCache();
+            VodService.clearCache();
+            SeriesService.clearCache();
             XtreamAuth.logout();
             // Replace current history entry with login so the back button
             // cannot return the user to authenticated pages after logout.
@@ -161,8 +169,6 @@ class App {
                 this._showMovies();
             } else if (target === PAGES.SERIES) {
                 this._showSeries();
-            } else if (target === 'settings') {
-                // TODO: Handle navigation to settings
             }
         });
 
@@ -198,6 +204,13 @@ class App {
             // after logout.
             if (!XtreamAuth.isAuthenticated() && state?.page !== PAGES.LOGIN) {
                 this._showLogin(true);
+                return;
+            }
+
+            // webOS Back may be delivered solely as a popstate. If the prompt
+            // consumed it, replace the popped player entry for the next Back.
+            if (this._currentPage?.constructor.PAGE_ID === PAGES.PLAYER && this._currentPage.onHistoryBack()) {
+                WebOSBackHandler.pushPageState(PAGES.PLAYER);
                 return;
             }
 

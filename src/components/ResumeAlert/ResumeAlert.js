@@ -12,7 +12,6 @@
  */
 
 import TemplateEngine from '../../utils/templateEngine.js';
-import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 
 const AUTO_DISMISS_MS = 8000;
@@ -22,7 +21,6 @@ class ResumeAlert {
         this._overlay = null;
         this._els = {};
         this._resolve = null;
-        this._keyHandler = this._onKey.bind(this);
         this._dismissTimer = null;
         this._selected = 0; // 0 = Yes, 1 = No
     }
@@ -34,51 +32,36 @@ class ResumeAlert {
      * @returns {Promise<boolean>} true = resume, false = start over
      */
     show(container, savedTime) {
-        return new Promise(async (resolve) => {
-            this._resolve = resolve;
+        this.dismiss();
+        const result = new Promise(resolve => { this._resolve = resolve; });
+        const overlay = document.createElement('div');
+        overlay.className = 'resume-alert-overlay';
+        this._overlay = overlay;
 
-            // Build overlay wrapper
-            const overlay = document.createElement('div');
-            overlay.className = 'resume-alert-overlay';
-            await TemplateEngine.load('components/ResumeAlert/ResumeAlert.html', overlay);
-
-            this._overlay = overlay;
+        TemplateEngine.load('components/ResumeAlert/ResumeAlert.html', overlay).then(() => {
+            // Navigation may have dismissed this prompt while its template loaded.
+            if (this._overlay !== overlay) return;
             this._els = {
                 time: overlay.querySelector('.resume-alert__time'),
                 yesBtn: overlay.querySelector('#resume-yes'),
                 noBtn: overlay.querySelector('#resume-no'),
             };
-
             this._els.time.textContent = this._formatTime(savedTime);
-
-            // Click handlers
-            this._els.yesBtn.addEventListener('click', () => this._dismiss(true));
-            this._els.noBtn.addEventListener('click', () => this._dismiss(false));
-
+            this._els.yesBtn.addEventListener('click', () => this.dismiss(true));
+            this._els.noBtn.addEventListener('click', () => this.dismiss(false));
             container.appendChild(overlay);
-
             this._selected = 0;
             this._updateFocus();
-
-            // Capture keys (highest priority)
-            document.addEventListener('keydown', this._keyHandler, true);
-
-            // Auto-dismiss
-            this._dismissTimer = setTimeout(() => this._dismiss(false), AUTO_DISMISS_MS);
+            this._dismissTimer = setTimeout(() => this.dismiss(), AUTO_DISMISS_MS);
+        }).catch(() => {
+            if (this._overlay === overlay) this.dismiss();
         });
+        return result;
     }
 
-    // ─── Private ───────────────────────────────────────────────
-
-    _onKey(e) {
-        const action = mapRemoteEvent(e);
-        if (!action) return;
-
-        // Consume the event so VideoPlayer doesn't process it
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-
+    // The fullscreen player routes actions here before handling its own controls.
+    handleAction(action) {
+        if (!this._overlay?.parentNode) return false;
         switch (action) {
             case RemoteActions.LEFT:
                 this._selected = 0;
@@ -89,22 +72,24 @@ class ResumeAlert {
                 this._updateFocus();
                 break;
             case RemoteActions.OK:
-                this._dismiss(this._selected === 0);
+                this.dismiss(this._selected === 0);
                 break;
             case RemoteActions.BACK:
-                this._dismiss(false);
+                this.dismiss(false);
                 break;
         }
+        return true;
     }
 
     _updateFocus() {
         this._els.yesBtn.classList.toggle('focused', this._selected === 0);
         this._els.noBtn.classList.toggle('focused', this._selected === 1);
+        (this._selected === 0 ? this._els.yesBtn : this._els.noBtn).focus();
     }
 
-    _dismiss(resume) {
+    dismiss(resume = false) {
+        if (!this._overlay) return false;
         clearTimeout(this._dismissTimer);
-        document.removeEventListener('keydown', this._keyHandler, true);
 
         if (this._overlay?.parentNode) {
             this._overlay.remove();
@@ -117,6 +102,7 @@ class ResumeAlert {
 
         this._overlay = null;
         this._els = {};
+        return true;
     }
 
     _formatTime(sec) {

@@ -40,6 +40,7 @@
                     </svg>
                     <input type="text" id="cat-search" placeholder="Search categories…" autocomplete="off"/>
                 </div>
+                <div id="category-empty" role="status" style="display:none">No categories found</div>
                 <div class="livetv-sidebar__list" id="category-list"></div>
             </div>
 
@@ -64,15 +65,17 @@
                 </div>
             </div>
 
-            <!-- Info Panel (right side — NO video, just info + controls) -->
+            <!-- The same player stays mounted when switching to fullscreen. -->
             <div class="info-panel" id="info-panel">
                 <div class="info-panel__header">
                     <div class="info-panel__badge">
                         <span class="info-panel__dot"></span>
                         LIVE
                     </div>
-                    <span class="info-panel__name" id="info-ch-name">No channel selected</span>
+                    <span class="info-panel__name" id="info-ch-name" dir="auto">No channel selected</span>
                 </div>
+
+                <div class="info-panel__preview" id="player-mount"></div>
 
                 <div class="info-panel__body">
                     <div class="info-panel__icon">
@@ -108,9 +111,5 @@
 
         </div>
     </div>
-
-    <!-- VideoPlayer mount point — at page level, NOT inside the panel.
-         VideoPlayer uses position:fixed for both mini and fullscreen. -->
-    <div id="player-mount"></div>
 
 </div>

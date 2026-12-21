@@ -12,11 +12,11 @@ import Cache from './cache.js';
  * @param {Cache} cache
  * @param {string} key
  * @param {() => Promise<T>} fetchFn
- * @param {{ forceRefresh?: boolean }} [options]
+ * @param {{ forceRefresh?: boolean, ttl?: number }} [options]
  * @returns {Promise<T>}
  */
 export async function fetchWithCache(cache, key, fetchFn, options = {}) {
-    const { forceRefresh = false } = options;
+    const { forceRefresh = false, ttl } = options;
 
     if (!forceRefresh) {
         const cached = cache.get(key);
@@ -26,8 +26,5 @@ export async function fetchWithCache(cache, key, fetchFn, options = {}) {
         }
     }
 
-    const result = await fetchFn();
-    cache.set(key, result);
-    return result;
+    return cache.load(key, fetchFn, forceRefresh, ttl);
 }
-

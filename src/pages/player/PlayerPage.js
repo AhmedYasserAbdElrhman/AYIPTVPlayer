@@ -39,7 +39,10 @@ class PlayerPage {
 
     constructor() {
         this._container = null;
-        this._player = new VideoPlayer();
+        this._resumeAlert = new ResumeAlert();
+        this._player = new VideoPlayer({
+            onRemoteAction: action => this._resumeAlert.handleAction(action),
+        });
         this._isDestroyed = false;
         this._rootEl = null;
         this._backHandler = () => this._goBack();
@@ -58,7 +61,6 @@ class PlayerPage {
         this._historyEntryId = null;  // series:{id} or movie:{id}
         this._progressKey = null;     // episode:{...} per-episode, or same as historyEntryId
         this._progressInterval = null;
-        this._resumeAlert = new ResumeAlert();
     }
 
     // ─── Lifecycle ──────────────────────────────────────────
@@ -111,6 +113,7 @@ class PlayerPage {
 
     destroy() {
         this._isDestroyed = true;
+        this._resumeAlert.dismiss();
         this._stopProgressTracking();
 
         if (this._rootEl) {
@@ -123,6 +126,10 @@ class PlayerPage {
         if (this._container) this._container.innerHTML = '';
         this._container = null;
         this._episodes = null;
+    }
+
+    onHistoryBack() {
+        return this._resumeAlert.dismiss();
     }
 
     // ─── Watch History ────────────────────────────────────────
@@ -148,9 +155,9 @@ class PlayerPage {
         this._rootEl.addEventListener('canplay', async () => {
             if (this._isDestroyed || key !== this._progressKey) return;
             const resume = await this._resumeAlert.show(this._rootEl, progress.currentTime);
-            if (resume && !this._isDestroyed && key === this._progressKey) {
-                this._player.seekTo(progress.currentTime);
-            }
+            if (this._isDestroyed || key !== this._progressKey) return;
+            if (resume) this._player.seekTo(progress.currentTime);
+            this._player.showControls();
         }, { capture: true, once: true });
     }
 

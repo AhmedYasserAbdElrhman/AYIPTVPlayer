@@ -25,7 +25,7 @@ class VodService {
                 requestId: 'vod_categories',
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: Infinity });
     }
 
     /**
@@ -44,7 +44,7 @@ class VodService {
                 requestId: `vod_streams_${categoryId || 'all'}`,
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh });
+        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
     }
 
     /**

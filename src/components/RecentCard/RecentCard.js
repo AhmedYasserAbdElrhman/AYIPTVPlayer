@@ -20,6 +20,33 @@ function _typeClass(type) {
     return 'series';
 }
 
+// webOS can decode a full-size poster again when a hidden row reappears.
+// Keep a small, drawable copy for the lifetime of this Home card only.
+function _resizeThumbnail(img) {
+    const { naturalWidth: width, naturalHeight: height } = img;
+    const longest = Math.max(width, height);
+    if (!img.isConnected || !width || !height || longest <= 520) return;
+
+    // Cover the 260 × 200 thumbnail and cap very tall or wide artwork.
+    const scale = Math.min(520 / longest, Math.max(260 / width, 200 / height));
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    try {
+        // On webOS, createImageBitmap(img) decodes the same large poster
+        // synchronously for every card. Draw from the loaded image directly.
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.setAttribute('aria-hidden', 'true');
+        const context = canvas.getContext('2d');
+        if (!context) return;
+        context.drawImage(img, 0, 0, w, h);
+        img.replaceWith(canvas);
+    } catch {
+        // Some webOS versions cannot resize every image. Keep the loaded <img>.
+    }
+}
+
 // ─── Public API ─────────────────────────────────────────────
 
 const RecentCard = {
@@ -33,7 +60,7 @@ const RecentCard = {
      * @param {string}  [item.thumbnail]
      * @param {boolean} [item.isFavourite]
      * @param {number}  [item.progress]    - 0–100
-     * @param {{ onClick?: (id: string) => void, onFavToggle?: (id: string) => void }} [opts]
+     * @param {{ onClick?: (id: string) => void, onFavToggle?: (id: string) => void, resizeThumbnail?: boolean }} [opts]
      * @returns {HTMLButtonElement}
      */
     create(item, opts = {}) {
@@ -46,15 +73,12 @@ const RecentCard = {
 
         card.innerHTML =
             '<div class="recent-card__thumb">' +
-            (item.thumbnail
-                ? '<img src="' + item.thumbnail + '" alt="" loading="lazy">'
-                : '<div class="recent-card__thumb-placeholder">' +
-                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-                'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
-                '<polygon points="5 3 19 12 5 21 5 3"/>' +
-                '</svg>' +
-                '</div>'
-            ) +
+            '<div class="recent-card__thumb-placeholder">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+            'stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+            '<polygon points="5 3 19 12 5 21 5 3"/>' +
+            '</svg>' +
+            '</div>' +
             '<span class="recent-card__type-badge recent-card__type-badge--' + cls + '">' +
             _escapeHtml(item.type || 'live') +
             '</span>' +
@@ -71,9 +95,23 @@ const RecentCard = {
                 '</div>'
                 : '') +
             '<div class="recent-card__info">' +
-            '<span class="recent-card__name">' + _escapeHtml(item.name || 'Untitled') + '</span>' +
+            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || 'Untitled') + '</span>' +
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
+
+        if (item.thumbnail) {
+            const img = document.createElement('img');
+            img.alt = '';
+            img.loading = 'lazy';
+            img.decoding = 'async';
+            if (opts.resizeThumbnail) {
+                img.addEventListener('load', () => _resizeThumbnail(img), { once: true });
+            }
+            img.addEventListener('error', () => img.remove(), { once: true });
+            img.src = item.thumbnail;
+            const thumb = card.querySelector('.recent-card__thumb');
+            thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
+        }
 
         if (opts.onClick) {
             card.addEventListener('click', () => opts.onClick(item.id));

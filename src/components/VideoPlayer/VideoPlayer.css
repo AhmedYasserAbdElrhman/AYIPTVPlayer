@@ -70,6 +70,7 @@
 
 .vplayer__info {
     padding: 0 48px 24px;
+    overflow-wrap: anywhere;
     transform: translateY(10px);
     opacity: 0;
     transition: transform 300ms ease, opacity 300ms ease;
@@ -110,19 +111,25 @@
 /* ── Progress Bar ── */
 
 .vplayer__progress-track {
+    position: relative;
     width: 100%;
-    height: 5px;
-    background: rgba(255, 255, 255, 0.15);
+    height: 10px;
+    background: rgba(255, 255, 255, 0.45);
     border-radius: var(--radius-full);
-    overflow: hidden;
     margin-bottom: 20px;
-    transition: height 150ms ease, box-shadow 150ms ease;
+    cursor: pointer;
+}
+
+/* A larger pointer target without changing the bar or moving the controls. */
+.vplayer__progress-track::after {
+    content: '';
+    position: absolute;
+    inset: -14px 0;
 }
 
 .vplayer__progress-track:focus {
     outline: none;
-    height: 8px;
-    box-shadow: 0 0 0 3px var(--accent), 0 0 12px rgba(var(--accent-rgb, 99, 102, 241), 0.4);
+    box-shadow: 0 0 0 3px #171224, 0 0 0 5px var(--player-focus);
 }
 
 .vplayer__progress-fill {
@@ -156,14 +163,7 @@
     line-height: 1;
     align-items: center;
     justify-content: center;
-    cursor: default;
-    transition: background 220ms ease;
-}
-
-.vplayer__nav-btn:focus {
-    outline: 3px solid var(--accent);
-    outline-offset: 3px;
-    background: rgba(255, 255, 255, 0.3);
+    cursor: pointer;
 }
 
 .vplayer--live .vplayer__nav-btn,
@@ -182,13 +182,19 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    cursor: default;
-    transition: background 220ms ease;
+    cursor: pointer;
 }
 
-.vplayer__play-btn:focus {
-    outline: 3px solid var(--accent);
-    outline-offset: 3px;
+/* Rounded shadow rings follow the controls on older TV browsers. */
+.vplayer__play-btn:focus,
+.vplayer__nav-btn:focus {
+    background: #604acb;
+    outline: none;
+    box-shadow: 0 0 0 3px #171224, 0 0 0 6px var(--player-focus);
+}
+
+.vplayer__play-btn:focus .vplayer__play-icon {
+    color: white;
 }
 
 /* Play/Pause icon — text characters (most reliable on WebOS) */

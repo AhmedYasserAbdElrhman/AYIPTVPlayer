@@ -1,10 +1,6 @@
 /**
- * ImageCache — off-main-thread image loader with concurrency control + LRU cache.
- *
- * Problems solved:
- *  1. Main-thread jank — uses fetch + createImageBitmap for background decoding
- *  2. Network flooding — max 4 concurrent fetches, rest are queued
- *  3. Re-downloading — LRU cache (200 entries) serves repeat URLs instantly
+ * ImageCache — fetch images with bounded concurrency and reuse their blob URLs.
+ * The destination <img decoding="async"> handles decoding.
  *
  * Usage:
  *   import ImageCache from '../utils/ImageCache.js';
@@ -16,7 +12,7 @@ const MAX_CONCURRENT = 4;   // max parallel fetches
 
 class _ImageCache {
     constructor() {
-        /** @type {Map<string, string>} URL → objectURL of decoded blob */
+        /** @type {Map<string, string>} URL → objectURL of fetched blob */
         this._cache = new Map();
         /** @type {Map<string, Promise<string>>} URL → in-flight fetch promise */
         this._inflight = new Map();
@@ -134,14 +130,6 @@ class _ImageCache {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const blob = await res.blob();
-
-        // Decode bitmap off main thread (where supported)
-        if (typeof createImageBitmap === 'function') {
-            try {
-                const bmp = await createImageBitmap(blob);
-                bmp.close(); // free bitmap — we only needed the decode step
-            } catch (_) { /* non-image blob, objectURL still works */ }
-        }
 
         const objectUrl = URL.createObjectURL(blob);
         this._put(url, objectUrl);
