@@ -1,0 +1,116 @@
+function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom) {
+    return {
+        id, owner, order, defaultValue, allowed, consumer, minimumFrom,
+        section: id.split('.')[0],
+        control: typeof defaultValue === 'boolean' ? 'toggle' : 'choice',
+        nameKey: 'settings.' + id + '.name',
+        helpKey: 'settings.' + id + '.help',
+        unavailableKey: 'settings.' + id + '.unavailable',
+        effectiveAt: 'now',
+        reset: 'default',
+        rollback: 'previous',
+    };
+}
+
+function defaults() {
+    const appearance = [
+        choice('appearance.theme', 'appearance', 1, 'dark', ['dark', 'black', 'light'], 'palette'),
+        choice('appearance.highContrast', 'appearance', 3, false, [false, true], 'palette'),
+    ];
+    const locale = [
+        choice('locale.language', 'account', 1, 'en', ['en', 'ar', 'tv'], 'locale'),
+    ];
+    const player = [
+        choice('player.controlsSeconds', 'account', 1, 4, [2, 4, 6, 10, 'always'], 'controls'),
+        choice('player.seekSeconds', 'account', 2, 10, [5, 10, 15, 30], 'timeline'),
+        choice('player.fastSeekSeconds', 'account', 3, 30, [15, 30, 60, 120], 'timeline', 'player.seekSeconds'),
+    ];
+    return [...appearance, ...locale, ...player];
+}
+
+function scalar(value) {
+    return typeof value === 'boolean' || Number.isFinite(value) ||
+        (typeof value === 'string' && /^[\w-]+$/.test(value));
+}
+
+/** Copy only the supported description fields. No executable callbacks or object choices. */
+function describe(input) {
+    const {
+        id, section, order, owner, control, allowed, defaultValue, minimumFrom, consumer,
+        nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback,
+    } = input;
+    if (![id, section, consumer, nameKey, helpKey, unavailableKey].every(
+        key => typeof key === 'string' && /^[a-zA-Z][\w.-]*$/.test(key)) ||
+        !id.includes('.') || !Number.isSafeInteger(order) || order < 0 ||
+        !['appearance', 'account'].includes(owner) || !['toggle', 'choice'].includes(control) ||
+        !['now', 'next'].includes(effectiveAt) || reset !== 'default' || rollback !== 'previous' ||
+        !Array.isArray(allowed) || new Set(allowed).size !== allowed.length ||
+        ![...allowed].every(scalar) || !allowed.includes(defaultValue) ||
+        (control === 'toggle' && (allowed.length !== 2 || !allowed.includes(true) || !allowed.includes(false)))) {
+        throw new TypeError('Invalid preference definition');
+    }
+    return Object.freeze({
+        id, section, order, owner, control, allowed: Object.freeze([...allowed]), defaultValue,
+        minimumFrom, consumer, nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback,
+    });
+}
+
+/**
+ * @typedef {Object} Definition
+ * @property {string} id
+ * @property {'appearance'|'account'} owner
+ * @property {string} section
+ * @property {number} order
+ * @property {'toggle'|'choice'} control
+ * @property {(boolean|number|string)[]} allowed
+ * @property {boolean|number|string} defaultValue
+ * @property {string} [minimumFrom] ID of the lower bound in a disjoint pair within this scope
+ * @property {string} consumer
+ * @property {string} nameKey
+ * @property {string} helpKey
+ * @property {string} unavailableKey
+ * @property {'now'|'next'} effectiveAt
+ * @property {'default'} reset
+ * @property {'previous'} rollback
+ */
+
+/** @param {Definition[]} [entries] */
+export function createCatalog(entries = defaults()) {
+    const definitions = Object.freeze(entries.map(describe));
+    const ids = new Map(definitions.map(d => [d.id, d]));
+    if (ids.size !== definitions.length) throw new TypeError('Duplicate preference');
+    const lowerBounds = new Set();
+    for (const d of definitions) {
+        if (d.minimumFrom === undefined) continue;
+        const lower = ids.get(d.minimumFrom);
+        if (!lower || lower.owner !== d.owner || lower.minimumFrom !== undefined ||
+            lowerBounds.has(lower.id) || lower.effectiveAt !== d.effectiveAt ||
+            !d.allowed.every(Number.isFinite) || !lower.allowed.every(Number.isFinite) ||
+            lower.defaultValue > d.defaultValue) throw new TypeError('Invalid preference dependency');
+        lowerBounds.add(lower.id);
+    }
+    // Tolerate individual damaged fields on read. Reject the entire patch on write.
+    function clean(kind, values) {
+        const result = {};
+        for (const [id, value] of Object.entries(values)) {
+            const d = ids.get(id);
+            if (d && d.owner === kind && d.allowed.includes(value)) result[id] = value;
+        }
+        for (const d of definitions) {
+            if (d.owner !== kind || !d.minimumFrom) continue;
+            const lower = ids.get(d.minimumFrom);
+            if ((result[d.id] ?? d.defaultValue) < (result[lower.id] ?? lower.defaultValue)) {
+                delete result[d.id];
+                delete result[lower.id];
+            }
+        }
+        return Object.freeze(result);
+    }
+
+    function valid(kind, values) {
+        return values !== null && typeof values === 'object' && !Array.isArray(values) &&
+            Object.keys(clean(kind, values)).length === Object.keys(values).length;
+    }
+
+    return Object.freeze({ definitions, clean, valid });
+}
