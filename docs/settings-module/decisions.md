@@ -15,7 +15,7 @@ Integrated revision history since `13a31f6` is recorded in the foundation handof
 ## Open boundaries
 
 - T12 family policy is unresolved; obtain an owner decision before implementation.
-- T14 playlist support requires a separate phase assignment and stable Xtream baseline.
+- T14 playlist support requires a stable Xtream baseline and its assigned phase work.
 - Physical LG lifecycle, performance and playback behavior remain unverified. Do not claim device support from synthetic tests or browser/build evidence.
 - Cross-document races, actual power-loss durability and hardware-backed protection remain unverified per T6 handoff.
 

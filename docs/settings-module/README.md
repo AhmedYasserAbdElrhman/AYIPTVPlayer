@@ -5,7 +5,7 @@
 - [Player Settings plan](../superpowers/plans/2026-12-21-player-settings.md) — product scope, cases and acceptance criteria.
 - [Execution prompt](../superpowers/plans/2026-12-21-player-settings-execution-prompt.md) — authority, dependency order, handoffs and safety rules.
 - [Architecture](architecture.md), [dependencies](dependencies.md), [decisions](decisions.md), and [progress](progress.md) — maintained central records.
-- [Foundation handoff](parts/part-00-foundation-records.md) — this documentation assignment.
+- [Foundation handoff](parts/part-00f-foundation-records.md) — this documentation assignment.
 
 ## Current scope
 
