@@ -25,7 +25,7 @@
 | `10-guide` | T10 G01–G04, N01–N03 | Base review, 04, 11c |
 | `13b-diagnostics` | T13 C01–C07 | Base review, 13a, 06 |
 | `12-family` | T12 F01–F02 | Approved policy and consumer inventory |
-| `14-playlists` | T14 S01–S03 | Stable Xtream, 06, 07a, assigned phase work |
+| `14-playlists` | T14 S01–S03 | Stable Xtream, 06, 07a, assigned phase work and applicable access rules |
 
 ## Gates and ownership
 
