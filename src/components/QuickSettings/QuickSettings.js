@@ -78,11 +78,24 @@ export default class QuickSettings {
 
     refresh() {
         const state = this.state;
-        if (!state?.root || state.openingPicker || state.picker.root || state.closing) return;
+        if (!state?.root || state.closing) return;
+        const rows = state.options.rows();
+        if (state.pickerRow?.dynamic) {
+            const current = rows.find(row => row.id === state.pickerRow.id);
+            const changed = !current || current.items.length !== state.pickerRow.items.length ||
+                current.items.some((item, index) => item.value !== state.pickerRow.items[index].value ||
+                    item.label !== state.pickerRow.items[index].label);
+            if (changed) {
+                if (state.picker.root) this._closePicker(state);
+                else if (state.openingPicker) state.picker.destroy();
+            }
+        }
+        if (state.openingPicker || state.picker.root) return;
         const focused = state.focused?.dataset.choice;
         const wasClose = state.focused === state.close;
+        const previousIndex = state.buttons?.indexOf(state.focused) ?? 0;
         state.rows.textContent = '';
-        state.buttons = state.options.rows().map(row => {
+        state.buttons = rows.map(row => {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'settings-control';
@@ -99,30 +112,38 @@ export default class QuickSettings {
             return button;
         });
         state.buttons.push(state.close);
-        this._focus(state, (wasClose ? state.close : focused && state.buttons.find(button => button.dataset.choice === focused))
-            || state.buttons[0]);
+        const same = focused && state.buttons.find(button => button.dataset.choice === focused);
+        this._focus(state, wasClose ? state.close : same || state.buttons[Math.max(0, Math.min(previousIndex, state.buttons.length - 1))]);
     }
 
     async _pick(state, invoker, row) {
-        if (this.state !== state || state.closing || state.openingPicker || state.picker.root || !state.options.current()) return;
+        if (this.state !== state || state.closing || state.openingPicker || state.picker.root ||
+            this.navigation.backRepairDelay?.() || !state.options.current()) return;
         this._focus(state, invoker);
         state.openingPicker = true;
+        state.pickerRow = row;
         try {
-            await state.picker.open(state.host, {
+            const opened = await state.picker.open(state.host, {
                 ...row, value: row.initialValue ?? row.value, invoker, background: state.root,
                 confirm: value => !state.closing && state.options.current() ? row.confirm(value) : { ok: false },
                 onClose: () => {
-                    if (state.closing) {
-                        const delay = this.navigation.backRepairDelay?.() ?? 0;
-                        if (delay) state.closeTimer = setTimeout(() => this._requestClose(state), delay);
-                        else Promise.resolve().then(() => this._requestClose(state));
-                    } else this.refresh();
+                    clearTimeout(state.closeTimer);
+                    state.openingPicker = false;
+                    state.pickerRow = null;
+                    state.root.classList.remove('quick-settings--preview');
+                    if (state.closing) Promise.resolve().then(() => this._requestClose(state));
+                    else this.refresh();
                 },
             });
+            if (opened && state.picker.root && !state.closing && row.preview) state.root.classList.add('quick-settings--preview');
         } catch {
             state.picker.destroy();
         } finally {
             state.openingPicker = false;
+            if (!state.picker.root && this.state === state && !state.closing) {
+                state.pickerRow = null;
+                this.refresh();
+            }
         }
     }
 
@@ -162,18 +183,32 @@ export default class QuickSettings {
         state.restoreFocus = restoreFocus;
         if (state.root) state.root.hidden = true;
         clearInterval(state.timer);
-        if (state.picker.root) {
-            state.picker.close(event);
-            if (state.picker.root) state.picker.root.hidden = true;
-        } else {
+        if (state.picker.root) this._closePicker(state, event);
+        else {
             state.picker.destroy();
             this._requestClose(state, event);
         }
         return true;
     }
 
+    _closePicker(state, event) {
+        const picker = state.picker.root;
+        picker.hidden = true;
+        this._afterBackRepair(state, event, () => {
+            if (state.picker.root === picker) state.picker.close(event);
+        });
+    }
+
     _requestClose(state, event) {
-        if (this.state === state) this.navigation.requestBack(event);
+        this._afterBackRepair(state, event, () => this.navigation.requestBack(event));
+    }
+
+    _afterBackRepair(state, event, close) {
+        if (this.state !== state) return;
+        clearTimeout(state.closeTimer);
+        const delay = event ? 0 : this.navigation.backRepairDelay?.() ?? 0;
+        if (delay) state.closeTimer = setTimeout(() => this._afterBackRepair(state, event, close), delay);
+        else close();
     }
 
     destroy() {

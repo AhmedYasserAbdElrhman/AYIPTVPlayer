@@ -1346,3 +1346,107 @@ test('closing Quick settings keeps an already queued retry for the current item'
     runTimer(2000);
     assert.equal(load.mock.callCount(), 2);
 });
+
+test('terminal error after a nested native Back fallback waits for the paired pop repair', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const { key, node, root, pop, video, history, back, runTimer } = await mount(t, {
+        values: {}, navigation: WebOSBackHandler,
+    });
+    const failure = t.mock.fn();
+    root.addEventListener('player:error', failure);
+    node('quick-btn').click();
+    await Promise.resolve();
+    const panel = history.state.layerId;
+    key('Enter');
+    await Promise.resolve();
+    key('Back');
+    runTimer(100);
+    pop();
+    assert.equal(history.state.layerId, panel);
+    video.error = { code: 3 };
+    video.send('error');
+    assert.equal(back.mock.callCount(), 1);
+    now += 50;
+    pop();
+    assert.equal(history.state.layerId, panel);
+    assert.equal(failure.mock.callCount(), 0);
+    now += 351;
+    runTimer(401);
+    assert.equal(back.mock.callCount(), 2);
+    pop();
+    await Promise.resolve();
+    assert.equal(history.state.page, 'player');
+    assert.equal(failure.mock.callCount(), 1);
+});
+
+test('track removal closes the stale picker and focuses the nearest Quick settings row', async t => {
+    const { page, node, key, pop, history, back } = await mount(t, { values: {}, navigation: WebOSBackHandler });
+    const { _player: player } = page;
+    let notify;
+    let available = true;
+    player.load({
+        ...movie, mode: 'fullscreen',
+        trackAdapter: {
+            verified: true,
+            read: kind => available && kind === 'audio' ? {
+                selected: 'a', options: [{ id: 'a', language: 'en' }, { id: 'b', language: 'ar' }],
+            } : null,
+            select: () => true,
+            subscribe(callback) { notify = callback; return () => { notify = null; }; },
+        },
+    });
+    player._els.video.send('loadedmetadata');
+    node('quick-btn').click();
+    await Promise.resolve();
+    key('ArrowDown');
+    key('Enter');
+    await Promise.resolve();
+    assert.equal(player._quick.state.picker.root.hidden, undefined);
+    available = false;
+    notify();
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    assert.ok(history.state.layerId);
+    assert.deepEqual(player._quick.state.buttons.map(button => button.dataset.choice), ['fit', undefined]);
+    assert.equal(document.activeElement, player._quick.state.close);
+    pop();
+});
+
+test('embedded Live blocks its Quick settings gear during channel admission', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const { page, root, node, video, pop, back, history } = await mount(t, { values: {}, navigation: WebOSBackHandler });
+    const session = {};
+    const live = new LiveTVPage(undefined, page._reader, () => session);
+    live._container = new Element();
+    live._cache();
+    live._el.playerMount = root;
+    live._el.chList.querySelectorAll = () => [];
+    live._playingId = 7;
+    live._region = 4;
+    t.mock.method(live, '_focusTo', () => {});
+    live._bind();
+    page.destroy();
+    await live._player.mount(root);
+    WebOSBackHandler.pushPageState('livetv');
+    live._player.load({ ...movie, mode: 'mini', live: true });
+    video.send('loadedmetadata');
+    live._goFullscreen();
+    let deny;
+    t.mock.method(LiveService, 'getPlaybackChannel', () => new Promise(resolve => { deny = resolve; }));
+    try {
+        const tune = live._requestTune({ stream_id: 8 });
+        node('quick-btn').click();
+        assert.equal(live._player._quick.active, false);
+        assert.equal(history.state.layerId, undefined);
+        deny({ reason: 'channel-unavailable' });
+        assert.equal(await tune, false);
+        assert.equal(back.mock.callCount(), 1);
+        pop();
+        assert.equal(history.state.fullscreen, undefined);
+        assert.equal(live._outputDecision.reason, 'channel-unavailable');
+    } finally {
+        live._player.destroy();
+    }
+});

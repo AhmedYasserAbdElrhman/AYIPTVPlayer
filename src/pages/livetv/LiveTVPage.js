@@ -100,7 +100,10 @@ class LiveTVPage {
         this._searchTid = null;
 
         // Components
-        this._player = new VideoPlayer({ reader, saveFit, navigation: reader ? WebOSBackHandler : undefined });
+        this._player = new VideoPlayer({
+            reader, saveFit, navigation: reader ? WebOSBackHandler : undefined,
+            canOpenPlaybackLayer: () => !this._tuneRequest,
+        });
         this._vlist = null;   // VirtualList instance
         this._imgObs = null;   // IntersectionObserver for lazy images
         this._destroyed = false;

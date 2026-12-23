@@ -44,3 +44,17 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last checkpoint is green focused and full Node verification and the source whitespace check. Review the exact baseline-to-candidate diff on the separately reported SHA. Run both isolated packages and verify template and CSS bundling, then exercise Arabic and 130% sizing, changing video backgrounds, native Back repair, focus after auto-hide, and paired preview and account-write failure paths. The later sleep part can supply another row descriptor to the Quick Settings chooser and keep its countdown and cancellation in the player lifecycle. Add native track rows only when an adapter can attest actual selection and stable retry identity.
+
+### Review correction checkpoint
+
+Independent review of `9a4c0aa95940d7b06c5a6fc39ea382f7f1222914` identified five reproducible checks that failed against that source.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| Terminal playback after picker Back fallback could clear pending native History repair. | All automatic Quick Settings traversals wait through the repair window. The real Back handler regression drives the picker fallback, terminal error and paired late pop, then observes one panel traversal and one terminal notification. |
+| An outstanding Live admission could dismiss a newly opened panel instead of exiting fullscreen on failure. | Scoped Live prevents new playback layers while the channel check is in flight. The embedded Live fixture attempts to open the gear and confirms that failure traverses fullscreen once and leaves the reason available. |
+| The retry overlay could cover the panel. | The panel stacks above player error feedback. The shared selection dialog remains above the panel. |
+| Dynamic track changes left a stale picker. | Track rows withdraw while the decoder reloads and reappear on a current adapter signal. Removed or changed choices retire the picker and restore the closest available panel row. |
+| Two dark backdrops obscured fit previews. | The shared picker uses a lighter playback backdrop and the parent card is hidden during fit preview, keeping the playing image visible behind the selection. |
+
+**AUTOMATED / SIMULATED** — The focused suite passes 142/142 and the full suite passes 325/325, with zero failures, skips or cancellations. The last author checkpoint is green Node verification and whitespace and staged sensitive-pattern checks. Next action is re-review of the correction SHA and both isolated package builds. CSS layering is checked from source. Browser rendering and physical LG behavior are unverified.

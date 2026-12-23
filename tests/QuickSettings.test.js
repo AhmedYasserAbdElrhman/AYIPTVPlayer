@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { videoFitOptions } from '../src/services/PlaybackPolicy.js';
 import TemplateEngine from '../src/utils/templateEngine.js';
@@ -48,4 +49,15 @@ test('Back during delayed template readiness never opens the retired panel', asy
     assert.equal(host.append.mock.callCount(), 0);
     assert.equal(close.mock.callCount(), 1);
     assert.equal(listeners.size, 0);
+});
+
+test('the modal covers retry feedback and fit preview uses a single transparent backdrop', () => {
+    const cssPath = new URL('../src/components/QuickSettings/QuickSettings.css', import.meta.url);
+    const css = readFileSync(cssPath, 'utf8');
+    const playerCss = readFileSync(new URL('../src/components/VideoPlayer/VideoPlayer.css', import.meta.url), 'utf8');
+    const modal = Number(/\.quick-settings\s*\{[^}]*z-index:\s*(\d+)/.exec(css)?.[1]);
+    const error = Number(/\.vplayer__error\s*\{[^}]*z-index:\s*(\d+)/.exec(playerCss)?.[1]);
+    assert.ok(modal > error);
+    assert.match(css, /\.quick-settings--preview\s*\{[^}]*background:\s*transparent/);
+    assert.match(css, /\.vplayer > \.setting-picker\s*\{[^}]*background:\s*#0004/);
 });

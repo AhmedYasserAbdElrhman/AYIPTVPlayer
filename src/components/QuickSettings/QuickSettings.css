@@ -1,7 +1,7 @@
 .quick-settings {
     position: absolute;
     inset: 0;
-    z-index: 6;
+    z-index: 11;
     display: grid;
     align-items: end;
     padding: 30px 60px;
@@ -83,3 +83,15 @@
 
 .quick-settings[hidden],
 .vplayer .setting-picker[hidden] { display: none; }
+
+.quick-settings--preview {
+    background: transparent;
+}
+
+.quick-settings--preview .quick-settings__card {
+    visibility: hidden;
+}
+
+.vplayer > .setting-picker {
+    background: #0004;
+}

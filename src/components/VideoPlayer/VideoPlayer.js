@@ -66,10 +66,11 @@ const QUICK_TEXT = {
 };
 
 class VideoPlayer {
-    constructor({ onRemoteAction, reader, navigation, saveFit } = {}) {
+    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer } = {}) {
         this._reader = reader;
         this._navigation = navigation;
         this._saveFit = saveFit;
+        this._canOpenPlaybackLayer = canOpenPlaybackLayer;
         if (reader && navigation) this._quick = new QuickSettings(navigation);
         this._policy = playbackPolicy();
         this._infoRetries = 0;
@@ -1111,7 +1112,8 @@ class VideoPlayer {
         if (!this._quick || this._quick.active || !this._reader.getSnapshot()?.ready ||
             !this.isActive() || !this._isFullscreen || this._selectionActive || this._information ||
             this._informationSettlement || this._navigation.backRepairDelay?.() || this._terminalFailure ||
-            this._retryOnOK || this._els.video.error || document.hidden || this._accountCurrent?.() === false) return false;
+            this._retryOnOK || this._els.video.error || document.hidden || this._accountCurrent?.() === false ||
+            this._canOpenPlaybackLayer?.() === false) return false;
 
         const info = this._currentInfo;
         const language = document.documentElement.lang || 'en';
@@ -1189,7 +1191,7 @@ class VideoPlayer {
             const tracks = this._tracks?.options(kind);
             if (!tracks) continue;
             rows.push({
-                id: kind, title: t(kind), detail: t('trackHelp'), value: tracks.selected,
+                id: kind, dynamic: true, title: t(kind), detail: t('trackHelp'), value: tracks.selected,
                 items: tracks.options.map((track, index) => ({
                     value: track.id,
                     label: track.role === 'default' ? t('sourceDefault') : track.role === 'off' ? t('off') :
@@ -1205,7 +1207,8 @@ class VideoPlayer {
     openStreamInformation() {
         if (!this._reader?.getSnapshot()?.ready || !this.isActive() || !this._isFullscreen ||
             this._accountCurrent?.() === false || this._selectionActive || this._quick?.active || this._information ||
-            this._informationSettlement || this._retryOnOK || this._els.video.error) return false;
+            this._informationSettlement || this._retryOnOK || this._els.video.error ||
+            this._canOpenPlaybackLayer?.() === false) return false;
         const { infoPanel, infoClose, infoTitle } = this._els;
         if (!infoPanel) return false;
         const state = this._information = { invoker: document.activeElement };

@@ -13,7 +13,7 @@ export class MediaTracks {
     }
 
     options(kind) {
-        if (!kinds.includes(kind) || !this.current()) return null;
+        if (this.loading || !kinds.includes(kind) || !this.current()) return null;
         const state = this.adapter?.read(kind);
         if (!state || state.switchable === false || !Array.isArray(state.options)) return null;
         const seen = new Set();
@@ -36,11 +36,15 @@ export class MediaTracks {
     }
 
     beforeLoad() {
+        if (!this.adapter) return;
+        this.loading = true;
         this.pending = new Set(this.choices.keys());
+        this.changed();
     }
 
     refresh() {
         if (!this.adapter || !this.current()) return;
+        this.loading = false;
         for (const kind of [...this.pending]) {
             const id = this.choices.get(kind);
             const state = this.options(kind);

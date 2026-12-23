@@ -31,6 +31,7 @@ test('restores a logical choice after delayed retry data and discards it on a ne
     announce();
     assert.equal(tracks.select('captions', 'off'), true);
     tracks.beforeLoad();
+    assert.equal(tracks.options('captions'), null);
     state = null;
     announce();
     state = { options: [{ id: 'off' }, { id: 'default' }], selected: 'default' };
