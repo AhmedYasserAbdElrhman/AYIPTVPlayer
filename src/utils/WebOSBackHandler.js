@@ -6,15 +6,28 @@
  * This handler manages navigation by tracking page transitions.
  */
 
+import { mapRemoteEvent } from '../input/RemoteKeyMapper.js';
+import { RemoteActions } from '../input/RemoteActions.js';
+
+const NATIVE_FALLBACK_MS = 100;
+const NATIVE_PAIR_MS = 400;
+
+function nativeBack(event) {
+    return event && event.key !== 'Escape' && mapRemoteEvent(event) === RemoteActions.BACK;
+}
+
 class WebOSBackHandler {
     constructor() {
         this._isInstalled = false;
-        this._currentPage = null;
+        this._currentState = null;
         this._navigationId = null;
         this._sequence = 0;
         this._items = new Map();
         this._layers = [];
-        this._backPending = false;
+        this._backPending = null;
+        this._pop = event => this._handleBackPressed(event.state);
+        this._key = event => this._captureKey(event);
+        this._pointer = () => this._clearPairing();
     }
 
     /**
@@ -25,10 +38,9 @@ class WebOSBackHandler {
 
         this.resetNavigation();
 
-        // Listen for popstate events (fired when user presses back)
-        window.addEventListener('popstate', (event) => {
-            this._handleBackPressed(event.state);
-        });
+        window.addEventListener('popstate', this._pop);
+        window.addEventListener('keydown', this._key, true);
+        window.addEventListener('mousedown', this._pointer, true);
 
         this._isInstalled = true;
         console.log('[WebOSBackHandler] History API listener installed');
@@ -46,7 +58,7 @@ class WebOSBackHandler {
             if (this._items.size === 100) this._items.delete(this._items.keys().next().value);
             this._items.set(state.entryId, data.itemInfo);
         }
-        history.pushState(state, '', window.location.href);
+        this._pushState(state);
     }
 
     /** Register a transient layer over the current page or fullscreen state. */
@@ -54,12 +66,31 @@ class WebOSBackHandler {
         const parent = history.state;
         const state = { ...parent, layerId: ++this._sequence };
         const layer = { parent, state, onClose, dismissEditing };
-        history.pushState(state, '', window.location.href);
+        this._pushState(state);
         this._layers.push(layer);
         return () => {
             const index = this._layers.indexOf(layer);
             if (index >= 0) this._layers.splice(index, 1);
         };
+    }
+
+    _pushState(state) {
+        history.pushState(state, '', window.location.href);
+        this._currentState = state;
+    }
+
+    watchPage(dismissEditing) {
+        const editor = { state: history.state, dismissEditing };
+        this._pageEditor = editor;
+        return () => {
+            if (this._pageEditor === editor) this._pageEditor = null;
+        };
+    }
+
+    expectEditorBack(event) {
+        if (nativeBack(event)) {
+            this._editorKey = { state: history.state, expires: Date.now() + NATIVE_PAIR_MS };
+        }
     }
 
     /**
@@ -68,20 +99,46 @@ class WebOSBackHandler {
      */
     requestBack(event) {
         if (event?.repeat || this._backPending) return;
-        this._backPending = true;
-        if (event && event.key !== 'Escape') {
-            this._backTimer = setTimeout(() => history.back(), 100);
+        this._clearPairing();
+        const pending = this._backPending = { native: nativeBack(event), fallback: false };
+        if (pending.native) {
+            this._backTimer = setTimeout(() => {
+                pending.fallback = true;
+                history.back();
+            }, NATIVE_FALLBACK_MS);
         } else history.back();
     }
 
-    _clearBackRequest() {
+    _captureKey(event) {
+        if (nativeBack(event) && Date.now() <= this._unpairedPopUntil) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (!event.repeat) this._unpairedPopUntil = 0;
+            return;
+        }
+        if (!event.repeat) this._clearPairing();
+    }
+
+    _clearPairing() {
+        this._unpairedPopUntil = 0;
+        this._latePop = null;
+        this._editorKey = null;
+    }
+
+    _takeBackRequest() {
         clearTimeout(this._backTimer);
-        this._backPending = false;
+        const pending = this._backPending;
+        this._backPending = null;
+        return pending;
     }
 
     resetNavigation() {
-        this._clearBackRequest();
+        this._takeBackRequest();
+        this._clearPairing();
         this._layers.length = 0;
+        this._pageEditor = null;
+        this._skippingLayer = false;
+        this._currentState = null;
         this._navigationId = String(Date.now()) + ':' + String(Math.random());
         this._sequence = 0;
         this._items.clear();
@@ -102,15 +159,51 @@ class WebOSBackHandler {
      * Handle back button press
      */
     _handleBackPressed(state) {
-        this._clearBackRequest();
+        const pending = this._takeBackRequest();
+        const previous = this._currentState;
+        const now = Date.now();
+        if (this._latePop && now <= this._latePop.expires && !pending &&
+            this._matchesState(previous, this._latePop.destination) &&
+            !this._matchesState(state, this._latePop.origin)) {
+            this._latePop = null;
+            this._pushState(previous);
+            return;
+        }
+
+        if (state?.layerId && state.navigationId === this._navigationId &&
+            !this._layers.some(layer => this._matchesState(layer.state, state))) {
+            // The dialog was disposed on Back. Forward should return to its live parent.
+            this._skippingLayer = true;
+            history.back();
+            return;
+        }
+        if (this._skippingLayer) {
+            this._skippingLayer = false;
+            if (this._matchesState(previous, state)) return;
+        }
+
+        const top = this._layers[this._layers.length - 1];
+        const editor = top || this._pageEditor;
+        const managed = editor && this._matchesState(editor.state, previous);
+        if (managed && !this._matchesState(previous, state)) {
+            const keyDismissedEditor = this._editorKey && now <= this._editorKey.expires &&
+                this._matchesState(this._editorKey.state, previous);
+            this._editorKey = null;
+            if (!pending && !keyDismissedEditor) this._unpairedPopUntil = now + NATIVE_PAIR_MS;
+            if (keyDismissedEditor || editor.dismissEditing?.()) {
+                this._pushState(previous);
+                return;
+            }
+            if (pending?.fallback) {
+                this._latePop = { origin: previous, destination: state, expires: now + NATIVE_PAIR_MS };
+            }
+        }
+
+        this._currentState = state;
         let closed;
         while (this._layers.length) {
             const layer = this._layers[this._layers.length - 1];
-            if (state?.layerId === layer.state.layerId) return;
-            if (this._matchesState(layer.parent, state) && layer.dismissEditing?.()) {
-                history.pushState(layer.state, '', window.location.href);
-                return;
-            }
+            if (this._matchesState(state, layer.state)) return;
             this._layers.pop();
             layer.onClose();
             closed = layer;
@@ -135,8 +228,11 @@ class WebOSBackHandler {
      */
     uninstall() {
         if (!this._isInstalled) return;
+        window.removeEventListener('popstate', this._pop);
+        window.removeEventListener('keydown', this._key, true);
+        window.removeEventListener('mousedown', this._pointer, true);
+        this.resetNavigation();
         this._isInstalled = false;
-        console.log('[WebOSBackHandler] Uninstalled');
     }
 
     /**

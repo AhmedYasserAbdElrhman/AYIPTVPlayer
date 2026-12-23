@@ -40,7 +40,7 @@ import ImageCache from './utils/ImageCache.js';
 import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
 
 // The default package keeps its existing unscoped contrast preference.
-function legacySettings() {
+function legacySettings(current) {
     const id = 'appearance.highContrast';
     const definition = createCatalog().definitions.find(item => item.id === id);
     return {
@@ -51,8 +51,7 @@ function legacySettings() {
         },
         writer: {
             commit({ values }) {
-                Settings.setUiConfig({ highContrast: values[id] });
-                return { ok: true };
+                return Settings.setUiConfig({ highContrast: values[id] }, current);
             },
         },
     };
@@ -183,15 +182,15 @@ class App {
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.HOME);
     }
 
-    _showSettings(homeReturn) {
+    _showSettings(homeReturn, skipPush = false) {
         const scope = accountScope();
-        const bridge = scope ? scope.bridge : legacySettings();
+        const bridge = scope ? scope.bridge : legacySettings(XtreamAuth.captureSessionGuard());
         this._homeReturn = homeReturn;
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
         });
-        WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.SETTINGS);
         page.mount(this._container).catch(() => {
             if (this._currentPage === page) WebOSBackHandler.requestBack();
         });
@@ -321,11 +320,6 @@ class App {
                 return;
             }
 
-            if (this._currentPage?.constructor.PAGE_ID === PAGES.SETTINGS && this._currentPage.dismissKeyboard()) {
-                WebOSBackHandler.pushPageState(PAGES.SETTINGS);
-                return;
-            }
-
             // webOS Back may be delivered solely as a popstate. If the prompt
             // consumed it, replace the popped player entry for the next Back.
             if (this._currentPage?.constructor.PAGE_ID === PAGES.PLAYER && this._currentPage.onHistoryBack()) {
@@ -349,6 +343,12 @@ class App {
                         const homeReturn = this._homeReturn;
                         this._homeReturn = null;
                         await this._showHome(XtreamAuth.getSession(), true, homeReturn);
+                        break;
+                    }
+                    case PAGES.SETTINGS: {
+                        const home = this._currentPage;
+                        if (home?.constructor.PAGE_ID === PAGES.HOME) this._showSettings(home.getSettingsReturn(), true);
+                        else WebOSBackHandler.requestBack();
                         break;
                     }
                     case PAGES.LIVETV: {

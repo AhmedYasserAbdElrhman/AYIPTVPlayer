@@ -225,3 +225,32 @@ test('Home sign-out defaults to Cancel, handles Back, refreshes the deadline and
     assert.equal(page._logoutPrompt, null);
     assert.equal(events.length, 1);
 });
+
+test('Settings return restores the wheel-scrolled visible anchor after the preceding cards change', t => {
+    const list = { clientWidth: 500, scrollLeft: 1700 };
+    function attach(page) {
+        for (const [index, card] of page._favouriteCards.entries()) {
+            card.parentElement = list;
+            card.getBoundingClientRect = () => ({
+                left: index * 280 - list.scrollLeft, right: index * 280 + 260 - list.scrollLeft,
+            });
+        }
+    }
+    list.getBoundingClientRect = () => ({ left: 0, right: 500 });
+    const previousStyle = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ direction: 'ltr' });
+    t.after(() => { globalThis.getComputedStyle = previousStyle; });
+    const page = home();
+    attach(page);
+    const saved = page.getSettingsReturn();
+    assert.deepEqual(saved.position, { id: '6', col: 6, offset: -20 });
+
+    const returned = home();
+    returned._favouriteItems.shift();
+    returned._renderFavourites();
+    list.scrollLeft = 0;
+    attach(returned);
+    returned.restoreSettingsReturn(saved);
+    assert.equal(list.scrollLeft, 1420);
+    assert.equal(returned._prevFocused, returned._els.btnSettings);
+});

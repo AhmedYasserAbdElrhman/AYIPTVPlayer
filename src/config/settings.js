@@ -79,13 +79,28 @@ class Settings {
     }
 
     /**
-     * Updates UI preferences.
+     * Publishes an unscoped UI update after storage accepts it.
      * @param {Partial<typeof this.ui>} uiConfig
+     * @param {() => boolean} [current] Active connection guard
      */
-    setUiConfig(uiConfig) {
-        this.ui = { ...this.ui, ...uiConfig };
-        this._saveToStorage();
+    async setUiConfig(uiConfig, current = () => true) {
+        const ui = { ...this.ui, ...uiConfig };
+        const revision = ++this._saveRevision;
+        try {
+            if (!current() || this.accountSession || SettingsStorage.scopedModeRequired()) {
+                return { ok: false, error: 'stale-session' };
+            }
+            const commit = await SettingsStorage.prepareSave({ ...this.export(true), ui });
+            if (!current() || revision !== this._saveRevision || SettingsStorage.scopedModeRequired()) {
+                return { ok: false, error: 'stale-session' };
+            }
+            commit();
+        } catch {
+            return { ok: false, error: 'write-failed' };
+        }
+        this.ui = ui;
         this._notify('ui', this.ui);
+        return { ok: true };
     }
 
     /**

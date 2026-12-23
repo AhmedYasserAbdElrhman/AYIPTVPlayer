@@ -54,6 +54,7 @@ export default class SettingsPage {
 
     async mount(container) {
         this.container = container;
+        this.unwatchPage = this.navigation.watchPage(() => this.dismissKeyboard());
         this.language = document.documentElement.lang || 'en';
         await TemplateEngine.load('pages/settings/settings.html', container, () => this.container === container);
         if (this.container !== container) return;
@@ -189,8 +190,8 @@ export default class SettingsPage {
     }
 
     _back(event) {
-        if (dismissEditing(this.root)) {
-            this._focus(this.rowButtons[this.rowIndex] || this.done);
+        if (this.dismissKeyboard()) {
+            this.navigation.expectEditorBack(event);
             return;
         }
         if (this.picker.opening) this.picker.destroy();
@@ -301,8 +302,8 @@ export default class SettingsPage {
         let result;
         try { result = await this.writer.commit(request); }
         catch { result = { ok: false }; }
+        if (result.ok || this.root) this.applyAppearance?.();
         if (this.root) {
-            this.applyAppearance?.();
             if (result.ok) this.failedEffect = ['failed', 'rollback-failed'].includes(result.effectStatus);
         }
         return result;
@@ -328,6 +329,7 @@ export default class SettingsPage {
     destroy() {
         document.removeEventListener('keydown', this.keydown, true);
         this.unsubscribe?.();
+        this.unwatchPage?.();
         this.picker?.destroy();
         if (this.container) this.container.innerHTML = '';
         this.container = null;

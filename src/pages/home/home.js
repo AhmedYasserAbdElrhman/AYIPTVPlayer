@@ -377,10 +377,35 @@ class HomePage {
 
     _openSettings() {
         if (this._logoutPrompt || !this._accountCurrent()) return;
-        this._navigate('settings', {
-            showFavourites: this._showFavourites,
-            position: this._contentPositions[Number(this._showFavourites)],
-        });
+        this._navigate('settings', this.getSettingsReturn());
+    }
+
+    getSettingsReturn() {
+        const cards = this._rows[2];
+        const list = cards?.[0]?.parentElement;
+        let position = this._contentPositions[Number(this._showFavourites)];
+        if (list?.getBoundingClientRect && this._scrollFrame === null) {
+            const rtl = getComputedStyle(list).direction === 'rtl';
+            const bounds = list.getBoundingClientRect();
+            let start = 0;
+            let end = cards.length;
+            while (start < end) {
+                const middle = Math.floor((start + end) / 2);
+                const card = cards[middle].getBoundingClientRect();
+                const offscreen = rtl ? card.left >= bounds.right : card.right <= bounds.left;
+                if (offscreen) start = middle + 1;
+                else end = middle;
+            }
+            const visible = cards[start];
+            if (visible) {
+                const side = rtl ? 'right' : 'left';
+                position = {
+                    id: visible.dataset.itemId, col: start,
+                    offset: visible.getBoundingClientRect()[side] - bounds[side],
+                };
+            }
+        }
+        return { showFavourites: this._showFavourites, position };
     }
 
     restoreSettingsReturn({ showFavourites, position }) {
@@ -390,7 +415,12 @@ class HomePage {
             const match = cards.findIndex(card => card.dataset.itemId === position.id);
             const col = match < 0 ? Math.min(position.col, cards.length - 1) : match;
             this._contentPositions[Number(showFavourites)] = { id: cards[col].dataset.itemId, col };
-            if (cards[col].parentElement) this._scrollCard(cards[col], col);
+            const card = cards[col];
+            const list = card.parentElement;
+            if (list?.getBoundingClientRect && Number.isFinite(position.offset)) {
+                const side = getComputedStyle(list).direction === 'rtl' ? 'right' : 'left';
+                list.scrollLeft += card.getBoundingClientRect()[side] - list.getBoundingClientRect()[side] - position.offset;
+            } else if (list) this._scrollCard(card, col);
         }
         this._setFocus(4, 0);
         this._els.btnSettings.focus({ preventScroll: true });

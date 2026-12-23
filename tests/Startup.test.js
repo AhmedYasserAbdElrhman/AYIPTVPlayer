@@ -438,3 +438,44 @@ test('a denied or unrecognized sign-out marker never authorizes destructive star
     assert.equal(map.get(key), 'unexpected');
     assert.equal(remove.mock.callCount(), 0);
 });
+
+test('legacy UI publishes only after its save succeeds and ignores an obsolete save after sign-out', async t => {
+    const { default: storage } = await import('../src/config/SettingsStorage.js');
+    const before = Settings.export(true);
+    const oldStorage = globalThis.localStorage;
+    globalThis.localStorage = { getItem: () => null };
+    t.after(() => {
+        if (oldStorage === undefined) delete globalThis.localStorage;
+        else globalThis.localStorage = oldStorage;
+        Settings.ui = before.ui;
+        Settings.server = before.server;
+        Settings.credentials = before.credentials;
+        Settings.accountSession = before.accountSession;
+    });
+    Settings.ui = { ...before.ui, highContrast: false };
+    let mode = 'denied';
+    let written = 0;
+    let finish;
+    t.mock.method(storage, 'prepareSave', async data => {
+        assert.equal(data.ui.highContrast, true);
+        if (mode === 'pending') await new Promise(resolve => { finish = resolve; });
+        return () => {
+            if (mode === 'denied') throw new Error('Synthetic quota denial');
+            written++;
+        };
+    });
+    assert.deepEqual(await Settings.setUiConfig({ highContrast: true }), { ok: false, error: 'write-failed' });
+    assert.equal(Settings.ui.highContrast, false);
+    mode = 'ready';
+    assert.deepEqual(await Settings.setUiConfig({ highContrast: true }), { ok: true });
+    assert.equal(Settings.ui.highContrast, true);
+    assert.equal(written, 1);
+
+    mode = 'pending';
+    const pending = Settings.setUiConfig({ highContrast: true });
+    Settings.forgetConnection();
+    finish();
+    assert.deepEqual(await pending, { ok: false, error: 'stale-session' });
+    assert.equal(written, 1);
+    assert.equal(Settings.ui.highContrast, undefined);
+});

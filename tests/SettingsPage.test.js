@@ -14,6 +14,7 @@ test('Settings is a dedicated page with the App route ID', () => {
 
 function fixture(t) {
     const listeners = new Map();
+    const windowEvents = new Map();
     const doc = {
         documentElement: { lang: 'en' },
         addEventListener(type, listener) {
@@ -78,6 +79,7 @@ function fixture(t) {
     const saved = Object.fromEntries(['document', 'window', 'history', 'getComputedStyle', 'CustomEvent']
         .map(key => [key, globalThis[key]]));
     t.after(() => {
+        WebOSBackHandler.uninstall();
         WebOSBackHandler.resetNavigation();
         for (const [key, value] of Object.entries(saved)) {
             if (value === undefined) delete globalThis[key];
@@ -89,7 +91,11 @@ function fixture(t) {
     let requests = 0;
     let index = -1;
     globalThis.document = doc;
-    globalThis.window = { location: { href: 'https://synthetic.invalid/' } };
+    globalThis.window = {
+        location: { href: 'https://synthetic.invalid/' },
+        addEventListener(type, listener) { windowEvents.set(type, listener); },
+        removeEventListener(type) { windowEvents.delete(type); },
+    };
     globalThis.getComputedStyle = node => ({ direction: node.dir || 'ltr' });
     globalThis.CustomEvent = class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } };
     globalThis.history = {
@@ -98,7 +104,7 @@ function fixture(t) {
         back() { requests++; },
     };
     doc.dispatchEvent = event => popEvents.push(event.detail.state);
-    WebOSBackHandler.resetNavigation();
+    WebOSBackHandler.install();
     function pop() {
         assert.ok(index >= 0);
         WebOSBackHandler._handleBackPressed(stack[--index]);
@@ -108,6 +114,8 @@ function fixture(t) {
             key, preventDefault() { this.prevented = true; },
             stopImmediatePropagation() { this.stopped = true; }, ...properties,
         };
+        windowEvents.get('keydown')?.(event);
+        if (event.stopped) return event;
         for (const listener of [...listeners.get('keydown') || []]) {
             listener(event);
             if (event.stopped) break;
@@ -115,7 +123,10 @@ function fixture(t) {
         return event;
     }
     t.mock.method(TemplateEngine, 'fetch', async path => path.includes('SettingPicker') ? 'picker' : 'page');
-    return { doc, element, key, pop, popEvents, listeners, stack, requests: () => requests };
+    return {
+        doc, element, key, pop, popEvents, listeners, stack, requests: () => requests,
+        forward() { WebOSBackHandler._handleBackPressed(stack[++index]); },
+    };
 }
 
 function item(id, extra = {}) {
@@ -352,4 +363,71 @@ test('a preview can be extended, made untimed, cancelled by hiding, or confirmed
     assert.equal(timers.size, 0);
     f.pop();
     assert.equal(f.requests(), 2);
+});
+
+test('history-first Back consumes its paired native key before playback sees it', async t => {
+    const f = fixture(t);
+    WebOSBackHandler.pushPageState(PAGES.PLAYER);
+    let underlying = 0;
+    f.doc.addEventListener('keydown', () => underlying++);
+    const picker = new SettingPicker({ translate: key => key });
+    await picker.open(f.element(), { title: 'Synthetic action', confirm: () => ({ ok: true }) });
+    f.pop();
+    assert.equal(picker.root, null);
+    f.key('Unidentified', { keyCode: 461 });
+    assert.equal(underlying, 0);
+    assert.equal(f.popEvents.length, 0);
+});
+
+test('an editor key and its native pop dismiss the editor and preserve the picker', async t => {
+    const f = fixture(t);
+    WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+    const picker = new SettingPicker({ translate: key => key });
+    await picker.open(f.element(), { title: 'Synthetic action', confirm: () => ({ ok: true }) });
+    const input = f.element('input');
+    picker.root.append(input);
+    input.focus();
+    f.key('Unidentified', { keyCode: 461 });
+    assert.equal(f.doc.activeElement, picker.cancel);
+    f.pop();
+    assert.ok(picker.root);
+    assert.equal(f.popEvents.length, 0);
+});
+
+test('late platform pop after a native key fallback leaves the player mounted', async t => {
+    const f = fixture(t);
+    WebOSBackHandler.pushPageState(PAGES.HOME);
+    WebOSBackHandler.pushPageState(PAGES.PLAYER);
+    const picker = new SettingPicker({ translate: key => key });
+    await picker.open(f.element(), { title: 'Synthetic action', confirm: () => ({ ok: true }) });
+    f.key('Unidentified', { keyCode: 461 });
+    await new Promise(resolve => setTimeout(resolve, 125));
+    assert.equal(f.requests(), 1);
+    f.pop();
+    f.pop();
+    assert.equal(history.state.page, PAGES.PLAYER);
+    assert.equal(f.popEvents.length, 0);
+    f.key('Escape');
+    f.pop();
+    assert.equal(f.popEvents.at(-1).page, PAGES.HOME);
+});
+
+test('Forward skips a retired picker entry without dispatching it to the App', async t => {
+    const f = fixture(t);
+    WebOSBackHandler.pushPageState(PAGES.HOME);
+    WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+    const picker = new SettingPicker({ translate: key => key });
+    await picker.open(f.element(), { title: 'Synthetic action', confirm: () => ({ ok: true }) });
+    picker.cancel.click();
+    f.pop();
+    assert.equal(f.requests(), 1);
+    f.forward();
+    assert.equal(f.requests(), 2);
+    f.pop();
+    assert.equal(history.state.page, PAGES.SETTINGS);
+    assert.equal(f.popEvents.length, 0);
+    f.pop();
+    assert.equal(f.popEvents.at(-1).page, PAGES.HOME);
+    f.forward();
+    assert.equal(f.popEvents.at(-1).page, PAGES.SETTINGS);
 });

@@ -166,7 +166,10 @@ export default class SettingPicker {
         event.stopImmediatePropagation();
         if (this.closing) return;
         if (action === BACK) {
-            if (!event.repeat && !this._dismissEditing()) this.close(event);
+            if (!event.repeat) {
+                if (this._dismissEditing()) this.navigation.expectEditorBack(event);
+                else this.close(event);
+            }
             return;
         }
         if (action === OK) {
