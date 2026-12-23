@@ -255,3 +255,26 @@ test('a malformed warm response remains retryable while a provider access denial
     assert.deepEqual(await denied, { reason: 'channel-unavailable' });
     assert.equal(fetch.mock.callCount(), 2);
 });
+
+test('standalone Live return waits and resumes only through the offered action', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, effective: { 'live.onReturn': 'wait' } }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    const info = { contentType: 'live', contentId: '10' };
+    page._suspendedLiveTune = { info, autoOnce: false };
+    const play = t.mock.method(page, '_prepareLivePlayback', async () => {});
+    const status = t.mock.method(page, '_showLiveBlocked', () => {});
+    page.onForeground();
+    assert.equal(play.mock.callCount(), 0);
+    const [notice, confirm] = status.mock.calls[0].arguments;
+    assert.equal(notice.reason, 'wait-for-ok');
+    globalThis.document.hidden = true;
+    confirm();
+    assert.equal(play.mock.callCount(), 0);
+    globalThis.document.hidden = false;
+    confirm();
+    confirm();
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(play.mock.calls[0].arguments[0], info);
+});

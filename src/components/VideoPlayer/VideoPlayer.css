@@ -167,7 +167,7 @@
     cursor: pointer;
 }
 
-.vplayer--live .vplayer__nav-btn,
+.vplayer--live:not(.vplayer--no-channel-nav) .vplayer__nav-btn,
 .vplayer--has-nav .vplayer__nav-btn {
     display: flex;
 }

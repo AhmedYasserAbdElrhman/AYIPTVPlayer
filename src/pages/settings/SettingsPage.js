@@ -29,6 +29,16 @@ const TEXT = {
     'settings.live.openMode.help': ['Choose how a newly selected channel opens.', 'اختر طريقة عرض القناة عند اختيارها.'],
     'settings.live.openMode.value.mini': ['Preview, then fullscreen', 'معاينة ثم ملء الشاشة'],
     'settings.live.openMode.value.fullscreen': ['Fullscreen on first selection', 'ملء الشاشة عند الاختيار الأول'],
+    'settings.live.wrap.name': ['Channel list boundaries', 'حدود قائمة القنوات'],
+    'settings.live.wrap.help': ['Use the current filtered list when switching channels.', 'استخدم القائمة المفلترة الحالية عند تبديل القنوات.'],
+    'settings.live.wrap.value.false': ['Stop at the end', 'توقف عند النهاية'],
+    'settings.live.wrap.value.true': ['Wrap to the other end', 'انتقل إلى الطرف الآخر'],
+    'settings.live.onReturn.name': ['When returning to Live TV', 'عند العودة إلى البث المباشر'],
+    'settings.live.onReturn.help': ['Choose when to reconnect to a previously active channel.', 'اختر وقت إعادة الاتصال بالقناة التي كانت قيد التشغيل.'],
+    'settings.live.onReturn.value.reconnect': ['Reconnect if active', 'أعد الاتصال إذا كان البث نشطًا'],
+    'settings.live.onReturn.value.wait': ['Wait for OK', 'انتظر الضغط على OK'],
+    'settings.live.alternate.name': ['Alternate Live output', 'صيغة بديلة للبث المباشر'],
+    'settings.live.alternate.help': ['Try one verified alternate after eligible retries in Auto.', 'جرّب صيغة بديلة واحدة تم التحقق منها بعد محاولات الوضع التلقائي.'],
     'settings.player.retry.name': ['Reconnect', 'إعادة الاتصال'],
     'settings.player.retry.help': ['The next playback uses this automatic retry limit. OK can retry eligible errors.', 'يستخدم التشغيل التالي حد إعادة المحاولة التلقائية هذا. اضغط OK لإعادة المحاولة عند توفرها.'],
     'settings.player.retry.value.current': ['Current policy', 'السياسة الحالية'],
@@ -342,6 +352,7 @@ export default class SettingsPage {
             return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
         }
         if (item.section === 'player' && typeof value === 'number') return this._seconds(value);
+        if (item.id === 'live.wrap') return this.t('settings.live.wrap.value.' + value);
         return typeof value === 'boolean' ? this.t(value ? 'on' : 'off') :
             this.t('settings.' + item.id + '.value.' + value, String(value));
     }

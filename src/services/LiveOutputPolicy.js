@@ -3,6 +3,8 @@ const EXTENSIONS = Object.freeze({ hls: 'm3u8', ts: 'ts' });
 export const liveCapabilities = Object.freeze({
     'live.output': ['auto', 'hls'],
     'live.openMode': true,
+    'live.wrap': true,
+    'live.onReturn': true,
     'player.retry': true,
 });
 
@@ -14,31 +16,42 @@ function normalize(value) {
 }
 
 /** Resolve an Xtream Live output from the provider and target evidence. */
-export function selectLiveOutput({ output = 'auto', declared, allowed, tsVerified = false, autoOnce = false } = {}) {
+export function selectLiveOutput({ output = 'auto', declared, allowed, tsVerified = false, autoOnce = false, channelOutput, alternate = false } = {}) {
     const restricted = Array.isArray(allowed) && allowed.length > 0;
     const permitted = new Set(restricted ? allowed.map(normalize) : []);
     const hls = !restricted || permitted.has('hls');
     const ts = permitted.has('ts') && tsVerified === true;
     const automatic = normalize(declared) === 'ts' && ts ? 'ts' : hls ? 'hls' : ts ? 'ts' : null;
-    const selected = autoOnce || output === 'auto' ? automatic : normalize(output);
+    const exception = channelOutput && channelOutput !== 'inherit';
+    const preference = exception ? channelOutput : output;
+    const selected = autoOnce || preference === 'auto' ? automatic : normalize(preference);
     const eligible = selected === 'hls' ? hls : selected === 'ts' && ts;
     if (!eligible) {
         const unverified = (selected === 'ts' && (!restricted || permitted.has('ts'))) ||
             (!selected && permitted.has('ts') && !tsVerified);
         return Object.freeze({
             reason: unverified ? 'ts-unverified' : 'provider-restriction',
-            autoAvailable: !!automatic && !autoOnce && output !== 'auto',
+            autoAvailable: !!automatic && !autoOnce && preference !== 'auto',
         });
     }
-    const reason = autoOnce ? 'auto-once' : output !== 'auto' ? 'preferred-output' :
-        selected === normalize(declared) ? 'channel-declaration' : selected === 'hls' ? 'auto-hls' : 'auto-ts';
-    return Object.freeze({ format: selected, extension: EXTENSIONS[selected], reason });
+    const reason = autoOnce ? 'auto-once' : exception ? 'channel-preference' :
+        output !== 'auto' ? 'preferred-output' : selected === normalize(declared) ? 'channel-declaration' :
+        selected === 'hls' ? 'auto-hls' : 'auto-ts';
+    const other = alternate && !autoOnce && !exception && output === 'auto' && hls && ts
+        ? selected === 'ts' ? 'hls' : 'ts' : null;
+    return Object.freeze({
+        format: selected, extension: EXTENSIONS[selected], reason,
+        ...(other && { alternate: Object.freeze({ format: other, extension: EXTENSIONS[other], reason: 'alternate-output' }) }),
+    });
 }
 
 const REASONS = {
     'auto-hls': ['Auto selected HLS', 'اختار الوضع التلقائي HLS'],
     'auto-ts': ['Auto selected MPEG-TS', 'اختار الوضع التلقائي MPEG-TS'],
     'channel-declaration': ['Channel output', 'صيغة القناة'],
+    'channel-preference': ['Saved for this channel', 'محفوظ لهذه القناة'],
+    'alternate-output': ['Alternate output', 'صيغة بث بديلة'],
+    'wait-for-ok': ['Press OK to reconnect.', 'اضغط OK لإعادة الاتصال.'],
     'preferred-output': ['Saved preference', 'التفضيل المحفوظ'],
     'auto-once': ['Auto for this tune', 'تلقائي لهذه المرة'],
     'provider-restriction': ['The provider does not allow the requested Live output.', 'المزوّد لا يسمح بصيغة البث المباشر المطلوبة.'],

@@ -1,3 +1,4 @@
+import { channelOutput, liveChannelEditor } from '../services/LiveChannelOutput.js';
 import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
@@ -80,7 +81,22 @@ class LiveService {
      */
     resolvePlayback(stream, options) {
         const decision = this._playbackDecision(stream, options);
-        return decision.format ? { ...decision, url: this.getStreamUrl(stream.stream_id, decision.extension) } : decision;
+        if (!decision.format) return decision;
+        const id = stream.stream_id;
+        const supported = ['hls', 'ts'].filter(format => this._playbackDecision(stream, {
+            ...options, output: format, useChannelOutput: false, autoOnce: false,
+        }).format);
+        const editor = liveChannelEditor(id, supported);
+        return { ...decision, editor, url: this.getStreamUrl(id, decision.extension) };
+    }
+
+    async resolveAlternate(id, options, formerFormat) {
+        const result = await this.getPlaybackChannel(id, options);
+        if (!result.channel) return result;
+        const decision = this._playbackDecision(result.channel, options);
+        if (decision.format !== formerFormat || !decision.alternate) return decision.format ? {} : decision;
+        const alternate = decision.alternate;
+        return { ...alternate, url: this.getStreamUrl(id, alternate.extension) };
     }
 
     async getPlaybackChannel(id, { session, current }) {
@@ -99,21 +115,22 @@ class LiveService {
 
     async checkReopen(id, options) {
         const result = await this.getPlaybackChannel(id, options);
-        return result.channel ? this._playbackDecision(result.channel, options) : result;
+        return result.channel ? this._playbackDecision(result.channel, { ...options, useChannelOutput: false }) : result;
     }
 
     _canAdmit(id, session, current) {
         return current() && !!session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0;
     }
 
-    _playbackDecision(stream, { session, current, output, autoOnce = false }) {
+    _playbackDecision(stream, { session, current, output, autoOnce = false, tsVerified = false, alternate = false, useChannelOutput = true }) {
         if (!this._canAdmit(stream?.stream_id, session, current) ||
             Number(stream.locked) === 1 || Number(stream.is_locked) === 1) {
             return { reason: 'channel-unavailable' };
         }
         return selectLiveOutput({
             output, declared: stream.container_extension,
-            allowed: session.userInfo?.allowedOutputFormats, autoOnce,
+            allowed: session.userInfo?.allowedOutputFormats, autoOnce, tsVerified, alternate,
+            channelOutput: useChannelOutput ? channelOutput(stream.stream_id) : undefined,
         });
     }
 

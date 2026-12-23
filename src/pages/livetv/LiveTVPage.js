@@ -157,9 +157,9 @@ class LiveTVPage {
 
     isAccountCurrent() { return !this._destroyed && this._accountCurrent(); }
 
-    getSleepCheckpoint() { return this._restoreSleep ?? this._player.getSleepCheckpoint(); }
+    getSleepCheckpoint() { return this._returnTune?.sleep ?? this._restoreSleep ?? this._player.getSleepCheckpoint(); }
 
-    getRecoveryReference() { return this._recoveryReference; }
+    getRecoveryReference() { return this._returnTune?.reference ?? this._recoveryReference; }
 
     getState() {
         // A second suspension can happen before the replacement catalogue arrives.
@@ -173,8 +173,8 @@ class LiveTVPage {
             region: this._region,
             catQ: this._catQ,
             chQ: this._chQ,
-            playingId: this._playingId,
-            fullscreen: this._isFS,
+            playingId: this._returnTune?.stream.stream_id ?? this._playingId,
+            fullscreen: this._returnTune?.fullscreen ?? this._isFS,
             catScrollTop: this._el.catList ? this._el.catList.scrollTop : 0,
             chScrollTop: this._el.chList ? this._el.chList.scrollTop : 0,
         };
@@ -184,14 +184,49 @@ class LiveTVPage {
         this._cancelTune();
         if (!this._player.checkSleep()) return;
         if (this._player.pause()) this._resumeLive = true;
+        if (this._resumeLive && this._waitOnReturn()) this._player.releaseLiveSource();
         this._player.closeStreamInformation();
         this._player.closeQuickSettings();
     }
 
     onForeground() {
-        if (!this._player.checkSleep() || !this._resumeLive) return;
+        if (!this._player.checkSleep()) return;
+        if (this._returnTune) {
+            if (!this._waitOnReturn()) this._resumeReturnedTune();
+            return;
+        }
+        if (!this._resumeLive) return;
+        if (this._waitOnReturn()) {
+            this._resumeLive = false;
+            this._player.waitForLive();
+            if (!this._isFS) this._setOutputInfo({ reason: 'wait-for-ok' }, { resume: true });
+            return;
+        }
         this._resumeLive = false;
         this._player.resume();
+    }
+
+    _waitOnReturn() {
+        return this._liveSession && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
+    }
+
+    async _resumeReturnedTune() {
+        const waiting = this._returnTune;
+        if (globalThis.document?.hidden || !this.isAccountCurrent()) return;
+        this._returnTune = null;
+        if (!waiting) {
+            this._setOutputInfo(this._player.getLiveOutput(), null);
+            this._resumeLive = false;
+            this._player.resume();
+            return;
+        }
+        this._setOutputInfo(null, null);
+        if (waiting.sleep && !validSleepCheckpoint(waiting.sleep, Date.now(), true)) {
+            this._player.stopExpiredRecovery();
+            return;
+        }
+        if (await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep)
+            && waiting.fullscreen) this._goFullscreen();
     }
 
     _applyRestoredState() {
@@ -222,10 +257,19 @@ class LiveTVPage {
         const sleep = this._restoreSleep;
         this._restoreSleep = undefined;
         const sleepCurrent = !sleep || validSleepCheckpoint(sleep, Date.now(), true);
-        const loaded = sleepCurrent && canTune && this._play(stream, false, false, s.fullscreen === true, sleep);
+        const waiting = sleepCurrent && canTune && this._liveSession &&
+            (this._waitOnReturn() || globalThis.document?.hidden);
+        if (waiting) {
+            this._returnTune = { stream, fullscreen: s.fullscreen === true, reference, sleep };
+            if (this._player.restoreSleepBeforeLive(sleep, false)) {
+                this._setOutputInfo({ reason: 'wait-for-ok' }, { resume: true });
+            }
+        }
+        const loaded = !waiting && sleepCurrent && canTune && this._play(stream, false, false, s.fullscreen === true, sleep);
         if (!sleepCurrent) this._player.stopExpiredRecovery();
         if (this._liveSession && s.playingId && !canTune) this._setOutputInfo({ reason: 'channel-unavailable' }, null);
         this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
+        if (this._returnTune && this._el.outputAuto) this._focusTo(7, 0);
         if (loaded && s.fullscreen) this._goFullscreen();
     }
 
@@ -616,6 +660,7 @@ class LiveTVPage {
         this._viewStreams = this._catStreams;
         this._chIdx = 0;
         if (render) this._renderCh();
+        this._player.refreshChannelNavigation();
     }
 
     /* ═══════════════ SEARCH ═══════════════ */
@@ -657,6 +702,7 @@ class LiveTVPage {
         }
         this._chIdx = 0;
         this._renderCh(scrollTop);
+        this._player.refreshChannelNavigation();
     }
 
     /* ═══════════════ PLAYBACK ═══════════════ */
@@ -675,6 +721,10 @@ class LiveTVPage {
 
     async _activateChannel(stream) {
         if (!stream) return;
+        if (this._returnTune && String(this._returnTune.stream.stream_id) === String(stream.stream_id)) {
+            return this._resumeReturnedTune();
+        }
+        this._returnTune = null;
         if (String(stream.stream_id) === String(this._playingId)) {
             this._cancelTune();
             this._goFullscreen();
@@ -691,7 +741,7 @@ class LiveTVPage {
         if (!outputStatus || !outputAuto) return;
         const arabic = document.documentElement?.lang?.startsWith('ar');
         const autoText = arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
-        outputAuto.textContent = autoText;
+        outputAuto.textContent = candidate?.resume ? t('liveReconnect') : autoText;
         outputAuto.hidden = !candidate;
         outputStatus.textContent = decision ? liveOutputLabel(decision, arabic) : '';
         outputStatus.hidden = !decision;
@@ -701,23 +751,25 @@ class LiveTVPage {
         const candidate = this._autoCandidate;
         if (!candidate) return;
         if (this._region === 7) this._focusTo(4, this._chIdx);
-        const loaded = await this._requestTune(candidate.stream, candidate.record, true, candidate.fullscreen);
+        if (candidate.resume) return this._resumeReturnedTune();
+        const loaded = await this._requestTune(candidate.stream, candidate.record, true, candidate.fullscreen, candidate.sleepCheckpoint);
         if (loaded && candidate.fullscreen) this._goFullscreen();
     }
 
-    async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
-        if (!this._player.checkSleep()) return false;
+    async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint) {
+        if ((this._liveSession && globalThis.document?.hidden) || !this._player.checkSleep()) return false;
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
         const previous = this._tuneRequest?.previous ?? { decision: this._outputDecision, candidate: this._autoCandidate };
         const request = this._tuneRequest = { previous };
-        const current = () => this._tuneRequest === request && this.isAccountCurrent() && this._liveSession() === session;
+        const current = () => this._tuneRequest === request && this.isAccountCurrent() &&
+            this._liveSession() === session && !globalThis.document?.hidden;
         this._player.cancelPendingRetry();
         this._setOutputInfo({ reason: 'channel-loading' }, null);
         const result = await LiveService.getPlaybackChannel(stream.stream_id, { session, current });
         if (!current()) return false;
         this._tuneRequest = null;
-        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen);
+        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint);
         this._setOutputInfo(result, result.retryable && autoOnce ? previous.candidate : null);
         if (this._isFS) this._goBack();
         return false;
@@ -732,17 +784,23 @@ class LiveTVPage {
 
     _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint) {
         if (!this.isAccountCurrent() || !this._player.checkSleep()) return false;
+        if (sleepCheckpoint && !validSleepCheckpoint(sleepCheckpoint, Date.now(), true)) {
+            this._player.stopExpiredRecovery(fullscreen);
+            return false;
+        }
         let output;
         let session;
+        let selection;
         if (this._liveSession) {
             const snapshot = this._reader.getSnapshot();
             session = this._liveSession();
+            selection = { session, output: snapshot.saved?.['live.output'], autoOnce,
+                alternate: snapshot.effective?.['live.alternate'] === true };
             output = LiveService.resolvePlayback(stream, {
-                session, current: () => this.isAccountCurrent() && snapshot.ready,
-                output: snapshot.saved?.['live.output'], autoOnce,
+                ...selection, current: () => this.isAccountCurrent() && snapshot.ready,
             });
             if (!output.url) {
-                this._setOutputInfo(output, output.autoAvailable ? { stream, record, fullscreen } : null);
+                this._setOutputInfo(output, output.autoAvailable ? { stream, record, fullscreen, sleepCheckpoint } : null);
                 if (this._isFS) this._goBack();
                 return false;
             }
@@ -771,10 +829,18 @@ class LiveTVPage {
             sleepCheckpoint,
             ...(output && {
                 liveOutput: { format: output.format, reason: output.reason },
-                authorizeReopen: current => LiveService.checkReopen(sid, {
-                    session, output: output.format,
+                savedChannelOutput: output.editor?.value(),
+                channelNavigation: () => this._viewStreams.length > 1,
+                liveEditor: output.editor,
+                reopenLive: () => this._requestTune(stream, false),
+                authorizeReopen: (current, format) => LiveService.checkReopen(sid, {
+                    session, output: format ?? output.format,
                     current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
                 }),
+                ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(sid, {
+                    ...selection, current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
+                }, output.format) }),
+                onAlternate: decision => this._setOutputInfo(decision, null),
             }),
         });
 
@@ -795,11 +861,15 @@ class LiveTVPage {
     }
 
     async _switchChannel(direction) {
-        if (!this._viewStreams.length) return;
+        const length = this._viewStreams.length;
+        if (length < 2 || this._player.isWaitingForLive()) return;
         const playingIndex = this._liveSession
             ? this._viewStreams.findIndex(stream => String(stream.stream_id) === String(this._playingId)) : -1;
-        const newIdx = (playingIndex >= 0 ? playingIndex : this._chIdx) + direction;
-        if (newIdx < 0 || newIdx >= this._viewStreams.length) return;
+        const wraps = this._liveSession && this._reader?.getSnapshot().effective?.['live.wrap'] === true;
+        const target = (playingIndex >= 0 ? playingIndex : this._chIdx) + direction;
+        const newIdx = wraps ? (target + length) % length : target;
+        if (newIdx < 0 || newIdx >= length ||
+            String(this._viewStreams[newIdx].stream_id) === String(this._playingId)) return;
         this._chIdx = newIdx;
         const stream = this._viewStreams[newIdx];
         if (!stream) return;
@@ -814,6 +884,7 @@ class LiveTVPage {
 
     _clearPlaybackState(slept = false) {
         this._tuneRequest = null;
+        this._returnTune = null;
         this._resumeLive = false;
         this._setOutputInfo(null, null);
         if (slept && !this._isFS && this._el.outputStatus) {
@@ -838,6 +909,7 @@ class LiveTVPage {
     _goFullscreen() {
         if (!this._accountCurrent()) return;
         if (this._isFS || !this._player.isActive()) return;
+        if (this._autoCandidate?.resume) return this._resumeReturnedTune();
         if (this._player.retryIfFailed()) return;
         this._isFS = true;
         this._player.enterFullscreen();
@@ -860,6 +932,7 @@ class LiveTVPage {
                 return true;
             }
             if (this._autoCandidate) {
+                if (this._autoCandidate.resume) this._stop();
                 this._setOutputInfo(null, null);
                 this._focusTo(4, this._chIdx);
                 return true;
@@ -873,7 +946,10 @@ class LiveTVPage {
     _exitFullscreen() {
         this._player.cancelPendingRetry();
         this._isFS = false;
-        if (this._player.isActive()) this._player.enterMini();
+        if (this._player.isActive()) {
+            this._player.enterMini();
+            if (this._player.isWaitingForLive()) this._setOutputInfo({ reason: 'wait-for-ok' }, { resume: true });
+        }
         else {
             this._player.dismissSleepNotice();
             if (this._playingId == null) this._el.playerPanel?.classList.remove('info-panel--active');
@@ -954,6 +1030,12 @@ class LiveTVPage {
                 else this._player.isActive() ? this._stop() : this._goBack();
                 break;
             case RemoteActions.OK: this._enter(); break;
+            case RemoteActions.CHANNEL_UP:
+                if (this._liveSession && this._player.isActive()) this._switchChannel(-1);
+                break;
+            case RemoteActions.CHANNEL_DOWN:
+                if (this._liveSession && this._player.isActive()) this._switchChannel(1);
+                break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
             case RemoteActions.LEFT: isRtl() ? this._right() : this._left(); break;

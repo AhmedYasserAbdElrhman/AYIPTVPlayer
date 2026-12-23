@@ -192,7 +192,7 @@ export class App {
             WebOSBackHandler.pushPageState(listPage);
         }
         if (itemInfo) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
-        await this._showPlayer(streamInfo);
+        await this._showPlayer(streamInfo, true);
     }
 
     async _showLogin(skipPush) {
@@ -275,7 +275,7 @@ export class App {
         await this._currentPage.mount(this._container, itemInfo);
     }
 
-    async _showPlayer(streamInfo) {
+    async _showPlayer(streamInfo, recovery = false) {
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
@@ -285,7 +285,7 @@ export class App {
             activatePending: bridge?.activatePending, saveFit: saveDefaultFit(bridge),
         });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
-        await this._currentPage.mount(this._container, streamInfo);
+        await this._currentPage.mount(this._container, streamInfo, recovery);
     }
 
     async _signOut(expectedDeadlineMinute) {

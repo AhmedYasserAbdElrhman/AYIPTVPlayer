@@ -119,7 +119,7 @@ class PlayerPage {
      * @param {HTMLElement} container
      * @param {Object} streamInfo
      */
-    async mount(container, streamInfo) {
+    async mount(container, streamInfo, recovery = false) {
         this._container = container;
         this._container.innerHTML = '<div class="player-page" id="player-page"></div>';
 
@@ -132,6 +132,8 @@ class PlayerPage {
         this._rootEl = root;
         if (streamInfo?.contentType === 'live' && this._reader && this._navigation) {
             this._unwatchBack = this._navigation.watchPage(() => {
+                this._pendingLiveTune = null;
+                this._suspendedLiveTune = null;
                 this._player.cancelPendingRetry();
                 return false;
             });
@@ -148,8 +150,15 @@ class PlayerPage {
         }
 
         if (streamInfo?.contentType === 'live' && this._liveSession) {
-            this._showLiveBlocked({ reason: 'channel-loading' });
-            await this._prepareLivePlayback(streamInfo);
+            if ((recovery && this._waitOnReturn()) || document.hidden) {
+                this._suspendedLiveTune = { info: streamInfo, autoOnce: false };
+                if (this._player.restoreSleepBeforeLive(streamInfo.sleepCheckpoint, true) && !document.hidden) {
+                    this._offerLiveReturn();
+                }
+            } else {
+                this._showLiveBlocked({ reason: 'channel-loading' });
+                await this._prepareLivePlayback(streamInfo);
+            }
             if (!this.isAccountCurrent()) return;
         } else if (streamInfo) {
             this._resumeLive = streamInfo.contentType === 'live' && document.hidden;
@@ -208,6 +217,7 @@ class PlayerPage {
         this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
         this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
+        if (this._resumeLive && this._waitOnReturn()) this._player.releaseLiveSource();
         this._player.closeStreamInformation();
         this._player.closeQuickSettings();
         this._saveCurrentProgress(true);
@@ -216,15 +226,36 @@ class PlayerPage {
     onForeground() {
         if (this._isDestroyed || !this._player.checkSleep(this._player.hasEndedVod())) return;
         if (this._suspendedLiveTune) {
-            const { info, autoOnce } = this._suspendedLiveTune;
-            this._suspendedLiveTune = null;
-            this._prepareLivePlayback(info, autoOnce);
+            if (this._waitOnReturn()) this._offerLiveReturn();
+            else this._continueLiveReturn();
         } else if (this._resumeLive) {
+            if (this._waitOnReturn()) this._player.waitForLive();
+            else this._player.resume();
             this._resumeLive = false;
-            this._player.resume();
         } else if (this._historyEntry && this._historyEntry.contentType !== 'live') {
             this._player.showControls();
         }
+    }
+
+    _waitOnReturn() {
+        return this._liveSession && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
+    }
+
+    _offerLiveReturn() {
+        const waiting = this._suspendedLiveTune;
+        this._clearLiveStatus();
+        this._showLiveBlocked({ reason: 'wait-for-ok', resume: true }, () => {
+            if (this._suspendedLiveTune === waiting) this._continueLiveReturn();
+        });
+    }
+
+    _continueLiveReturn() {
+        const request = this._suspendedLiveTune;
+        if (!request || document.hidden || !this.isAccountCurrent() || !this._player.checkSleep()) return;
+        this._suspendedLiveTune = null;
+        this._clearLiveStatus();
+        this._showLiveBlocked({ reason: 'channel-loading' });
+        return this._prepareLivePlayback(request.info, request.autoOnce, request.record);
     }
 
     isAccountCurrent() { return !this._isDestroyed && this._accountCurrent(); }
@@ -239,7 +270,9 @@ class PlayerPage {
         };
     }
 
-    getSleepCheckpoint() { return this._player.getSleepCheckpoint(); }
+    getSleepCheckpoint() {
+        return this._player.getSleepCheckpoint() ?? this._suspendedLiveTune?.info.sleepCheckpoint;
+    }
 
     _stopForSleep() {
         discardSleepRecovery(this);
@@ -254,6 +287,11 @@ class PlayerPage {
     }
 
     getRecoveryState() {
+        const pending = this._suspendedLiveTune?.info;
+        if (pending?.liveReference && this.isAccountCurrent()) {
+            const progressKey = 'live:' + pending.contentId;
+            return { historyId: progressKey, progressKey, reference: pending.liveReference, currentTime: 0 };
+        }
         const entry = this._historyEntry;
         if (!this._accountCurrent() || !entry || !this._player.isActive()) return null;
         if (this.getSleepCheckpoint()?.value === 'end' && this._player.hasEndedVod()) return null;
@@ -286,33 +324,36 @@ class PlayerPage {
 
     // ─── Resume Alert ─────────────────────────────────────────
 
-    async _prepareLivePlayback(info, autoOnce = false) {
-        if (!this.isAccountCurrent() || !this._player.checkSleep()) return;
+    async _prepareLivePlayback(info, autoOnce = false, record = true) {
+        if (globalThis.document?.hidden || !this.isAccountCurrent() || !this._player.checkSleep()) return;
         if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), true)) {
+            this._clearLiveStatus();
             this._player.stopExpiredRecovery(true);
             return;
         }
         const session = this._liveSession();
-        const request = this._pendingLiveTune = { info, autoOnce };
+        const request = this._pendingLiveTune = { info, autoOnce, record };
         const current = () => this._pendingLiveTune === request &&
-            this.isAccountCurrent() && this._liveSession() === session;
+            this.isAccountCurrent() && this._liveSession() === session && !globalThis.document?.hidden;
         const result = await LiveService.getPlaybackChannel(info.contentId, { session, current });
         if (!current() || !this._player.checkSleep()) return;
         const snapshot = this._reader.getSnapshot();
+        const selection = { session, output: snapshot.saved?.['live.output'], autoOnce,
+            alternate: snapshot.effective?.['live.alternate'] === true };
         const output = result.channel ? LiveService.resolvePlayback(result.channel, {
-            session, current: () => current() && snapshot.ready,
-            output: snapshot.saved?.['live.output'], autoOnce,
+            ...selection, current: () => current() && snapshot.ready,
         }) : result;
         this._pendingLiveTune = null;
         this._clearLiveStatus();
         if (!output.url) {
+            if (!record) this._player.stop();
             let offered = true;
             this._showLiveBlocked(output, () => {
                 if (!offered || !this.isAccountCurrent() || this._liveSession() !== session) return;
                 offered = false;
                 this._clearLiveStatus();
                 this._showLiveBlocked({ reason: 'channel-loading' });
-                return this._prepareLivePlayback(info, true);
+                return this._prepareLivePlayback(info, true, record);
             });
             return;
         }
@@ -320,11 +361,18 @@ class PlayerPage {
         this._preparePlayback({
             ...info, url: output.url, observedTransport: undefined,
             liveOutput: { format: output.format, reason: output.reason },
-            authorizeReopen: current => LiveService.checkReopen(info.contentId, {
-                session, output: output.format,
+            savedChannelOutput: output.editor?.value(),
+            channelNavigation: () => false,
+            liveEditor: output.editor,
+            reopenLive: () => this._prepareLivePlayback(info, false, false),
+            authorizeReopen: (current, format) => LiveService.checkReopen(info.contentId, {
+                session, output: format ?? output.format,
                 current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
             }),
-        }, false, true);
+            ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(info.contentId, {
+                ...selection, current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
+            }, output.format) }),
+        }, false, true, record);
     }
 
     _showLiveBlocked(output, useAuto) {
@@ -340,15 +388,15 @@ class PlayerPage {
         back.addEventListener('click', () => this._goBack());
         panel.append(message, back);
         let auto;
-        if (output.autoAvailable) {
+        if (output.autoAvailable || output.resume) {
             auto = document.createElement('button');
             auto.type = 'button';
-            auto.textContent = arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
+            auto.textContent = output.resume ? t('liveReconnect') : arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
             auto.addEventListener('click', useAuto);
             panel.append(auto);
         }
         this._rootEl.append(panel);
-        back.focus();
+        (output.resume ? auto : back).focus();
         this._liveStatusKey = event => {
             const action = mapRemoteEvent(event);
             if (action === RemoteActions.BACK) this._goBack(event);
@@ -384,7 +432,7 @@ class PlayerPage {
         return t('seasonShort', { number: locale.digits(info.season) }) + ' · ' + isolate(episode);
     }
 
-    _preparePlayback(info, episodes, initial = false) {
+    _preparePlayback(info, episodes, initial = false, record = true) {
         this._cancelNext();
         if (!this._player.checkSleep()) return;
         if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), info.contentType === 'live')) {
@@ -393,7 +441,7 @@ class PlayerPage {
         }
         this._cancelResume();
         this._activatePending?.();
-        this._recordHistory(info);
+        if (record) this._recordHistory(info);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
         this._player.load({
             url: info.url,
@@ -408,6 +456,11 @@ class PlayerPage {
             observedTransport: info.observedTransport,
             liveOutput: info.liveOutput,
             authorizeReopen: info.authorizeReopen,
+            resolveAlternate: info.resolveAlternate,
+            liveEditor: info.liveEditor,
+            savedChannelOutput: info.savedChannelOutput,
+            reopenLive: info.reopenLive,
+            channelNavigation: info.channelNavigation,
         });
         if (this._reader && !info.startPaused && ['movie', 'episode'].includes(info.contentType)) {
             this._prepareResume();

@@ -148,7 +148,15 @@ function cleanNotifications(value) {
     return { enabled: value?.enabled !== false, subscriptions, results };
 }
 
-const CLEANERS = { progress: cleanProgress, favourites: cleanFavourites, notifications: cleanNotifications };
+function cleanChannelOutputs(values) {
+    return Object.fromEntries(Object.entries(isObject(values) ? values : {}).filter(([id, output]) =>
+        isMediaId(id) && Number(id) > 0 && ['hls', 'ts'].includes(output)));
+}
+
+const CLEANERS = {
+    progress: cleanProgress, favourites: cleanFavourites, notifications: cleanNotifications,
+    'live.channelOutput': cleanChannelOutputs,
+};
 
 export function readAccountData(storage, session) {
     const raw = storage.getItem(accountDataKey(session.ownerId));

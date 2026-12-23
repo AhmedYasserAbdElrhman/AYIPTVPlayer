@@ -53,6 +53,7 @@ export default Object.freeze({
     episodes: "الحلقات",
     loadingDetails: "جارٍ تحميل التفاصيل…",
     newBadge: "جديد",
+    liveReconnect: 'إعادة الاتصال',
     liveBadge: "مباشر",
     noSelectedChannel: "لم تُحدَّد قناة",
     startWatchingChannel: "اختر قناة لبدء المشاهدة",

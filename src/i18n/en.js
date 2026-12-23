@@ -53,6 +53,7 @@ export default Object.freeze({
     episodes: "Episodes",
     loadingDetails: "Loading details…",
     newBadge: "NEW",
+    liveReconnect: 'Reconnect',
     liveBadge: "LIVE",
     noSelectedChannel: "No channel selected",
     startWatchingChannel: "Select a channel to start watching",

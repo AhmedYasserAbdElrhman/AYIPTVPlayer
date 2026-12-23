@@ -49,6 +49,9 @@ function defaults() {
     const live = [
         choice('live.output', 'account', 1, 'auto', ['auto', 'hls', 'ts'], 'live-output', undefined, 'next'),
         choice('live.openMode', 'account', 2, 'mini', ['mini', 'fullscreen'], 'live-open', undefined, 'next'),
+        choice('live.wrap', 'account', 3, false, [false, true], 'live-channel-list'),
+        choice('live.onReturn', 'account', 4, 'reconnect', ['reconnect', 'wait'], 'live-return'),
+        choice('live.alternate', 'account', 5, false, [false, true], 'live-alternate'),
     ];
     const offer = { ...choice(HIDE_APPEARANCE_OFFER, 'account', 1, false, [false, true], 'appearance-library'),
         reset: 'preserve' };

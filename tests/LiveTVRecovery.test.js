@@ -65,3 +65,27 @@ test('a removed restored channel leaves the list safe with a localized reason', 
     assert.equal(page._viewStreams[page._chIdx].stream_id, 20);
     assert.deepEqual(status.mock.calls[0].arguments, [{ reason: 'channel-unavailable' }, null]);
 });
+
+test('channel switching wraps in the filtered list and skips singleton loads', async t => {
+    const page = new LiveTVPage(undefined, { getSnapshot: () => ({ effective: { 'live.wrap': true } }) }, () => ({}));
+    page._viewStreams = [{ stream_id: 20 }, { stream_id: 10 }];
+    page._playingId = 10;
+    const tune = t.mock.method(page, '_requestTune', async () => true);
+    await page._switchChannel(1);
+    assert.equal(tune.mock.calls[0]?.arguments[0].stream_id, 20);
+    page._viewStreams = [{ stream_id: 20 }];
+    await page._switchChannel(-1);
+    assert.equal(tune.mock.callCount(), 1);
+});
+
+test('recreated Live preview waits for OK before calling playback', t => {
+    globalThis.localStorage = { getItem: () => null };
+    t.after(() => { delete globalThis.localStorage; });
+    const page = fixture(t, [10, 20]);
+    page._liveSession = () => ({});
+    page._reader = { getSnapshot: () => ({ effective: { 'live.onReturn': 'wait' } }) };
+    page._restoreState = { activeCat: '4', region: 4, focusedId: 20, playingId: 10, fullscreen: true };
+    page._applyRestoredState();
+    assert.equal(page._play.mock.callCount(), 0);
+    assert.equal(page.getState().playingId, 10);
+});

@@ -316,3 +316,40 @@ test('a temporary catalogue failure keeps manual OK available until fresh access
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(loads, [episode]);
 });
+
+test('a proven alternate opens only once after the automatic retry is exhausted', async t => {
+    const { player, video, loads, timers, fail, retry } = setup(t);
+    player._isLive = true;
+    player._retryPolicy = 'once';
+    player._currentInfo.liveOutput = { format: 'hls', reason: 'auto-hls' };
+    const resolve = t.mock.fn(async () => ({
+        format: 'ts', reason: 'alternate-output', url: 'https://example.invalid/alternate.ts',
+    }));
+    player._currentInfo.resolveAlternate = resolve;
+    fail(2);
+    retry();
+    fail(2);
+    const callback = [...timers.keys()][0];
+    timers.delete(callback);
+    callback?.();
+    await Promise.resolve();
+    assert.equal(resolve.mock.callCount(), 1);
+    assert.equal(loads.at(-1), 'https://example.invalid/alternate.ts');
+    video.error = { code: 2 };
+    fail(2);
+    assert.equal(timers.size, 0);
+    assert.equal(player._retryOnOK, true);
+});
+
+test('returning Live waits with the source released until a user resumes', t => {
+    const { player, video, loads } = setup(t);
+    player._isLive = true;
+    video.src = 'https://example.invalid/channel.m3u8';
+    video.removeAttribute = () => { delete video.src; };
+    player.pause();
+    assert.equal(player.releaseLiveSource(), true);
+    player.waitForLive();
+    assert.deepEqual(loads, [undefined]);
+    player.resume();
+    assert.equal(loads.length, 2);
+});

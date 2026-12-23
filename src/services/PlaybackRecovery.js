@@ -183,6 +183,7 @@ export function takePlayback() {
             seriesId: entry.seriesId, seriesName: entry.seriesName,
             season: entry.season, episodeIdx: entry.episodeIdx, episodeNumber: entry.episodeNumber,
             startPaused: !live, startTime: state.currentTime,
+            ...(session && live && { liveReference: state.reference }),
             ...(session && state.sleep && { sleepCheckpoint: state.sleep }),
         };
         if (state.replay) {
