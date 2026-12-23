@@ -1,3 +1,4 @@
+import { signOutPickerOptions } from './AccountText.js';
 import { createAppearanceAdapter } from '../../integrations/settings/AppearanceAdapter.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 
@@ -39,25 +40,12 @@ export default class AccountControls {
     }
 
     confirmSignOut(invoker) {
-        const { page, t } = this;
-        let review = this.reviewSignOut(page.language);
-        if (!review) {
-            page.status.textContent = t('signOutFailed');
-            return;
-        }
-        return page.openPicker({
-            title: t('signOut'), detail: review.message, invoker, confirmLabel: t('signOut'),
-            confirm: async () => {
-                const latest = this.reviewSignOut(page.language);
-                if (!latest) return { ok: false, message: t('signOutFailed') };
-                if (latest.minute !== review.minute || latest.message !== review.message) {
-                    review = latest;
-                    return { ok: false, reviewDetail: review.message };
-                }
-                const result = await this.signOut(latest.minute);
-                return result ? { ok: true } : { ok: false, message: t('signOutFailed') };
-            },
+        const { page, t, signOut } = this;
+        const options = signOutPickerOptions({
+            invoker, t, signOut, reviewSignOut: () => this.reviewSignOut(page.language),
         });
+        if (options) return page.openPicker(options);
+        page.status.textContent = t('signOutFailed');
     }
 
     offer() {
@@ -97,7 +85,7 @@ export default class AccountControls {
         };
         const unsubscribe = library.onPreviewClosed(() => {
             clear();
-            if (!selecting && !page.picker.busy) page.picker.invalidatePreview(t('copyExpired'));
+            if (!selecting && !page.picker.busy) page.picker.invalidatePreview(t('copyExpired'), page.picker.value);
         });
         this.closeLibrary = () => {
             unsubscribe();
@@ -116,8 +104,7 @@ export default class AccountControls {
                 const result = library.preview(id);
                 selecting = false;
                 if (!result.ok) {
-                    page.picker.invalidatePreview(t('copyExpired'));
-                    return { ...result, message: t('copyExpired') };
+                    return { ...result, unavailable: result.error === 'source-unavailable', message: t('copyExpired') };
                 }
                 appearance.sync({ getSnapshot: () => ({ ready: true, effective: result.values }) });
                 sample.hidden = false;
@@ -127,13 +114,16 @@ export default class AccountControls {
             confirm: async () => {
                 const result = await library.copy();
                 copied = result.ok;
-                if (copied) return result;
-                return { ...result, message: t(['source-unavailable', 'stale-source'].includes(result.error)
-                    ? 'copyExpired' : 'copyFailed') };
+                if (copied) {
+                    page.recordEffect(result);
+                    return result;
+                }
+                const unavailable = ['source-unavailable', 'stale-source'].includes(result.error);
+                return { ...result, unavailable, message: t(unavailable ? 'copyExpired' : 'copyFailed') };
             },
             onClose: () => {
                 this.closeLibrary?.();
-                if (copied) page.status.textContent = t('copied');
+                if (copied && !page.failedEffect) page.status.textContent = t('copied');
             },
         });
         if (!opened) this.closeLibrary?.();
@@ -147,9 +137,10 @@ export default class AccountControls {
             confirm: async () => {
                 const result = await library.undo();
                 undone = result.ok;
+                if (undone) page.recordEffect(result);
                 return result;
             },
-            onClose: () => { if (undone) page.status.textContent = t('undone'); },
+            onClose: () => { if (undone && !page.failedEffect) page.status.textContent = t('undone'); },
         });
     }
 
@@ -198,7 +189,7 @@ export default class AccountControls {
         let feedback;
         return page.openPicker({
             title: t(section === 'all' ? 'resetAll' : 'reset'), detail: details.join('\n'), invoker,
-            confirmLabel: t('resetAction'),
+            confirmLabel: t('resetAction'), scrollDetailLabel: t('reviewResetValues'),
             confirm: async () => {
                 const results = await Promise.all(scopes.map(async scope => {
                     const request = { scope, expectedRevision: snapshot.revisions[scope] };

@@ -19,7 +19,6 @@ export const PAGES = {
 export const EVENTS = {
     // Login events
     LOGIN_SUCCESS: 'login:success',
-    HOME_LOGOUT: 'home:logout',
 
     // Navigation events
     HOME_NAVIGATE: 'home:navigate',

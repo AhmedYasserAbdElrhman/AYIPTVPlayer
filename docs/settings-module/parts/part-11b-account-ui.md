@@ -41,3 +41,20 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified author checkpoint is green focused and full suites plus source whitespace verification. The candidate revision is reported separately after commit. First, independently review the exact candidate against the approved integration parent and run both isolated build modes. Exercise sign-out from Home and Settings, Later and popstate, preview expiry while foregrounded, an Arabic 130% reset summary and neutral Login after a denied cleanup. Then route the reviewed candidate to integration. T11c follows its separate review and dependency gates.
+
+### Independent review correction checkpoint
+
+Independent review of `e9bd6499bc670c4761c0fb0317ddc36ff26a2c0b` passed 331/331 tests and both isolated build modes, with changes requested. The author worktree has unstaged regressions in `HomePage.test.js`, `SettingsPage.test.js` and `SettingsAccountFlow.test.js`. The red run confirmed gaps for managed Home sign-out Back and pointer focus, D-pad scrolling of a long reset review, and expired preview focus.
+
+The remaining work is the shared managed Home confirmation, scrollable bilingual reset summary, isolated sample weight, valid choice focus and effect retry feedback, and testing the real App lifecycle with a recipient-owned copy retained through the original owner’s return. The next exact action is to wire Home and Settings through the managed picker using the shared sign-out review, then rerun the focused regression tests.
+
+### Correction ready for re-review
+
+| Finding | Correction and evidence |
+| --- | --- |
+| Home confirmation used an unmanaged History path. Pointer cancellation left remote navigation on the previous tile. | Home and Settings now use one managed picker and the same review and App sign-out command. The Home regression verifies both native key/pop orders, pointer Cancel, and subsequent remote OK from the restored Sign out row. |
+| At 130% text, the long reset summary could overflow without a D-pad path. Arabic summaries could show raw System and Light values. | The summary is a bounded scroll region reachable with Up from Cancel. D-pad scroll reaches both ends and returns to Cancel and Reset. System and Light have Arabic labels. The remote regression uses an overfull summary. |
+| Samples could inherit the recipient’s stronger weight. An expired choice or disabled Copy could retain focus. A saved copy or undo with an apply failure could show success. | Detached samples establish their own default font weights. Expiry removes the failed choice and disabled Copy from navigation and restores focus to another candidate or Cancel. Copy and undo publish effect failure and use the existing retry action. Tests verify that retry updates effective appearance without changing the saved revision. |
+| The first flow test substituted route and sign-out callbacks, and replaced B’s copied appearance through a direct write. | The regression runs real App initialization, Login submissions, Home navigation, PlayerPage policy, Settings and Home sign-out, and neutral Login with cleared inputs and theme. B keeps the completed copy, A returns and changes only A’s own accent, and verified B return restores the same copy. The test loader substitutes Vite assets and the video load boundary. |
+
+The last verified checkpoint is Node v20.12.2 with 99/99 focused and 333/333 full tests, zero skips or cancellations, and a clean whitespace check. The correction uses the same focused and full commands above. The initial candidate's build results apply to `e9bd649`. The next exact action is independent re-review and both isolated builds of the reported correction SHA, followed by physical remote, browser layout and device storage checks when available.

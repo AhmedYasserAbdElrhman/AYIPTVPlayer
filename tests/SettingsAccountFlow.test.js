@@ -9,7 +9,7 @@ const identity = (label, generation = 1) => ({
     sourceId: `source_${label}_123456789`, activationId: `active_${label}_${generation}_123456789`, generation,
 });
 
-function setup() {
+function setup({ apply } = {}) {
     let now = 1000;
     let records = [];
     let active;
@@ -36,7 +36,7 @@ function setup() {
             active?.dispose();
             const current = () => active === bridge;
             const bridge = createSettingsBridge({
-                session, storage, retention, isCurrent: current,
+                session, storage, retention, isCurrent: current, apply,
                 capabilities: { 'appearance.accent': true, 'player.fit': true },
             });
             active = bridge;
@@ -112,23 +112,23 @@ test('copy cannot cross expiry and dismissal is persisted separately from ordina
     assert.equal(b.reader.getSnapshot().effective['player.fit'], 'contain');
 });
 
-test('Home opens Settings, viewing uses A’s preference and retained B copy survives A’s verified return', async t => {
+test('the real App signs out to neutral Login and keeps B’s completed copy after A returns', async t => {
+    const { register } = await import('node:module');
     const { webcrypto } = await import('node:crypto');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
     const { default: CryptoHelper } = await import('../src/utils/CryptoHelper.js');
     const { default: Settings } = await import('../src/config/settings.js');
-    const { default: HomePage } = await import('../src/pages/home/home.js');
-    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
     const { default: VideoPlayer } = await import('../src/components/VideoPlayer/VideoPlayer.js');
-    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
     const { createRetainedAccountScope } = await import('../src/services/RetainedAccountScope.js');
     const { configureAccountScope } = await import('../src/services/AccountScope.js');
     const { playbackPolicy } = await import('../src/services/PlaybackPolicy.js');
     const { EVENTS, PAGES } = await import('../src/config/AppConstants.js');
-    const { signOutReview } = await import('../src/pages/settings/AccountText.js');
     const { fixture } = await import('./helpers/SettingsDom.js');
-    const { doc, element, pop } = fixture(t);
+    let app;
+    const { doc, app: host, pop } = fixture(t, { beforeCleanup: () => app?._destroyCurrent() });
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
 
     let now = 10_000;
     let key;
@@ -150,72 +150,90 @@ test('Home opens Settings, viewing uses A’s preference and retained B copy sur
             'appearance.highContrast': true, 'appearance.accent': true, 'player.fit': true,
         } },
     });
-    configureAccountScope(scope);
+    t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-envelope');
+    t.mock.method(client, 'execute', async (_endpoint, { connection } = {}) => connection
+        ? { user_info: { auth: 1, username: connection.credentials.username } }
+        : []);
+    const allowLogin = [];
+    const originalTimeout = setTimeout;
+    const otherTimers = [];
+    t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => {
+        if (delay === 1000) return allowLogin.push(callback);
+        const timer = originalTimeout(callback, delay, ...args);
+        otherTimers.push(timer);
+        return timer.unref();
+    });
+    app = new App(scope);
     t.after(() => {
+        auth.onConnectionChanged = null;
         auth.logout();
         configureAccountScope(null);
         Settings.forgetConnection();
+        Settings._initialized = false;
         delete globalThis.localStorage;
+        otherTimers.forEach(timer => clearTimeout(timer));
     });
-    t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-envelope');
-    t.mock.method(client, 'execute', async (_endpoint, { connection }) => ({
-        user_info: { auth: 1, username: connection.credentials.username },
-    }));
+    await app.init();
+    const finish = () => new Promise(resolve => setImmediate(resolve));
+    const current = () => app._currentPage;
+    const isPage = id => assert.equal(current().constructor.PAGE_ID, id);
+    const assertNeutralLogin = () => {
+        isPage(PAGES.LOGIN);
+        assert.equal(auth.isAuthenticated(), false);
+        assert.equal(scope.bridge, null);
+        assert.equal(history.state.page, PAGES.LOGIN);
+        assert.equal(doc.documentElement.getAttribute('data-scoped-appearance'), undefined);
+        for (const field of ['host', 'username', 'password']) assert.equal(current()._els[field].value, '');
+    };
     async function login(username) {
-        assert.ok(await auth.login('synthetic.invalid', '80', username, 'fixture'));
+        assertNeutralLogin();
+        const form = current();
+        form._els.host.value = 'synthetic.invalid';
+        form._els.port.value = '80';
+        form._els.username.value = username;
+        form._els.password.value = 'fixture';
+        await form._handleLogin();
+        assert.equal(allowLogin.length, 1);
+        allowLogin.shift()();
+        await finish();
+        isPage(PAGES.HOME);
         return scope.bridge;
     }
-    const finish = () => new Promise(resolve => setImmediate(resolve));
+    const openSettings = async () => {
+        isPage(PAGES.HOME);
+        current()._els.btnSettings.click();
+        await finish();
+        isPage(PAGES.SETTINGS);
+        return current();
+    };
+
     const a = await login('fixture-a');
     await commit(a, 'appearance', { 'appearance.accent': 'blue' });
     await commit(a, 'account', { 'player.fit': 'fill' });
-
-    const host = element();
-    let page;
-    let action;
-    const openSettings = async () => {
-        const bridge = scope.bridge;
-        page = new SettingsPage({
-            reader: bridge.reader, writer: bridge.writer, account: bridge.account,
-            library: bridge.appearanceLibrary,
-            reviewSignOut: language => signOutReview(scope, language),
-            signOut: minute => {
-                const result = auth.logout({ clearCredentials: true, expectedDeadlineMinute: minute });
-                if (!auth.isAuthenticated()) page.destroy();
-                return result;
-            },
-        });
-        WebOSBackHandler.pushPageState(PAGES.SETTINGS);
-        await page.mount(host);
-    };
-    WebOSBackHandler.pushPageState(PAGES.HOME);
-    host.addEventListener(EVENTS.HOME_NAVIGATE, event => {
-        action = event.detail.target;
-        if (action === 'settings') return openSettings();
-    });
-    const home = new HomePage();
-    home._container = host;
-    await home._openSettings();
-    await finish();
-    assert.equal(action, 'settings');
+    let page = await openSettings();
     assert.equal(page.section, 'appearance');
     assert.equal(page.picker.root, undefined);
     page.done.click();
     pop();
-    page.destroy();
+    await finish();
+    isPage(PAGES.HOME);
 
     const playback = [];
     t.mock.method(VideoPlayer.prototype, 'mount', async () => {});
     t.mock.method(VideoPlayer.prototype, 'destroy', () => {});
-    const player = new PlayerPage({ reader: a.reader });
-    t.mock.method(player, '_preparePlayback', stream => playback.push({
-        id: stream.contentId, fit: playbackPolicy(a.reader.getSnapshot().effective).fit,
+    t.mock.method(VideoPlayer.prototype, 'load', function ({ title }) {
+        playback.push({ title, fit: playbackPolicy(this._reader.getSnapshot().effective).fit });
+    });
+    host.dispatchEvent(new CustomEvent(EVENTS.PLAY_REQUEST, {
+        detail: { url: 'https://synthetic.invalid/view.mp4', title: 'Synthetic view', startPaused: true },
     }));
-    await player.mount(element(), { contentId: '123', contentType: 'movie' });
-    assert.deepEqual(playback, [{ id: '123', fit: 'fill' }]);
-    player.destroy();
+    await finish();
+    isPage(PAGES.PLAYER);
+    assert.deepEqual(playback, [{ title: 'Synthetic view', fit: 'fill' }]);
+    pop();
+    await finish();
 
-    await openSettings();
+    page = await openSettings();
     page._selectSection('account');
     page.rowButtons[0].click();
     await finish();
@@ -233,26 +251,24 @@ test('Home opens Settings, viewing uses A’s preference and retained B copy sur
     deny = () => false;
     page.picker.keep.click();
     await finish();
-    assert.equal(auth.isAuthenticated(), false);
-    assert.equal(Settings.credentials.username, '');
+    assertNeutralLogin();
     const retainedUntil = now + RETENTION_MS;
 
     const b = await login('fixture-b');
-    WebOSBackHandler.pushPageState(PAGES.HOME);
     doc.documentElement.lang = 'ar';
-    await openSettings();
+    page = await openSettings();
     assert.equal(doc.activeElement.textContent, 'لاحقًا');
     page.picker.cancel.click();
     pop();
-    page.destroy();
+    page.done.click();
     pop();
-    await openSettings();
+    await finish();
+    page = await openSettings();
     page.picker.choices.find(choice => choice.value === 'dismiss').button.click();
     await finish();
     pop();
     assert.equal(b.account.shouldOfferAppearance(), false);
-    const openLibrary = () => page.rowButtons[page.rowButtons.length - 2].click();
-    openLibrary();
+    page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'المظاهر المحفوظة').click();
     await finish();
     assert.equal(page.picker.choices[0].button.textContent, 'المظهر ١');
     assert.equal(page.picker.keep.getAttribute('aria-disabled'), 'true');
@@ -265,61 +281,48 @@ test('Home opens Settings, viewing uses A’s preference and retained B copy sur
     await finish();
     assert.match(page.picker.status.textContent, /تعذّر نسخ/);
     assert.equal(page.picker.options.sample.hidden, true);
-    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
     deny = () => false;
     page.picker.choices[0].button.click();
     page.picker.keep.click();
     await finish();
     pop();
-    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'blue');
+    const accent = page.rows.children.find(row => row.children[0]?.children[0]?.textContent === 'اللون المميّز');
+    assert.equal(accent?.children[1].textContent, 'أزرق');
     assert.equal(b.reader.getSnapshot().effective['player.fit'], 'contain');
-    const accentRow = page.rows.children.find(row => row.children[0]?.children[0]?.textContent === 'اللون المميّز');
-    assert.equal(accentRow?.children[1].textContent, 'أزرق');
-    assert.equal(b.appearanceLibrary.canUndo(), true);
-    const undoRow = page.rows.children.find(row => row.children[0]?.children[0]?.textContent === 'التراجع عن نسخ المظهر');
-    undoRow.click();
-    await finish();
-    page.picker.keep.click();
-    await finish();
-    pop();
-    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
-    assert.equal(b.appearanceLibrary.canUndo(), false);
-    await commit(b, 'appearance', { 'appearance.accent': 'blue' });
 
     await commit(b, 'account', { 'player.fit': 'cover' });
     page._selectSection('account');
     page.rowButtons[1].click();
     await finish();
-    assert.equal(doc.activeElement, page.picker.cancel);
-    assert.match(page.picker.detail.textContent, /٢/);
-    deny = name => name.startsWith('iptv_preferences.account.');
-    page.picker.keep.click();
-    await finish();
+    assert.match(page.picker.detail.textContent, /٣/);
+    page.picker.cancel.click();
     pop();
-    assert.match(page.status.textContent, /تعذّرت إعادة ضبط بعض التفضيلات/);
-    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
-    assert.equal(b.reader.getSnapshot().effective['player.fit'], 'cover');
-    deny = () => false;
-    await commit(b, 'appearance', { 'appearance.accent': 'teal' });
-    page.destroy();
-
-    const homeB = new HomePage();
-    homeB._container = host;
-    homeB._els.btnLogout = element();
-    host.addEventListener(EVENTS.HOME_LOGOUT, event => {
-        assert.equal(auth.logout({ clearCredentials: true, ...event.detail }), true);
-    });
-    homeB._handleLogout();
+    page.done.click();
+    pop();
+    await finish();
+    isPage(PAGES.HOME);
+    current()._els.btnLogout.click();
+    await finish();
     assert.equal(doc.activeElement.textContent, 'إلغاء');
-    homeB._logoutPrompt.confirm.click();
+    assert.equal(current().signOutPicker.root.dir, 'rtl');
+    current().signOutPicker.keep.click();
+    await finish();
+    assertNeutralLogin();
+
     now = retainedUntil - 1;
     const returned = await login('fixture-a');
     assert.equal(returned.reader.getSnapshot().effective['appearance.accent'], 'blue');
     assert.equal(returned.reader.getSnapshot().effective['player.fit'], 'fill');
     assert.equal(returned.account.shouldOfferAppearance(), false);
     assert.equal(JSON.parse(storage.getItem('iptv_account_retention')).records.length, 1);
-    assert.ok([...values.entries()].some(([name, value]) => name.startsWith('iptv_appearance.') &&
-        JSON.parse(value).values['appearance.accent'] === 'teal'));
+    await commit(returned, 'appearance', { 'appearance.accent': 'teal' });
+    current()._els.btnLogout.click();
+    await finish();
+    current().signOutPicker.keep.click();
+    await finish();
+    const returnedB = await login('fixture-b');
+    assert.equal(returnedB.reader.getSnapshot().effective['appearance.accent'], 'blue');
+    assert.equal(returnedB.reader.getSnapshot().effective['player.fit'], 'cover');
 });
 
 test('an expired open sample clears, and field and section resets affect only the reviewed values', async t => {
@@ -346,11 +349,14 @@ test('an expired open sample clears, and field and section resets affect only th
     await idle();
     page.picker.choices[0].button.click();
     assert.equal(page.picker.options.sample.hidden, false);
+    page.picker.keep.focus();
     f.time(1000 + RETENTION_MS);
     assert.equal(b.appearanceLibrary.currentPreview(), null);
     assert.equal(page.picker.options.sample.hidden, true);
     assert.equal(page.picker.keep.getAttribute('aria-disabled'), 'true');
     assert.match(page.picker.status.textContent, /no longer available/);
+    assert.equal(doc.activeElement, page.picker.cancel);
+    assert.equal(page.picker.choices[0].button.getAttribute('aria-disabled'), 'true');
     page.picker.keep.click();
     assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'amber');
     page.picker.cancel.click();
@@ -383,5 +389,75 @@ test('an expired open sample clears, and field and section resets affect only th
     pop();
     assert.equal(b.reader.getSnapshot().effective['player.fit'], 'contain');
     assert.equal(b.account.shouldOfferAppearance(), false);
+    page.destroy();
+});
+
+test('copy and undo retry failed effects without rewriting, and reset reports partial writes', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { element, pop } = fixture(t);
+    let denied;
+    const f = setup({ apply: values => values['appearance.accent'] !== denied });
+    const first = await f.bind(identity('alpha'));
+    await commit(first, 'appearance', { 'appearance.accent': 'blue' });
+    f.retention.begin(identity('alpha'));
+    f.retention.recover();
+    const b = await f.bind(identity('beta'));
+    await b.account.dismissAppearanceOffer();
+    const page = new SettingsPage({
+        ...b, library: b.appearanceLibrary, reviewSignOut() {}, signOut() {},
+    });
+    const idle = () => new Promise(resolve => setImmediate(resolve));
+    const findRow = title => page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === title);
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(element());
+
+    denied = 'blue';
+    findRow('Saved appearances').click();
+    await idle();
+    page.picker.choices[0].button.click();
+    page.picker.keep.click();
+    await idle();
+    pop();
+    assert.match(page.status.textContent, /could not be applied/);
+    assert.equal(b.reader.getSnapshot().saved['appearance.accent'], 'blue');
+    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
+    const copiedRevision = b.reader.getSnapshot().revisions.appearance;
+    denied = undefined;
+    page.retry.click();
+    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'blue');
+    assert.equal(b.reader.getSnapshot().revisions.appearance, copiedRevision);
+
+    denied = 'purple';
+    findRow('Undo appearance copy').click();
+    await idle();
+    page.picker.keep.click();
+    await idle();
+    pop();
+    assert.match(page.status.textContent, /could not be applied/);
+    assert.equal(b.reader.getSnapshot().saved['appearance.accent'], undefined);
+    const undoRevision = b.reader.getSnapshot().revisions.appearance;
+    denied = undefined;
+    page.retry.click();
+    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
+    assert.equal(b.reader.getSnapshot().revisions.appearance, undoRevision);
+
+    await commit(b, 'appearance', { 'appearance.accent': 'amber' });
+    await commit(b, 'account', { 'player.fit': 'cover' });
+    page._selectSection('account');
+    page.rowButtons[1].click();
+    await idle();
+    assert.match(page.picker.detail.textContent, /Saved values to reset: 2/);
+    const persist = f.storage.setItem;
+    f.storage.setItem = (key, value) => {
+        if (key.startsWith('iptv_preferences.account.')) throw new Error('synthetic write denied');
+        persist(key, value);
+    };
+    page.picker.keep.click();
+    await idle();
+    pop();
+    assert.match(page.status.textContent, /Reset completed for 1 saved values/);
+    assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
+    assert.equal(b.reader.getSnapshot().effective['player.fit'], 'cover');
     page.destroy();
 });

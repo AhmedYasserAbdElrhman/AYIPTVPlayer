@@ -57,6 +57,8 @@ const TEXT = {
     'settings.appearance.theme.help': ['Choose the app background.', 'اختر خلفية التطبيق.'],
     'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
     'settings.appearance.theme.value.black': ['Black', 'أسود'],
+    'settings.appearance.theme.value.light': ['Light', 'فاتح'],
+    'settings.text.family.value.system': ['System', 'النظام'],
     'settings.appearance.accent.name': ['Accent color', 'اللون المميّز'],
     'settings.appearance.accent.help': ['Changes highlights, buttons and progress bars.', 'يغيّر لون التمييز والأزرار وأشرطة التقدّم.'],
     'settings.appearance.accent.value.purple': ['Purple', 'بنفسجي'],
@@ -453,10 +455,14 @@ export default class SettingsPage {
         try { result = await this.writer.commit(request); }
         catch { result = { ok: false }; }
         if (result.ok || this.root) this.applyAppearance?.();
-        if (this.root) {
-            if (result.ok) this.failedEffect = ['failed', 'rollback-failed'].includes(result.effectStatus);
-        }
+        if (result.ok) this.recordEffect(result);
         return result;
+    }
+
+    recordEffect(result) {
+        if (!this.root) return;
+        this.failedEffect = ['failed', 'rollback-failed'].includes(result.effectStatus);
+        if (this.failedEffect && !this.picker.root && !this.picker.opening && !this.busy) this.refresh();
     }
 
     _showEffectRetry() {

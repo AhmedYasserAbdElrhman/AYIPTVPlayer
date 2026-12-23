@@ -230,3 +230,29 @@
 .settings-appearance-sample[hidden] {
     display: none;
 }
+
+.setting-picker__detail--scrollable {
+    max-height: 46vh;
+    overflow-y: auto;
+    padding: 6px 12px;
+    scrollbar-color: #83859c #222538;
+}
+
+.setting-picker__detail--scrollable::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+}
+
+.setting-picker__detail--scrollable::-webkit-scrollbar-thumb {
+    border-radius: 4px;
+    background: #83859c;
+}
+
+.setting-picker__detail--scrollable:focus {
+    outline: 2px solid var(--border-focus);
+}
+
+.setting-picker [aria-disabled="true"] {
+    cursor: default;
+    pointer-events: none;
+}

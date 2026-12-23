@@ -172,58 +172,42 @@ test('Down works with three pending catalogues and late counts cannot update a n
     assert.equal(page._els.moviesCount.textContent, undefined);
 });
 
-test('Home sign-out defaults to Cancel, handles Back, refreshes the deadline and confirms once', t => {
-    const events = [];
-    let warning = 'Synthetic deadline one';
-    const page = new HomePage();
-    const doc = {
-        createElement() {
-            const listeners = new Map();
-            return {
-                ...button(),
-                append() {},
-                focus() { doc.activeElement = this; },
-                addEventListener: (type, handler) => listeners.set(type, handler),
-                click: () => listeners.get('click')?.(),
-            };
-        },
-    };
-    const previousDocument = globalThis.document;
-    const previousEvent = globalThis.CustomEvent;
-    globalThis.document = doc;
-    globalThis.CustomEvent = class { constructor(type) { this.type = type; } };
-    t.after(() => {
-        if (previousDocument) globalThis.document = previousDocument;
-        else delete globalThis.document;
-        if (previousEvent) globalThis.CustomEvent = previousEvent;
-        else delete globalThis.CustomEvent;
-    });
-    page._container = { append() {}, dispatchEvent: event => events.push(event.type) };
-    page._els.btnLogout = doc.createElement();
-    t.mock.method(page, '_logoutWarning', () => warning);
-    const key = key => page._onKeyDown({ key, preventDefault() {}, stopPropagation() {} });
-    page._handleLogout();
-    assert.equal(doc.activeElement, page._logoutPrompt.cancel);
-    key('Enter');
-    assert.equal(doc.activeElement, page._els.btnLogout);
-    assert.deepEqual(events, []);
+test('Home sign-out pairs native Back with one pop and restores pointer cancel to the remote grid', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { doc, element, key, pop, popEvents, requests } = fixture(t);
+    const signOut = t.mock.fn(async () => false);
+    const page = new HomePage({ signOut });
+    page._container = element();
+    page._els.btnLogout = element();
+    page._rows[4] = [page._els.btnSettings = element(), page._els.btnLogout];
+    document.addEventListener('keydown', page._keyHandler);
+    WebOSBackHandler.pushPageState('login');
+    WebOSBackHandler.pushPageState('home');
+    page._setFocus(4, 0);
 
-    page._handleLogout();
-    key('Escape');
-    assert.equal(page._logoutPrompt, null);
+    await page._handleLogout();
+    assert.equal(doc.activeElement, page.signOutPicker.cancel);
+    key('GoBack', { keyCode: 461 });
+    assert.equal(requests(), 0);
+    pop();
+    assert.equal(page.signOutPicker.root, null);
+    assert.deepEqual(popEvents, []);
+    assert.equal(page._prevFocused, page._els.btnLogout);
     assert.equal(doc.activeElement, page._els.btnLogout);
-    assert.deepEqual(events, []);
 
-    page._handleLogout();
-    key('ArrowRight');
-    warning = 'Synthetic deadline two';
+    await page._handleLogout();
+    pop();
+    assert.equal(key('GoBack', { keyCode: 461 }).stopped, true);
+    assert.deepEqual(popEvents, []);
+    await page._handleLogout();
+    page.signOutPicker.cancel.click();
+    pop();
+    assert.equal(page._prevFocused, page._els.btnLogout);
     key('Enter');
-    assert.equal(doc.activeElement, page._logoutPrompt.cancel);
-    assert.deepEqual(events, []);
-    key('ArrowRight');
-    key('Enter');
-    assert.equal(page._logoutPrompt, null);
-    assert.equal(events.length, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(doc.activeElement, page.signOutPicker.cancel);
+    assert.equal(signOut.mock.callCount(), 0);
 });
 
 test('Settings return restores the wheel-scrolled visible anchor after the preceding cards change', t => {

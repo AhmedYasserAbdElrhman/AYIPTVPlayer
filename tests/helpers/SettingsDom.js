@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import TemplateEngine from '../../src/utils/templateEngine.js';
 import WebOSBackHandler from '../../src/utils/WebOSBackHandler.js';
 
-export function fixture(t) {
+export function fixture(t, { beforeCleanup } = {}) {
     const listeners = new Map();
     const windowEvents = new Map();
+    const app = element();
     const doc = {
-        documentElement: { lang: 'en' },
+        documentElement: Object.assign(element('html'), { lang: 'en' }),
+        readyState: 'loading',
+        querySelector: () => app,
+        getElementById: () => null,
         addEventListener(type, listener) {
             if (!listeners.has(type)) listeners.set(type, new Set());
             listeners.get(type).add(listener);
@@ -19,9 +23,20 @@ export function fixture(t) {
         const attrs = {};
         const events = new Map();
         const selectors = new Map();
+        const classes = new Set();
         let content = '';
         return {
-            children: [], dir: '', dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
+            children: [], dir: '', dataset: {}, value: '', tagName: tag.toUpperCase(),
+            classList: {
+                add: name => classes.add(name),
+                remove: name => classes.delete(name),
+                contains: name => classes.has(name),
+                toggle(name, on = !classes.has(name)) {
+                    if (on) classes.add(name);
+                    else classes.delete(name);
+                    return on;
+                },
+            },
             style: { setProperty() {}, removeProperty() {} },
             get textContent() { return content; },
             set textContent(value) {
@@ -30,6 +45,7 @@ export function fixture(t) {
             },
             set innerHTML(value) {
                 this.textContent = '';
+                selectors.clear();
                 if (value === 'picker') this.firstElementChild = element();
             },
             querySelector(selector) {
@@ -40,6 +56,7 @@ export function fixture(t) {
                 }
                 return selectors.get(selector);
             },
+            appendChild(child) { this.append(child); return child; },
             append(...children) {
                 for (const child of children) {
                     child.remove();
@@ -72,6 +89,7 @@ export function fixture(t) {
     const saved = Object.fromEntries(['document', 'window', 'history', 'getComputedStyle', 'CustomEvent']
         .map(key => [key, globalThis[key]]));
     t.after(() => {
+        beforeCleanup?.();
         WebOSBackHandler.uninstall();
         WebOSBackHandler.resetNavigation();
         for (const [key, value] of Object.entries(saved)) {
@@ -94,9 +112,14 @@ export function fixture(t) {
     globalThis.history = {
         get state() { return stack[index]; },
         pushState(state) { stack.splice(++index, stack.length, state); },
+        replaceState(state) { stack[index] = state; },
         back() { requests++; },
     };
-    doc.dispatchEvent = event => popEvents.push(event.detail.state);
+    window.history = history;
+    doc.dispatchEvent = event => {
+        if (event.detail?.state) popEvents.push(event.detail.state);
+        for (const listener of listeners.get(event.type) || []) listener(event);
+    };
     WebOSBackHandler.install();
     function pop() {
         assert.ok(index >= 0);
@@ -118,7 +141,7 @@ export function fixture(t) {
     }
     t.mock.method(TemplateEngine, 'fetch', async path => path.includes('SettingPicker') ? 'picker' : 'page');
     return {
-        doc, element, key, pop, popEvents, listeners, stack, requests: () => requests,
+        doc, app, element, key, pop, popEvents, listeners, stack, requests: () => requests,
         forward() { WebOSBackHandler._handleBackPressed(stack[++index]); },
     };
 }

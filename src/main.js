@@ -71,7 +71,7 @@ function legacySettings(current) {
     };
 }
 
-class App {
+export class App {
     constructor(scope = null) {
         this._scope = scope;
         this._appearance = scope ? createAppearanceAdapter(document.documentElement, layoutMetrics) : null;
@@ -192,7 +192,9 @@ class App {
 
     async _showHome(session, skipPush, settingsReturn) {
         this._destroyCurrent();
-        const page = this._currentPage = new HomePage();
+        const page = this._currentPage = new HomePage({
+            signOut: minute => this._currentPage === page && this._signOut(minute),
+        });
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, session);
         if (page !== this._currentPage || !current()) return;
@@ -267,7 +269,6 @@ class App {
         this._currentPage?.onBackground?.();
         const complete = XtreamAuth.logout({ clearCredentials: true, expectedDeadlineMinute });
         if (!complete && XtreamAuth.isAuthenticated()) {
-            this._currentPage?.showLogoutFailure?.();
             return false;
         }
         this._retentionMaintenance?.run();
@@ -288,8 +289,6 @@ class App {
             this._retentionMaintenance?.run();
             await this._showHome(session);
         });
-
-        this._container.addEventListener(EVENTS.HOME_LOGOUT, event => this._signOut(event.detail?.expectedDeadlineMinute));
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
@@ -336,11 +335,6 @@ class App {
         // Handle WebOS back button via History API popstate
         document.addEventListener(EVENTS.WEBOS_BACK, async (e) => {
             const state = e.detail.state;
-            if (this._currentPage?.closeLogoutConfirmation?.()) {
-                WebOSBackHandler.pushPageState(PAGES.HOME);
-                return;
-            }
-
             // Auth guard: if not authenticated, any back navigation goes to login.
             // This prevents old history entries from showing authenticated pages
             // after logout.

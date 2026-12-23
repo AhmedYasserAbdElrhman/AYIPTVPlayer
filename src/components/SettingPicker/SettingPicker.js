@@ -44,12 +44,18 @@ export default class SettingPicker {
         const wrapper = document.createElement('div');
         wrapper.innerHTML = html;
         this.root = wrapper.firstElementChild;
-        this.root.dir = getComputedStyle(options.background || host).direction;
+        this.root.dir = options.direction || getComputedStyle(options.background || host).direction;
         this.root.lang = options.background?.lang || document.documentElement.lang;
         const query = selector => this.root.querySelector(selector);
         query('#setting-picker-title').textContent = options.title;
         this.detail = query('#setting-picker-detail');
         this.detail.textContent = options.detail || '';
+        if (options.scrollDetailLabel) {
+            this.detail.classList.add('setting-picker__detail--scrollable');
+            this.detail.setAttribute('role', 'region');
+            this.detail.setAttribute('aria-label', options.scrollDetailLabel);
+            this.detail.tabIndex = -1;
+        }
         this.status = query('.setting-picker__status');
         this.choices = (options.items || []).map(({ label, value }) => {
             const button = this._button(label, () => {
@@ -63,6 +69,7 @@ export default class SettingPicker {
         this.cancel = this._button(options.cancelLabel || this.t(options.preview ? 'restore' : 'cancel'), () => this.close());
         this.keep = this._button(options.confirmLabel || this.t(this.hasChoice ? 'keep' : 'confirm'), () => this._confirm());
         this.buttons = [...this.choices.map(choice => choice.button), this.cancel];
+        if (options.scrollDetailLabel) this.buttons.unshift(this.detail);
         actions.append(this.cancel);
         if (!options.actionChoices) {
             this.buttons.push(this.keep);
@@ -98,7 +105,7 @@ export default class SettingPicker {
         button.className = 'settings-control';
         button.textContent = label;
         button.addEventListener('click', () => {
-            if (!this.root || this.closing) return;
+            if (!this.root || this.closing || button.getAttribute('aria-disabled') === 'true') return;
             this._focus(button);
             click();
         });
@@ -116,7 +123,8 @@ export default class SettingPicker {
         if (this.options.preview && value !== this.value) {
             const result = this.options.preview(value);
             if (!result?.ok) {
-                this.status.textContent = result?.message || this.t('previewFailed');
+                if (result?.unavailable) this.invalidatePreview(result.message, value);
+                else this.status.textContent = result?.message || this.t('previewFailed');
                 return false;
             }
             this.previewing = true;
@@ -163,7 +171,9 @@ export default class SettingPicker {
         }
         this.options.cancelPreview?.();
         this.previewing = false;
-        if (this.options.requirePreview) this.invalidatePreview();
+        if (this.options.requirePreview) {
+            this.invalidatePreview(undefined, result?.unavailable ? this.value : undefined);
+        }
         if (result?.reviewDetail) {
             this.detail.textContent = result.reviewDetail;
             this.status.textContent = '';
@@ -191,6 +201,16 @@ export default class SettingPicker {
             }
             return;
         }
+        if (this.focused === this.detail && (action === UP || action === DOWN)) {
+            const bottom = this.detail.scrollHeight - this.detail.clientHeight;
+            const top = this.detail.scrollTop;
+            const step = this.detail.clientHeight * 0.75;
+            const next = Math.max(0, Math.min(bottom, top + (action === UP ? -step : step)));
+            if (top !== next) {
+                this.detail.scrollTop = next;
+                return;
+            }
+        }
         if (action === OK) {
             if (event.repeat) return;
             const choice = this.choices.find(item => item.button === this.focused);
@@ -203,9 +223,12 @@ export default class SettingPicker {
         const vertical = action === UP || action === DOWN;
         if (!tab && !vertical && action !== LEFT && action !== RIGHT) return;
         const delta = (action === UP || action === (rtl ? RIGHT : LEFT) || tab && event.shiftKey) ? -1 : 1;
-        const index = this.buttons.indexOf(this.focused);
+        const buttons = this.buttons.filter(button =>
+            button.getAttribute('aria-disabled') !== 'true' &&
+            (button !== this.detail || button.scrollHeight > button.clientHeight));
+        const index = buttons.indexOf(this.focused);
         const next = index + delta;
-        const target = tab ? this.buttons[(next + this.buttons.length) % this.buttons.length] : this.buttons[next];
+        const target = tab ? buttons[(next + buttons.length) % buttons.length] : buttons[next];
         if (!target) return;
         this._focus(target);
         const choice = this.choices.find(item => item.button === target);
@@ -231,12 +254,20 @@ export default class SettingPicker {
         this.previewing = false;
     }
 
-    invalidatePreview(message) {
+    invalidatePreview(message, unavailableValue) {
         if (!this.root || this.closing) return;
         this.previewing = false;
         this.value = undefined;
         if (this.options.requirePreview) this.keep.setAttribute('aria-disabled', 'true');
-        for (const choice of this.choices) choice.button.setAttribute('aria-pressed', 'false');
+        for (const { button, value } of this.choices) {
+            button.setAttribute('aria-pressed', 'false');
+            if (value === unavailableValue) button.setAttribute('aria-disabled', 'true');
+        }
+        const focused = document.activeElement;
+        if (focused?.getAttribute('aria-disabled') === 'true') {
+            this._focus(this.choices.find(({ button }) => button.getAttribute('aria-disabled') !== 'true')?.button ||
+                this.cancel);
+        }
         if (message) this.status.textContent = message;
     }
 

@@ -1,4 +1,5 @@
-import { accountText, signOutReview } from '../settings/AccountText.js';
+import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
+import { accountText, signOutPickerOptions, signOutReview } from '../settings/AccountText.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -37,7 +38,8 @@ import EpisodeNotificationsService from '../../services/EpisodeNotificationsServ
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor() {
+    constructor({ signOut } = {}) {
+        this._signOut = signOut;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKeyDown.bind(this);
@@ -90,7 +92,7 @@ class HomePage {
     }
 
     destroy() {
-        this.closeLogoutConfirmation(false);
+        this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
         document.removeEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
@@ -193,8 +195,12 @@ class HomePage {
 
     _onKeyDown(e) {
         const action = mapRemoteEvent(e);
-        if (this._logoutPrompt) {
-            this._handleLogoutKey(e, action);
+        if (this.signOutPicker?.opening || this.signOutPicker?.root) {
+            if (this.signOutPicker.opening && action === RemoteActions.BACK && !e.repeat) {
+                e.preventDefault();
+                this.signOutPicker.destroy();
+                this._focusLogout();
+            }
             return;
         }
         let nr, nc;
@@ -378,7 +384,7 @@ class HomePage {
     }
 
     _openSettings() {
-        if (this._logoutPrompt || !this._accountCurrent()) return;
+        if (this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
         this._navigate('settings', this.getSettingsReturn());
     }
 
@@ -701,123 +707,38 @@ class HomePage {
         );
     }
 
-    showLogoutFailure() {
+    _focusLogout() {
         const button = this._els.btnLogout;
-        if (!button) return;
-        const language = document.documentElement?.lang || 'en';
-        const message = accountText('signOutFailed', language);
-        button.querySelector('.action-btn__text').textContent = message;
-        button.setAttribute('aria-label', message);
-        button.focus();
+        this._setFocus(4, this._rows[4]?.indexOf(button));
+        button?.focus();
     }
 
-    _logoutReview() {
-        return signOutReview(accountScope(), document.documentElement?.lang || 'en');
-    }
-
-    _logoutWarning(review = this._logoutReview()) {
-        return review?.message;
-    }
-
-    _handleLogout() {
-        if (this._logoutPrompt || !this._accountCurrent()) return;
-        let review = this._logoutReview();
-        const warning = this._logoutWarning(review);
-        const language = document.documentElement?.lang || 'en';
-        if (!warning) return this.showLogoutFailure();
-        const overlay = document.createElement('div');
-        overlay.className = 'resume-alert-overlay';
-        const panel = document.createElement('div');
-        panel.className = 'resume-alert home-signout';
-        if (language.startsWith('ar')) panel.dir = 'rtl';
-        panel.setAttribute('role', 'alertdialog');
-        panel.setAttribute('aria-modal', 'true');
-        panel.setAttribute('aria-labelledby', 'logout-title');
-        panel.setAttribute('aria-describedby', 'logout-warning');
-        const title = document.createElement('h2');
-        title.id = 'logout-title';
-        title.className = 'resume-alert__title';
-        title.textContent = accountText('signOut', language);
-        const text = document.createElement('p');
-        text.id = 'logout-warning';
-        text.className = 'resume-alert__text';
-        text.textContent = warning;
-        const cancel = document.createElement('button');
-        cancel.type = 'button';
-        cancel.textContent = accountText('cancel', language);
-        cancel.className = 'resume-alert__btn';
-        const confirm = document.createElement('button');
-        confirm.type = 'button';
-        confirm.textContent = accountText('signOut', language);
-        confirm.className = 'resume-alert__btn';
-        cancel.addEventListener('click', () => this.closeLogoutConfirmation());
-        confirm.addEventListener('click', () => {
-            if (this._logoutPrompt?.confirm !== confirm) return;
-            if (!this._accountCurrent()) return this.closeLogoutConfirmation();
-            const latest = this._logoutReview();
-            const updated = this._logoutWarning(latest);
-            if (!updated) {
-                this.closeLogoutConfirmation();
-                return this.showLogoutFailure();
-            }
-            if (updated !== text.textContent || latest?.minute !== review?.minute) {
-                review = latest;
-                text.textContent = updated;
-                this._focusLogoutButton(cancel);
-                return;
-            }
-            this.closeLogoutConfirmation(false);
-            this._container.dispatchEvent(new CustomEvent(EVENTS.HOME_LOGOUT, {
-                detail: { expectedDeadlineMinute: latest?.minute }, bubbles: true,
-            }));
+    async _handleLogout() {
+        if (this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
+        const language = document.documentElement.lang || 'en';
+        const t = key => accountText(key, language);
+        const invoker = this._els.btnLogout;
+        const options = signOutPickerOptions({
+            invoker, t, reviewSignOut: () => signOutReview(accountScope(), language),
+            signOut: minute => this._accountCurrent() && this._signOut?.(minute),
         });
-        const actions = document.createElement('div');
-        actions.className = 'resume-alert__buttons';
-        actions.append(cancel, confirm);
-        panel.append(title, text, actions);
-        overlay.append(panel);
-        const background = this._container.querySelector?.('.home-page');
-        if (background) background.inert = true;
-        const containFocus = event => {
-            if (!panel.contains(event.target)) this._focusLogoutButton(cancel);
-        };
-        this._logoutPrompt = { overlay, cancel, confirm, background, containFocus };
-        this._container.append(overlay);
-        document.addEventListener?.('focusin', containFocus);
-        this._focusLogoutButton(cancel);
-    }
-
-    closeLogoutConfirmation(restoreFocus = true) {
-        if (!this._logoutPrompt) return false;
-        const { overlay, background, containFocus } = this._logoutPrompt;
-        document.removeEventListener?.('focusin', containFocus);
-        overlay.remove();
-        if (background) background.inert = false;
-        this._logoutPrompt = null;
-        if (restoreFocus) this._els.btnLogout?.focus();
-        return true;
-    }
-
-    _focusLogoutButton(button) {
-        const { cancel, confirm } = this._logoutPrompt;
-        cancel.classList.toggle('focused', button === cancel);
-        confirm.classList.toggle('focused', button === confirm);
-        button.focus();
-    }
-
-    _handleLogoutKey(event, action) {
-        const { cancel, confirm } = this._logoutPrompt;
-        event.preventDefault();
-        event.stopPropagation();
-        if (action === RemoteActions.BACK) this.closeLogoutConfirmation();
-        else if (action === RemoteActions.LEFT || action === RemoteActions.RIGHT) {
-            const rtl = document.documentElement?.lang?.startsWith('ar');
-            this._focusLogoutButton((action === RemoteActions.RIGHT) !== !!rtl ? confirm : cancel);
+        if (options) {
+            this.signOutPicker = new SettingPicker({ translate: t });
+            try {
+                await this.signOutPicker.open(this._container, {
+                    ...options, background: this._container.querySelector('.home-page'),
+                    direction: language.startsWith('ar') ? 'rtl' : undefined,
+                    onClose: () => this._focusLogout(),
+                });
+                return;
+            } catch {
+                this.signOutPicker.destroy();
+            }
         }
-        else if (event.key === 'Tab') this._focusLogoutButton(document.activeElement === cancel ? confirm : cancel);
-        else if (action === RemoteActions.OK && !event.repeat) {
-            (document.activeElement === confirm ? confirm : cancel).click();
-        }
+        const message = t('signOutFailed');
+        invoker.querySelector('.action-btn__text').textContent = message;
+        invoker.setAttribute('aria-label', message);
+        this._focusLogout();
     }
 
     _openRecentItem(itemId) {

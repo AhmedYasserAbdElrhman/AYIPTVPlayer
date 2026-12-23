@@ -12,6 +12,8 @@ const text = {
     cleanupPending: ['Sign-out cleanup is pending. Check device storage and try again.', 'تنظيف بيانات تسجيل الخروج معلّق. تحقّق من مساحة التخزين ثم حاول مجددًا.'],
     signOutFailed: ['Could not sign out. Check device storage and the TV clock, then try again.', 'تعذّر تسجيل الخروج. تحقّق من مساحة التخزين وساعة التلفزيون، ثم حاول مجددًا.'],
     cancel: ['Cancel', 'إلغاء'],
+    saving: ['Signing out…', 'جارٍ تسجيل الخروج…'],
+    reviewResetValues: ['Review reset values. Use Up or Down to scroll.', 'راجع القيم قبل إعادة الضبط. استخدم الزر لأعلى أو لأسفل للتمرير.'],
     library: ['Saved appearances', 'المظاهر المحفوظة'],
     libraryHelp: ['Preview and copy a saved appearance to your account.', 'عاين مظهرًا محفوظًا وانسخه إلى حسابك.'],
     offerDetail: ['Saved appearances are available on this TV. Preview one and copy it to your account?', 'تتوفر مظاهر محفوظة على هذا التلفزيون. هل تريد معاينة أحدها ونسخه إلى حسابك؟'],
@@ -62,5 +64,23 @@ export function signOutReview(scope, language = 'en') {
     return {
         minute: Math.floor(deadline / 60_000),
         message: accountText('signOutWarning', language).replace('{date}', date),
+    };
+}
+
+export function signOutPickerOptions({ reviewSignOut, signOut, t, invoker }) {
+    let review = reviewSignOut();
+    if (!review) return null;
+    return {
+        title: t('signOut'), detail: review.message, invoker, confirmLabel: t('signOut'),
+        confirm: async () => {
+            const latest = reviewSignOut();
+            if (!latest) return { ok: false, message: t('signOutFailed') };
+            if (latest.minute !== review.minute || latest.message !== review.message) {
+                review = latest;
+                return { ok: false, reviewDetail: review.message };
+            }
+            const result = await signOut(latest.minute);
+            return result ? { ok: true } : { ok: false, message: t('signOutFailed') };
+        },
     };
 }

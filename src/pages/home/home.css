@@ -672,29 +672,3 @@
     background: rgba(255, 184, 77, 0.85);
     color: #12121a;
 }
-
-.home-signout {
-    width: min(calc(860px * var(--text-scale, 1)), 86vw);
-    max-width: 86vw;
-    max-height: 90vh;
-    overflow-y: auto;
-    background: var(--bg-card);
-    backdrop-filter: none;
-    animation: none;
-}
-
-.home-signout .resume-alert__text {
-    margin: 16px 0 24px;
-    font-size: calc(24px * var(--text-scale, 1));
-    line-height: 1.45;
-}
-
-.home-signout .resume-alert__btn {
-    min-height: calc(80px * var(--text-scale, 1));
-    border-color: var(--appearance-outline, #83859c);
-}
-
-.home-signout .resume-alert__btn:focus {
-    outline: var(--focus-width, 3px) solid var(--border-focus);
-    outline-offset: 3px;
-}

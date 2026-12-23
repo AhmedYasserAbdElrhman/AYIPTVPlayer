@@ -301,6 +301,13 @@ body {
     --appearance-button-end: #714000;
 }
 
+.settings-appearance-sample[data-scoped-appearance] {
+    --weight-400: 400;
+    --weight-500: 500;
+    --weight-600: 600;
+    --weight-700: 700;
+}
+
 :root[data-appearance-weight="stronger"],
 .settings-appearance-sample[data-appearance-weight="stronger"] {
     --weight-400: 500;

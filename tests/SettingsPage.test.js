@@ -405,3 +405,28 @@ test('playback shows one seek-pair picker and commits both allowed values under 
     assert.equal(page.rowButtons.length, 4);
     page.destroy();
 });
+
+test('a long reset summary is reachable and scrollable from default Cancel with the remote', async t => {
+    const { doc, element, key } = fixture(t);
+    WebOSBackHandler.pushPageState('settings');
+    const picker = new SettingPicker({ translate: value => value });
+    await picker.open(element(), {
+        title: 'Reset preferences', detail: 'Long reset summary',
+        scrollDetailLabel: 'Review reset values', confirm: () => ({ ok: true }),
+    });
+    picker.detail.clientHeight = 400;
+    picker.detail.scrollHeight = 1100;
+    picker.detail.scrollTop = 0;
+    assert.equal(doc.activeElement, picker.cancel);
+    key('ArrowUp');
+    assert.equal(doc.activeElement, picker.detail);
+    key('ArrowDown');
+    assert.ok(picker.detail.scrollTop > 0);
+    assert.equal(doc.activeElement, picker.detail);
+    picker.detail.scrollTop = 700;
+    key('ArrowDown');
+    assert.equal(doc.activeElement, picker.cancel);
+    key('ArrowRight');
+    assert.equal(doc.activeElement, picker.keep);
+    picker.destroy();
+});
