@@ -390,3 +390,95 @@ test('scoped sleep checkpoint preserves the deadline and suppresses expired cold
     assert.equal(takePlayback(), null);
     assert.equal(takePlayback(), null);
 });
+
+async function sleepRecoveryFixture(t) {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: SleepTimer } = await import('../src/services/SleepTimer.js');
+    const { entry, store } = fixture(t);
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind({ ownerId: 'owner-a', styleId: 'style-a', sourceId: 'source-a', generation: 1 }, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+
+    function player() {
+        const page = new PlayerPage();
+        page._recordHistory({ contentId: entry.contentId, contentType: entry.contentType, url: entry.url });
+        const video = { ended: false, currentTime: 120, duration: 120 };
+        Object.assign(page._player._els, { video });
+        page._player._currentInfo = { url: entry.url };
+        t.mock.method(page._player, 'isActive', () => !!page._player._currentInfo);
+        t.mock.method(page._player, 'pause', () => true);
+        t.mock.method(page._player, '_syncPlayState', () => {});
+        t.mock.method(page._player, '_showOverlay', () => {});
+        t.mock.method(page._player, '_renderSleep', () => {});
+        const stop = t.mock.method(page._player, 'stop', () => { page._player._currentInfo = null; });
+        page._player._accountCurrent = () => page.isAccountCurrent();
+        page._player._sleep = new SleepTimer({ change: () => {}, expire: () => page._player._expireSleep() });
+        page._player._sleep.start('end', false);
+        return { page, video, stop };
+    }
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    return { store, scope, player };
+}
+
+test('hide before the queued ended event never stages an already-ended VOD item', async t => {
+    const { player } = await sleepRecoveryFixture(t);
+    const { page, video, stop } = player();
+    video.ended = true;
+    document.hidden = true;
+    page.onBackground();
+    assert.ok(!savePlayback(page));
+    page._player._handleEnded();
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(takePlayback(), null);
+});
+
+test('an end event delivered after hide removes the same viewing session recovery marker', async t => {
+    const { player, store } = await sleepRecoveryFixture(t);
+    const { page, video, stop } = player();
+    document.hidden = true;
+    page.onBackground();
+    assert.equal(savePlayback(page), true);
+    assert.ok(store.has('iptv_suspended_playback.owner-a'));
+    video.ended = true;
+    page._player._handleEnded();
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(takePlayback(), null);
+});
+
+test('late sleep expiry from another owner leaves the current recovery marker intact', async t => {
+    const { player, scope, store } = await sleepRecoveryFixture(t);
+    const old = player();
+    document.hidden = true;
+    old.page.onBackground();
+    assert.equal(savePlayback(old.page), true);
+    scope.bind({ ownerId: 'owner-b', styleId: 'style-b', sourceId: 'source-b', generation: 2 }, () => true);
+    const active = player();
+    assert.equal(savePlayback(active.page), true);
+    const key = 'iptv_suspended_playback.owner-b';
+    const marker = store.get(key);
+    old.video.ended = true;
+    old.page._player._handleEnded();
+    assert.equal(store.get(key), marker);
+    assert.equal(takePlayback().streamInfo.sleepCheckpoint.value, 'end');
+});
+
+test('late expiry cannot remove an identical marker staged by a replacement player', async t => {
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const { player, store } = await sleepRecoveryFixture(t);
+    const old = player();
+    const active = player();
+    document.hidden = true;
+    assert.equal(savePlayback(old.page), true);
+    const key = 'iptv_suspended_playback.owner-a';
+    const marker = store.get(key);
+    assert.equal(savePlayback(active.page), true);
+    assert.equal(store.get(key), marker);
+    old.video.ended = true;
+    old.page._player._handleEnded();
+    assert.equal(store.get(key), marker);
+    assert.equal(takePlayback().streamInfo.sleepCheckpoint.value, 'end');
+});

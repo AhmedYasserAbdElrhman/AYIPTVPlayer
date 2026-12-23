@@ -11,6 +11,7 @@ import WatchHistoryService from './WatchHistoryService.js';
 // Only used when webOS discards the hidden page. A normal return clears it.
 const KEY = 'iptv_suspended_playback';
 const MAX_AGE = 30 * 60 * 1000;
+const armedMarkers = new WeakMap();
 
 function access() {
     const scope = accountScope();
@@ -41,7 +42,22 @@ function cleanNavigation(state) {
 export function clearPlayback() {
     try {
         const slot = access();
-        if (slot?.current()) slot.storage.removeItem(slot.key);
+        if (slot?.current()) {
+            slot.storage.removeItem(slot.key);
+            armedMarkers.delete(slot.session);
+        }
+    } catch { /* Storage may be unavailable. */ }
+}
+
+/** A late sleep event may remove only the marker written by its current producer. */
+export function discardSleepRecovery(page) {
+    if (!accountScope() || page.isAccountCurrent() !== true) return;
+    try {
+        const slot = access();
+        const marker = armedMarkers.get(slot?.session);
+        if (marker?.page !== page || slot.storage.getItem(slot.key) !== marker.value || !slot.current()) return;
+        slot.storage.removeItem(slot.key);
+        armedMarkers.delete(slot.session);
     } catch { /* Storage may be unavailable. */ }
 }
 
@@ -113,7 +129,9 @@ function stagePlayback(page, fromDetails, listPage, listState) {
         state.reference = state.replay ? entry.reference : actualReference;
     }
     if (!current()) return false;
-    storage.setItem(key, JSON.stringify(state));
+    const value = JSON.stringify(state);
+    storage.setItem(key, value);
+    if (state.sleep && state.sleep.value !== 'off') armedMarkers.set(session, { page, value });
     return true;
 }
 
@@ -128,6 +146,7 @@ export function takePlayback() {
         if (!current()) return null;
         storage.removeItem(key);
         if (storage.getItem(key) != null) return null;
+        armedMarkers.delete(session);
         const state = JSON.parse(value);
         if (session && Object.keys(session).some(field => session[field] !== state.binding?.[field])) return null;
         const age = Date.now() - state.savedAt;

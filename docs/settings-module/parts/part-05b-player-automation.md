@@ -47,3 +47,15 @@ node --test tests/{PlayerAutomation,PlayerPage,LiveTVRecovery,VideoPlayer,QuickS
 node --test tests/*.test.js
 git --no-optional-locks diff --check
 ```
+
+### Visibility and cold recovery re-review checkpoint
+
+Re-review of `07fb8469183f0aaedc43658897e82d5ee8006443` reproduced a queued native end crossing suspension. Player checks the current media's ended state before suspending, staging recovery or resuming. If the ended event follows a successful stage, sleep expiry removes only the unchanged marker from the same session and producer. An in-memory association identifies that producer until the marker is consumed or cleared. Account switching and a replacement player's marker remain protected, including identical serialized replacement data.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** The failing tests covered an already-ended video before staging, a queued end after staging, and an identical marker superseded by a replacement player. The cross-owner control confirms an old owner's late expiry leaves the current owner's marker intact. The corrected focused run passed 141/141 and the full suite passed 380/380, with zero failures, skips or cancellations. The last checkpoint is green focused and full Node verification and source whitespace. Next action is independent re-review and isolated package builds.
+
+```sh
+node --test tests/{PlaybackRecovery,PlayerPage,VideoPlayer,PlayerAutomation}.test.js
+node --test tests/*.test.js
+git --no-optional-locks diff --check
+```

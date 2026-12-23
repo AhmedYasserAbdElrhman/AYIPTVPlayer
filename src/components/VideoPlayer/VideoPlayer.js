@@ -943,9 +943,7 @@ class VideoPlayer {
         this._syncPlayState(false);
         this._showOverlay();
         const info = this._currentInfo;
-        const video = this._els.video;
-        const actual = this.isActive() && !this._isLive && video.ended === true &&
-            !this._terminalFailure && !this._retryOnOK && !video.error && this._hasCurrentMediaSource();
+        const actual = this.hasEndedVod();
         if (actual && this._endedInfo === info) return;
         const delivery = this._endDelivery = {};
         if (actual) {
@@ -959,9 +957,14 @@ class VideoPlayer {
         });
     }
 
+    hasEndedVod() {
+        const video = this._els.video;
+        return this.isActive() && !this._isLive && video?.ended === true &&
+            !this._terminalFailure && !this._retryOnOK && !video.error && this._hasCurrentMediaSource();
+    }
+
     canAdvanceEpisode() {
-        return this.isActive() && !this._isLive && this._endedInfo === this._currentInfo &&
-            this._els.video.ended === true && !this._els.video.error && !this._terminalFailure && !this._retryOnOK &&
+        return this.hasEndedVod() && this._endedInfo === this._currentInfo &&
             !document.hidden && this._accountCurrent?.() !== false && this.checkSleep();
     }
 

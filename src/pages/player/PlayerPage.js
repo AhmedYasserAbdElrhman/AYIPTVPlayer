@@ -6,6 +6,7 @@ import Settings from '../../config/settings.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import LiveService from '../../api/LiveService.js';
+import { discardSleepRecovery } from '../../services/PlaybackRecovery.js';
 import { capturePlaybackReference } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
@@ -203,7 +204,7 @@ class PlayerPage {
         if (this._isDestroyed) return;
         this._cancelNext();
         this._cancelResume();
-        if (!this._player.checkSleep()) return;
+        if (!this._player.checkSleep(this._player.hasEndedVod())) return;
         this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
         this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
@@ -213,7 +214,7 @@ class PlayerPage {
     }
 
     onForeground() {
-        if (this._isDestroyed || !this._player.checkSleep()) return;
+        if (this._isDestroyed || !this._player.checkSleep(this._player.hasEndedVod())) return;
         if (this._suspendedLiveTune) {
             const { info, autoOnce } = this._suspendedLiveTune;
             this._suspendedLiveTune = null;
@@ -241,6 +242,7 @@ class PlayerPage {
     getSleepCheckpoint() { return this._player.getSleepCheckpoint(); }
 
     _stopForSleep() {
+        discardSleepRecovery(this);
         this._cancelNext();
         this._cancelResume();
         this._pendingLiveTune = null;
@@ -254,6 +256,7 @@ class PlayerPage {
     getRecoveryState() {
         const entry = this._historyEntry;
         if (!this._accountCurrent() || !entry || !this._player.isActive()) return null;
+        if (this.getSleepCheckpoint()?.value === 'end' && this._player.hasEndedVod()) return null;
         return {
             historyId: entry.id,
             progressKey: this._progressKey,
