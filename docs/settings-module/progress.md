@@ -12,7 +12,7 @@ Foundation work through T11a is implemented and locally integrated according to 
 | 00 baseline | `8b75d245c7b955e6860a9b38a4f6b008085cef13` |
 | 01 core | `06ba04d2d2f12d15f11fde2158b8877aab60bf6e` |
 | 06 account isolation | `6955309af97f871bb23031fe0e29b7a8aef20969` |
-| 11a retention | `9056e61c9c9557d0fa157a007d7a2d24c26338c3` |
+| 11a retention | `dd75a9805897b23c969b70fdd313d2e16c846b17` |
 
 ## Parts
 
