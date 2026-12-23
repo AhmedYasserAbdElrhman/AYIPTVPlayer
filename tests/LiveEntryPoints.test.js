@@ -85,3 +85,57 @@ test('an explicit conflict requires Auto consent and keeps the original preferen
     assert.equal(play.mock.calls[0].arguments[0].liveOutput.reason, 'auto-once');
     assert.equal(saved['live.output'], 'ts');
 });
+
+test('activating a denied channel repeatedly never consents to Auto', t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.output': 'ts' } }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    page._viewStreams = channels;
+    t.mock.method(page, '_focusTo', () => {});
+    t.mock.method(WatchHistoryService, 'add', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    page._activateChannel(channels[0]);
+    page._activateChannel(channels[0]);
+    assert.equal(load.mock.callCount(), 0);
+    page._useAutoOnce();
+    assert.equal(load.mock.callCount(), 1);
+});
+
+test('Auto consent on blocked CH preserves fullscreen from the original tune intent', t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.output': 'ts', 'live.openMode': 'mini' } }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    page._viewStreams = channels;
+    page._playingId = 10;
+    page._isFS = true;
+    t.mock.method(page, '_focusTo', () => {});
+    t.mock.method(WatchHistoryService, 'add', () => {});
+    t.mock.method(page, '_goBack', () => { page._isFS = false; });
+    const fullscreen = t.mock.method(page, '_goFullscreen', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    page._switchChannel(1);
+    assert.equal(load.mock.callCount(), 0);
+    page._useAutoOnce();
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(fullscreen.mock.callCount(), 1);
+});
+
+test('playback catalogue bypasses warm Home data and reuses an active fetch', async t => {
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    LiveService.clearCache();
+    t.after(() => LiveService.clearCache());
+    let resolve;
+    const request = t.mock.method(client, 'execute', async () => channels);
+    assert.deepEqual(await LiveService.getStreams(), channels);
+    request.mock.mockImplementation(() => new Promise(fulfill => { resolve = fulfill; }));
+    const first = LiveService.getPlaybackStreams();
+    const second = LiveService.getPlaybackStreams();
+    resolve([{ ...channels[1], is_locked: 1 }]);
+    assert.deepEqual(await first, await second);
+    assert.equal((await first)[0].is_locked, 1);
+    assert.equal(request.mock.callCount(), 2);
+});

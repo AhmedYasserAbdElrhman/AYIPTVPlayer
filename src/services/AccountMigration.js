@@ -1,4 +1,4 @@
-import { capturePlaybackReference, isMediaId, isMediaExtension } from './PlaybackReference.js';
+import { capturePlaybackReference, matchesPlaybackReference, isMediaId, isMediaExtension } from './PlaybackReference.js';
 
 const KEYS = Object.freeze({
     history: 'iptv_watch_history',
@@ -57,14 +57,28 @@ const isObject = value => value && typeof value === 'object' && !Array.isArray(v
 
 export function scopedHistoryEntry(entry, session, connection) {
     const reference = capturePlaybackReference(entry, session, connection);
-    if (!reference) return null;
+    return reference ? sanitizeHistoryEntry(entry, reference) : null;
+}
+
+/** Rehydrate a stored account reference without constructing a playback URL. */
+export function readScopedHistoryEntry(entry, session) {
+    if (!entry || !matchesPlaybackReference(entry.reference, entry, session)) return null;
+    return sanitizeHistoryEntry(entry, entry.reference);
+}
+
+function sanitizeHistoryEntry(entry, reference) {
     return {
         id: entry.contentType === 'episode' ? 'series:' + reference.seriesId : reference.type + ':' + reference.mediaId,
         contentId: reference.mediaId, contentType: reference.type,
         name: safeText(entry.name), meta: safeText(entry.meta),
         seriesId: reference.seriesId, seriesName: safeText(entry.seriesName), season: reference.season,
         episodeIdx: Number.isSafeInteger(entry.episodeIdx) && entry.episodeIdx >= 0 ? entry.episodeIdx : null,
-        lastWatchedAt: number(entry.lastWatchedAt), addedAt: number(entry.addedAt), reference,
+        lastWatchedAt: number(entry.lastWatchedAt), addedAt: number(entry.addedAt),
+        reference: {
+            ownerId: reference.ownerId, sourceId: reference.sourceId, type: reference.type,
+            mediaId: reference.mediaId, extension: reference.extension,
+            ...(reference.type === 'episode' && { seriesId: reference.seriesId, season: reference.season }),
+        },
     };
 }
 

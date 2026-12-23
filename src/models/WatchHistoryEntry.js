@@ -70,13 +70,13 @@ class WatchHistoryEntry {
     }
 
     /**
-     * Returns the key used for PlaybackProgressService.
-     * Per-episode for series (so each episode tracks independently),
-     * same as ID for movies/live.
+     * Resolve the saved VOD reference or the legacy playback URL.
+     * Scoped Live admissions resolve the current channel from the catalogue.
      */
     getPlaybackUrl() {
         const scope = accountScope();
         if (!scope) return this.url;
+        if (this.contentType === 'live') return null;
         return resolvePlaybackReference(this.reference, this, scope.capture(), Settings);
     }
 

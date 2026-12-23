@@ -133,6 +133,7 @@ class LiveTVPage {
     destroy() {
         this._destroyed = true;
         document.removeEventListener('keydown', this._keyHandler);
+        this._unwatchBack?.();
         if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
         clearInterval(this._clockTimer);
         clearTimeout(this._searchTid);
@@ -205,8 +206,9 @@ class LiveTVPage {
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const canTune = stream && (!reference || this._matchesRecoveryStream(reference, stream));
-        const loaded = canTune && this._play(stream, false);
-        this._focusTo(this._autoCandidate ? 7 : s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
+        const loaded = canTune && this._play(stream, false, false, s.fullscreen === true);
+        if (this._liveSession && s.playingId && !canTune) this._setOutputInfo({ reason: 'channel-unavailable' }, null);
+        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
         if (loaded && s.fullscreen) this._goFullscreen();
     }
 
@@ -261,6 +263,7 @@ class LiveTVPage {
 
     _bind() {
         document.addEventListener('keydown', this._keyHandler);
+        this._watchBack();
 
         this._el.back.addEventListener('click', () => this._goBack());
 
@@ -273,16 +276,13 @@ class LiveTVPage {
         this._el.infoFs.addEventListener('click', () => this._goFullscreen());
 
         // Player events — back from fullscreen
-        this._el.playerMount.addEventListener('player:back', () => {
-            if (this._isFS) {
-                history.back();
-            } else {
-                this._stop();
-            }
+        this._el.playerMount.addEventListener('player:back', e => {
+            if (this._isFS) this._goBack(e.detail?.input);
+            else this._stop();
         });
         this._el.playerMount.addEventListener('player:error', e => {
             if (e.detail?.retryable) return; // Keep the existing OK prompt and channel selection.
-            if (this._isFS) history.back();
+            if (this._isFS) this._goBack();
             this._stop();
         });
 
@@ -342,7 +342,7 @@ class LiveTVPage {
         try {
             const [cats, streams] = await Promise.all([
                 LiveService.getCategories(),
-                LiveService.getStreams(),
+                this._liveSession ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
             ]);
             if (this._destroyed || !this._accountCurrent()) return;
 
@@ -656,10 +656,12 @@ class LiveTVPage {
 
     _activateChannel(stream) {
         if (!stream) return;
-        if (this._autoCandidate?.stream === stream) this._useAutoOnce();
-        else if (String(stream.stream_id) === String(this._playingId)) this._goFullscreen();
-        else if (this._play(stream) && this._liveSession &&
-            this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen') this._goFullscreen();
+        if (String(stream.stream_id) === String(this._playingId)) {
+            this._goFullscreen();
+        } else {
+            const fullscreen = this._liveSession && this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen';
+            if (this._play(stream, true, false, fullscreen) && fullscreen) this._goFullscreen();
+        }
     }
 
     _setOutputInfo(decision, candidate) {
@@ -679,10 +681,10 @@ class LiveTVPage {
         if (!candidate) return;
         const loaded = this._play(candidate.stream, candidate.record, true);
         if (this._region === 7) this._focusTo(4, this._chIdx);
-        if (loaded && this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen') this._goFullscreen();
+        if (loaded && candidate.fullscreen) this._goFullscreen();
     }
 
-    _play(stream, record = true, autoOnce = false) {
+    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
         if (!this.isAccountCurrent()) return false;
         let output;
         if (this._liveSession) {
@@ -692,9 +694,8 @@ class LiveTVPage {
                 output: snapshot.saved?.['live.output'], autoOnce,
             });
             if (!output.url) {
-                this._setOutputInfo(output, output.autoAvailable ? { stream, record } : null);
+                this._setOutputInfo(output, output.autoAvailable ? { stream, record, fullscreen } : null);
                 if (this._isFS) this._goBack();
-                else if (this._autoCandidate) this._focusTo(7, 0);
                 return false;
             }
             const { format, reason } = output;
@@ -781,13 +782,35 @@ class LiveTVPage {
         if (!history.state?.fullscreen) {
             WebOSBackHandler.pushPageState(LiveTVPage.PAGE_ID, { fullscreen: true });
         }
+        this._watchBack();
+    }
+
+    _watchBack() {
+        if (!this._liveSession) return;
+        this._unwatchBack?.();
+        this._unwatchBack = WebOSBackHandler.watchPage(() => {
+            if (this._isFS) return false;
+            if (this._inputActive) {
+                this._closeInput(this._region === 1);
+                return true;
+            }
+            if (this._autoCandidate) {
+                this._setOutputInfo(null, null);
+                this._focusTo(4, this._chIdx);
+                return true;
+            }
+            if (!this._player.isActive()) return false;
+            this._stop();
+            return true;
+        });
     }
 
     _exitFullscreen() {
         this._player.cancelPendingRetry();
         this._isFS = false;
         if (this._player.isActive()) this._player.enterMini();
-        this._focusTo(this._autoCandidate ? 7 : this._region, this._region === 4 ? this._chIdx : this._catIdx);
+        this._focusTo(this._region, this._region === 4 ? this._chIdx : this._catIdx);
+        this._watchBack();
         document.addEventListener('keydown', this._keyHandler);
     }
 
@@ -795,8 +818,8 @@ class LiveTVPage {
      * Called by main.js when a back-navigation lands on this same page
      * (e.g. popping a fullscreen history entry).
      */
-    onHistoryBack() {
-        if (this._isFS) {
+    onHistoryBack(state) {
+        if (this._isFS && !state?.fullscreen) {
             this._exitFullscreen();
         }
     }
@@ -808,6 +831,16 @@ class LiveTVPage {
 
         const action = mapRemoteEvent(e);
         if (!action) return;
+        if (this._liveSession && action === RemoteActions.BACK) {
+            e.preventDefault();
+            e.stopPropagation();
+            this._goBack(e);
+            return;
+        }
+        if (this._liveSession && e.repeat && action === RemoteActions.OK) {
+            e.preventDefault();
+            return;
+        }
 
         // Keyboard is open — let typing pass
         if (this._inputActive) {
@@ -1068,9 +1101,9 @@ class LiveTVPage {
         });
     }
 
-    _goBack() {
-        // Use WebOS back handler — proper history stack
-        window.history.back();
+    _goBack(event) {
+        if (this._liveSession) WebOSBackHandler.requestBack(event);
+        else window.history.back();
     }
 }
 

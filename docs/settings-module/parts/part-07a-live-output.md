@@ -44,3 +44,18 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified checkpoint is green focused and full Node suites and a clean whitespace check. The next action is independent review of the reported baseline-to-candidate SHA, especially channel access checks, fullscreen and Info Back interactions, and recovery with changed output. The Orchestrator should then run isolated default and opted-in builds on that SHA. Physical HLS and direct MPEG-TS acceptance remains pending authorized device testing.
+
+### Independent review correction checkpoint
+
+Independent review of `684ad0ad2d225e89854f9cd5e094f3667b4ab345` found issues in consent, Back, terminal playback, fullscreen intent and admission. Nine focused regressions reproduced the defects.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| Repeated activation implicitly accepted Auto | A denied channel stays denied when its card is activated again. The dedicated Auto control requires a fresh input. Standalone failure focuses Back and offers Auto through a separate action. |
+| Native Back could traverse twice | The active scoped Live list, fullscreen and standalone views register with the existing History handler. The originating key reaches the handler. Paired pop-first, key-first and late-pop fixtures cover embedded preview and standalone exit. |
+| Info dismissal could leave an automatic reconnect queued | Info key and History dismissal invalidate the pending timer. The fixture delivers an already queued callback and verifies zero additional native loads. |
+| Terminal playback could restart | Decoder failure blocks manual OK, pointer Play, later autoplay and same-source foreground recovery. Error 4 displays a load failure without diagnosing the format. |
+| A blocked CH or recovery tune lost fullscreen intent | Explicit Auto retains the attempted presentation. Removed or mismatched restored channels leave the list focused with a reason. |
+| Warm Home data and recorded extensions could enter Live admission | Scoped Live list entry and standalone opening refresh the catalogue and share any in-flight list fetch. Current catalogue data drives admission. Scoped history and recovery carry validated identities without rebuilding their recorded Live URLs. |
+
+The last checkpoint is green `node --test` verification. The focused suites above passed 126/126 and the full suite passed 297/297, with zero skips or cancellations. The whitespace and sensitive-pattern checks passed. The next action is re-review of the reported correction SHA, followed by both isolated package builds. Physical LG and direct MPEG-TS evidence remain pending.

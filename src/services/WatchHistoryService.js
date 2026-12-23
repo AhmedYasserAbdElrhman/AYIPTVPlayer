@@ -10,8 +10,7 @@
 
 import Settings from '../config/settings.js';
 import { accountScope } from './AccountScope.js';
-import { scopedHistoryEntry } from './AccountMigration.js';
-import { resolvePlaybackReference } from './PlaybackReference.js';
+import { readScopedHistoryEntry, scopedHistoryEntry } from './AccountMigration.js';
 import { readCollection, writeCollection } from './ScopedAccountData.js';
 import WatchHistoryEntry from '../models/WatchHistoryEntry.js';
 import PlaybackProgressService from './PlaybackProgressService.js';
@@ -160,9 +159,7 @@ class WatchHistoryService {
             const session = scope.capture();
             const entries = readCollection('history', [], forWrite ? null : []);
             if (!entries) return null;
-            const verified = entries.map(entry => entry && scopedHistoryEntry({
-                ...entry, url: resolvePlaybackReference(entry.reference, entry, session, Settings),
-            }, session, Settings));
+            const verified = entries.map(entry => readScopedHistoryEntry(entry, session));
             if (forWrite && verified.some(entry => !entry)) return null;
             return this._entries(verified.filter(Boolean));
         }

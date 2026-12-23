@@ -197,12 +197,13 @@ class WebOSBackHandler {
                 this._matchesState(this._editorKey.state, previous);
             this._editorKey = null;
             if (!pending && !keyDismissedEditor) this._unpairedPopUntil = now + NATIVE_PAIR_MS;
-            if (keyDismissedEditor || editor.dismissEditing?.()) {
+            const retained = keyDismissedEditor || editor.dismissEditing?.();
+            if (pending?.fallback) {
+                this._latePop = { origin: previous, destination: retained ? previous : state, expires: now + NATIVE_PAIR_MS };
+            }
+            if (retained) {
                 this._pushState(previous);
                 return;
-            }
-            if (pending?.fallback) {
-                this._latePop = { origin: previous, destination: state, expires: now + NATIVE_PAIR_MS };
             }
         }
 

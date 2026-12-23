@@ -93,11 +93,15 @@ function stagePlayback(page, fromDetails, listPage, listState) {
 
     if (session) {
         const entry = WatchHistoryService.getById(state.historyId);
-        const historyUrl = entry?.getPlaybackUrl();
-        if (!historyUrl || (!state.replay &&
-            (entry.contentType === 'live'
-                ? !matchesPlaybackReference(actualReference, entry, session)
-                : resolvePlaybackReference(actualReference, entry, session, Settings) !== historyUrl))) return false;
+        if (!entry) return false;
+        if (entry.contentType === 'live') {
+            if (!matchesPlaybackReference(entry.reference, entry, session) ||
+                !matchesPlaybackReference(actualReference, entry, session)) return false;
+        } else {
+            const historyUrl = entry.getPlaybackUrl();
+            if (!historyUrl || (!state.replay &&
+                resolvePlaybackReference(actualReference, entry, session, Settings) !== historyUrl)) return false;
+        }
         state.binding = session;
         state.reference = state.replay ? entry.reference : actualReference;
     }
@@ -128,14 +132,16 @@ export function takePlayback() {
         if (!ext) return null;
         const episode = entry.contentType === 'episode';
         const live = entry.contentType === 'live';
-        const url = session ? entry.getPlaybackUrl() : live ? LiveService.getStreamUrl(entry.contentId, ext)
-            : episode ? SeriesService.getEpisodeUrl(entry.contentId, ext)
-                : VodService.getStreamUrl(entry.contentId, ext);
-        // The stored entry must belong to the current account and the exact episode.
-        if (!url || (session
-            ? live ? !matchesPlaybackReference(state.reference, entry, session)
-                : resolvePlaybackReference(state.reference, entry, session, Settings) !== url
-            : url !== entry.url)) return null;
+        let url;
+        if (session && live) {
+            if (!matchesPlaybackReference(state.reference, entry, session)) return null;
+        } else {
+            url = session ? entry.getPlaybackUrl() : live ? LiveService.getStreamUrl(entry.contentId, ext)
+                : episode ? SeriesService.getEpisodeUrl(entry.contentId, ext) : VodService.getStreamUrl(entry.contentId, ext);
+            if (!url || (session
+                ? resolvePlaybackReference(state.reference, entry, session, Settings) !== url
+                : url !== entry.url)) return null;
+        }
         if (state.liveState) {
             if (!live || String(state.liveState.playingId) !== String(entry.contentId)) return null;
             return session ? { liveState: cleanNavigation(state.liveState), liveReference: state.reference }

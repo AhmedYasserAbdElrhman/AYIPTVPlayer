@@ -331,3 +331,27 @@ test('scoped Live recovery accepts a verified channel reference across output ch
     assert.equal(savePlayback(page), false);
     assert.equal(takePlayback(), null);
 });
+
+test('scoped Live history and recovery never derive the recorded URL before tune admission', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: Router } = await import('../src/api/router.js');
+    const { capturePlaybackReference } = await import('../src/services/PlaybackReference.js');
+    const { entry } = fixture(t, 'live');
+    WatchHistoryService.getById.mock.restore();
+    const binding = { ownerId: 'owner', styleId: 'style', sourceId: 'source', generation: 1 };
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind(binding, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    WatchHistoryService.add(entry);
+    const reference = capturePlaybackReference(entry, binding, Settings);
+    const build = t.mock.method(Router, 'stream');
+    const page = {
+        constructor: { PAGE_ID: 'player' }, isAccountCurrent: () => true,
+        getRecoveryState: () => ({ historyId: entry.id, progressKey: entry.id, currentTime: 0, reference }),
+    };
+    assert.equal(WatchHistoryService.getById(entry.id).url, '');
+    assert.equal(savePlayback(page), true);
+    assert.equal(takePlayback().streamInfo.url, undefined);
+    assert.equal(build.mock.callCount(), 0);
+});

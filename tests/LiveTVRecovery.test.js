@@ -51,3 +51,17 @@ test('suspending while the replacement catalogue loads keeps the pending live se
     page.onBackground();
     assert.deepEqual(page.getState(), state);
 });
+
+test('a removed restored channel leaves the list safe with a localized reason', t => {
+    globalThis.localStorage = { getItem: () => null };
+    t.after(() => { delete globalThis.localStorage; });
+    const page = fixture(t, [10, 20]);
+    page._liveSession = () => ({});
+    const status = t.mock.method(page, '_setOutputInfo', () => {});
+    page._restoreState = { activeCat: '4', region: 4, focusedId: 20, playingId: 30, fullscreen: true };
+    page._applyRestoredState();
+    assert.equal(page._playingId, null);
+    assert.equal(page._isFS, false);
+    assert.equal(page._viewStreams[page._chIdx].stream_id, 20);
+    assert.deepEqual(status.mock.calls[0].arguments, [{ reason: 'channel-unavailable' }, null]);
+});

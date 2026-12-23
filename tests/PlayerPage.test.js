@@ -30,10 +30,10 @@ class Element extends EventTarget {
     remove() { this.parentNode.child = null; this.parentNode = null; }
     setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
-    send(type, data = {}) { this.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data)); }
+    send(type, data = {}) { return this.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data)); }
 }
 
-async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false, values, navigation } = {}) {
+async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false, values, navigation, backPage = 'details' } = {}) {
     const timers = new Map();
     const back = t.mock.fn();
     const document = Object.assign(new Element(), { hidden, createElement: () => new Element() });
@@ -52,7 +52,7 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     Object.assign(globalThis, globals);
     if (navigation) {
         navigation.install();
-        navigation.pushPageState('details');
+        navigation.pushPageState(backPage);
         navigation.pushPageState('player');
     }
     const pop = () => window.send('popstate', { state: entries[--entry] });
@@ -88,7 +88,9 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     const seek = t.mock.method(page._player, 'seekTo');
     const load = t.mock.method(video, 'load');
     const play = t.mock.method(video, 'play');
-    const key = key => document.send('keydown', { key });
+    const key = key => {
+        if (window.send('keydown', { key })) document.send('keydown', { key });
+    };
     const runTimer = ms => {
         const fn = [...timers.keys()].find(fn => timers.get(fn) === ms);
         assert.ok(fn, 'Expected a timer of ' + ms + 'ms');
@@ -963,4 +965,120 @@ test('confirmed playback retires a recovery target that remains inside a seekabl
     page.onBackground();
     assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 21, 90]);
     assert.equal(page.getRecoveryState().currentTime, 21);
+});
+
+test('decoder failure cannot be restarted by focused Play or a foreground OK', async t => {
+    const { page, video, key, play } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: {},
+    });
+    video.error = { code: 3 };
+    video.send('error');
+    key('Enter');
+    page.onBackground();
+    page.onForeground();
+    key('Enter');
+    assert.equal(play.mock.callCount(), 1);
+});
+
+for (const order of ['key-first', 'pop-first', 'late-pop']) {
+    test('paired standalone Live Back preserves Home in ' + order + ' order', async t => {
+        t.mock.method(Date, 'now', () => 10_000);
+        const { key, runTimer, back, pop, history } = await mount(t, {
+            stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler, backPage: 'home',
+        });
+        if (order === 'pop-first') {
+            pop();
+            key('Back');
+            assert.equal(back.mock.callCount(), 0);
+        } else {
+            key('Back');
+            assert.equal(back.mock.callCount(), 0);
+            if (order === 'late-pop') runTimer(100);
+            pop();
+            if (order === 'late-pop') pop();
+        }
+        assert.equal(history.state.page, 'home');
+    });
+}
+
+test('Info History Back cancels retry and ignores an already queued callback', async t => {
+    const { page, video, pop, timers, play, history } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler,
+    });
+    assert.equal(page._player.openStreamInformation(), true);
+    video.error = { code: 2 };
+    video.send('error');
+    const queued = [...timers.entries()].find(([, delay]) => delay === 2000)?.[0];
+    assert.ok(queued);
+    pop();
+    assert.equal(history.state.page, 'player');
+    assert.equal(timers.has(queued), false);
+    queued();
+    assert.equal(play.mock.callCount(), 1);
+});
+
+for (const order of ['key-first', 'pop-first', 'late-pop']) {
+    test('paired embedded Live Back preserves the same preview in ' + order + ' order', async t => {
+        t.mock.method(Date, 'now', () => 10_000);
+        const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+        const { page, root, video, key, runTimer, back, pop, history, timers, load } = await mount(t, {
+            stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler, backPage: 'home',
+        });
+        root.removeEventListener('player:back', page._backHandler);
+        const live = new LiveTVPage(undefined, page._reader, () => ({}));
+        live._player = page._player;
+        live._player.enterMini();
+        live._container = new Element();
+        live._cache();
+        live._el.playerMount = root;
+        live._el.chList.querySelectorAll = () => [];
+        live._playingId = 7;
+        live._region = 4;
+        t.mock.method(live, '_focusTo', () => {});
+        WebOSBackHandler.pushPageState('livetv');
+        live._bind();
+        live._goFullscreen();
+        document.addEventListener('webos:back', event => {
+            if (event.detail.state?.page === 'livetv') live.onHistoryBack(event.detail.state);
+        });
+        video.error = { code: 2 };
+        video.send('error');
+        const queued = [...timers.entries()].find(([, delay]) => delay === 2000)?.[0];
+        assert.ok(queued);
+        if (order === 'pop-first') {
+            pop();
+            key('Back');
+            assert.equal(back.mock.callCount(), 0);
+        } else {
+            key('Back');
+            assert.equal(back.mock.callCount(), 0);
+            if (order === 'late-pop') runTimer(100);
+            pop();
+            if (order === 'late-pop') pop();
+        }
+        assert.equal(history.state.page, 'livetv');
+        assert.equal(history.state.fullscreen, undefined);
+        assert.equal(live._isFS, false);
+        assert.equal(live._player.isActive(), true);
+        assert.equal(live._playingId, 7);
+        assert.equal(timers.has(queued), false);
+        queued();
+        assert.equal(load.mock.callCount(), 1);
+        live.destroy();
+    });
+}
+
+test('decoder failure reported while hidden remains terminal after foreground and pointer Play', async t => {
+    const { page, video, node, play } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: {},
+    });
+    document.hidden = true;
+    page.onBackground();
+    video.error = { code: 3 };
+    video.send('error');
+    assert.doesNotMatch(node('error-text').textContent, /OK to retry/i);
+    document.hidden = false;
+    page.onForeground();
+    node('play-btn').send('click');
+    assert.equal(play.mock.callCount(), 1);
 });

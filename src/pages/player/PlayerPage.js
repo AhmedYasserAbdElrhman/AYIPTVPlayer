@@ -61,7 +61,7 @@ class PlayerPage {
         this._resumeLive = false;
         this._pendingPrompt = null;
         this._rootEl = null;
-        this._backHandler = () => this._goBack();
+        this._backHandler = e => this._goBack(e.detail?.input);
         this._channelUpHandler = () => this._prevEpisode();
         this._channelDownHandler = () => this._nextEpisode();
         this._interruptionHandler = () => {
@@ -104,6 +104,12 @@ class PlayerPage {
             return;
         }
         this._rootEl = root;
+        if (streamInfo?.contentType === 'live' && this._reader && this._navigation) {
+            this._unwatchBack = this._navigation.watchPage(() => {
+                this._player.cancelPendingRetry();
+                return false;
+            });
+        }
 
         // Store episode list for next/prev navigation
         if (streamInfo?.contentType === 'episode' || streamInfo?.episodes?.length) {
@@ -143,6 +149,7 @@ class PlayerPage {
 
     destroy() {
         this._isDestroyed = true;
+        this._unwatchBack?.();
         this._clearLiveStatus();
         this._cancelResume(true);
         this._stopProgressTracking();
@@ -235,7 +242,7 @@ class PlayerPage {
         const session = this._liveSession();
         if (session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0) {
             try {
-                channel = (await LiveService.getStreams()).find(stream => String(stream?.stream_id) === String(id));
+                channel = (await LiveService.getPlaybackStreams()).find(stream => String(stream?.stream_id) === String(id));
             } catch { /* An unavailable catalogue cannot authorize a new tune. */ }
         }
         if (!this.isAccountCurrent() || this._liveSession() !== session) return;
@@ -283,14 +290,14 @@ class PlayerPage {
             panel.append(auto);
         }
         this._rootEl.append(panel);
-        (auto || back).focus();
+        back.focus();
         this._liveStatusKey = event => {
             const action = mapRemoteEvent(event);
-            if (action === RemoteActions.BACK) {
-                if (this._navigation) this._navigation.requestBack(event);
-                else this._goBack();
+            if (action === RemoteActions.BACK) this._goBack(event);
+            else if (action === RemoteActions.OK && !event.repeat) {
+                const focused = document.activeElement;
+                if (focused === back || focused === auto) focused?.click();
             }
-            else if (action === RemoteActions.OK && !event.repeat) document.activeElement?.click();
             else if (auto && [RemoteActions.UP, RemoteActions.DOWN, RemoteActions.LEFT, RemoteActions.RIGHT].includes(action)) {
                 (document.activeElement === auto ? back : auto).focus();
             } else return;
@@ -482,8 +489,9 @@ class PlayerPage {
 
     // ─── Navigation ─────────────────────────────────────────
 
-    _goBack() {
-        window.history.back();
+    _goBack(event) {
+        if (this._unwatchBack) this._navigation.requestBack(event);
+        else window.history.back();
     }
 }
 

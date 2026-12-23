@@ -35,19 +35,28 @@ class LiveService {
      * Fetches all live streams, optionally filtered by category.
      * @param {number|string} [categoryId]
      * @param {boolean} [forceRefresh=false]
+     * @param {boolean} [fresh=false] Bypass completed data while sharing pending requests.
      * @returns {Promise<Array>}
      */
-    async getStreams(categoryId = null, forceRefresh = false) {
+    async getStreams(categoryId = null, forceRefresh = false, fresh = false) {
         const cacheKey = categoryId
             ? `live_streams_cat_${categoryId}`
             : 'live_streams_all';
 
-        return fetchWithCache(this._cache, cacheKey, async () => {
+        const fetch = async () => {
             const data = await client.execute(Endpoint.liveStreams(categoryId), {
                 requestId: `live_streams_${categoryId || 'all'}`,
             });
             return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
+        };
+        const ttl = categoryId ? undefined : Infinity;
+        if (fresh) return this._cache.load(cacheKey, fetch, forceRefresh, ttl);
+        return fetchWithCache(this._cache, cacheKey, fetch, { forceRefresh, ttl });
+    }
+
+    /** Fetch current channel admission data, sharing an in-flight catalogue request. */
+    getPlaybackStreams() {
+        return this.getStreams(null, false, true);
     }
 
     /**
@@ -67,7 +76,7 @@ class LiveService {
     resolvePlayback(stream, { session, current, output, autoOnce = false }) {
         if (!current() || !session || session.userInfo?.isExpired?.() ||
             !isMediaId(stream?.stream_id) || Number(stream.stream_id) <= 0 ||
-            stream.locked === true || Number(stream.is_locked) === 1) {
+            Number(stream.locked) === 1 || Number(stream.is_locked) === 1) {
             return { reason: 'channel-unavailable' };
         }
         const decision = selectLiveOutput({
