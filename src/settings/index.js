@@ -15,3 +15,7 @@ export { validSession } from './application/ports.js';
 export function createSettings({ catalog = createCatalog(), ...options }) {
     return createPreferences({ catalog, ...options });
 }
+
+export { RETENTION_MS, retentionDeadline } from './domain/retentionPolicy.js';
+export { createAccountRetention } from './application/AccountRetention.js';
+export { createAppearanceLibrary } from './application/AppearanceLibrary.js';

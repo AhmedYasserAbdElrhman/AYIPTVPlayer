@@ -21,6 +21,10 @@ export function clearLegacyAccountData(getStorage) {
     return complete;
 }
 
+export function hasUnretiredLegacyAccountData(storage) {
+    return Object.values(KEYS).some(key => storage.getItem(key) !== null);
+}
+
 export const accountDataKey = ownerId => `iptv_account_data.${ownerId}`;
 export const accountUpgradeKey = ownerId => `iptv_account_upgrade.${ownerId}`;
 

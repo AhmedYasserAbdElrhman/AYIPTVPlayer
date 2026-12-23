@@ -9,7 +9,7 @@ import Settings from '../config/settings.js';
 import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard } from '../services/AccountScope.js';
-import { clearLegacyAccountData } from '../services/AccountMigration.js';
+import { clearLegacyAccountData, hasUnretiredLegacyAccountData } from '../services/AccountMigration.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
 /**
@@ -34,7 +34,7 @@ class XtreamAuth {
      */
     async login(host, port, username, password, useSSL = false, signal) {
         if (signal?.aborted) throw new Error('Sign-in superseded');
-        if (!this.retryLegacyLogout()) throw new Error('Pending sign-out cleanup');
+        if (!this.prepareAccountAccess()) throw new Error('Pending sign-out cleanup');
         const server = { host: host.replace(/\/+$/, ''), port, useSSL };
         return this._authenticate({ server, credentials: { username, password } }, false, signal);
     }
@@ -66,12 +66,15 @@ class XtreamAuth {
         authResponse.userInfo.password = '';
         authResponse.userInfo.message = '';
 
+        // The verification response, including provider identity, must precede expiry and matching.
+        if (scope?.retention && !this.prepareAccountAccess()) throw new Error('Pending sign-out cleanup');
         let binding = null;
+        let admission = null;
         let legacy = null;
         let durable = null;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
-            && (!scope || scope.isEligible(binding));
+            && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
         if (scope) {
             if (!persisted() || (restoring && !initialState)) throw new Error('Cannot verify saved account');
@@ -92,6 +95,7 @@ class XtreamAuth {
                 throw new Error('Cannot verify account activation');
             }
             binding = Object.freeze({ ...identity, activationId, generation: restoring && saved ? prior : prior + 1 });
+            admission = scope.admit(binding);
             requireEligible();
             // Only verified restoration of the previous saved context can claim legacy data.
             // Other paths resume existing owner journals but have no proof to start a migration.
@@ -101,6 +105,10 @@ class XtreamAuth {
                 session: binding, connection, current: mayPublish, legacyVerified,
             });
             requireEligible();
+            // Ambiguous shared records require separate ownership proof before this mode can activate.
+            if (scope.retention && hasUnretiredLegacyAccountData(scope.storage)) {
+                throw new Error('Unresolved local account data');
+            }
             durable = () => {
                 const latest = SettingsStorage.readProtectedState();
                 return !!latest && JSON.stringify(latest) === JSON.stringify(expectedState);
@@ -109,12 +117,17 @@ class XtreamAuth {
         }
 
         const bridge = scope && createSettingsBridge({
-            ...scope.settingsOptions, session: binding, storage: scope.storage,
+            ...scope.settingsOptions, session: binding, storage: scope.storage, retention: scope.retention,
             isCurrent: candidate => candidate.ownerId === binding.ownerId && candidate.styleId === binding.styleId
                 && candidate.generation === binding.generation && scope.isCurrent(binding),
         });
         const publish = confirmedState => {
             if (scope && !restoring) expectedState = confirmedState;
+            if (admission && !admission.activate()) {
+                this._retireSession();
+                Settings.forgetConnection();
+                throw new Error('Cannot finalize account activation');
+            }
             this._connectionGeneration++;
             this._session = authResponse;
             if (scope) {
@@ -132,7 +145,13 @@ class XtreamAuth {
         ensureCurrent();
 
         if (bridge) {
-            await bridge.initialize({ legacyUI: legacy });
+            const initialized = await bridge.initialize({ legacyUI: legacy });
+            ensureCurrent();
+            if (scope.retention && (!initialized.ok || initialized.effectStatus !== 'applied')) {
+                this._retireSession();
+                Settings.forgetConnection();
+                throw new Error('Cannot load account preferences');
+            }
             if (!scope.isCurrent(binding)) throw new Error('Account session no longer current');
         }
         ensureCurrent();
@@ -209,9 +228,34 @@ class XtreamAuth {
         this._invalidateCaches();
     }
 
+    prepareAccountAccess() {
+        try {
+            const retention = accountScope()?.retention;
+            if (!retention && SettingsStorage.scopedModeRequired()) {
+                Settings.forgetConnection();
+                return false;
+            }
+            return this.retryLegacyLogout() && (!retention || retention.recover().ok);
+        } catch { return false; }
+    }
+
     logout({ clearCredentials = false } = {}) {
         ++this._request;
-        if (!clearCredentials || accountScope()) {
+        const scope = accountScope();
+        if (clearCredentials && scope?.retention) {
+            const session = scope.capture();
+            if (!session) return false;
+            try {
+                if (hasUnretiredLegacyAccountData(scope.storage)) return false;
+            } catch { return false; }
+            const started = scope.retention.begin(session);
+            if (!started.ok && scope.isCurrent(session)) return false;
+            // Once the intent is durable, all old guards fail, even on credential-removal denial.
+            Settings.forgetConnection();
+            this._retireSession();
+            return started.ok && scope.retention.recover().ok;
+        }
+        if (!clearCredentials || scope) {
             if (clearCredentials && !Settings.reset()) return false;
             this._retireSession();
             return true;
@@ -242,7 +286,7 @@ class XtreamAuth {
         try {
             // Settings.init() already loaded this account. Re-saving it would
             // start two more encryption jobs while Home is being mounted.
-            if (signal?.aborted || !this.retryLegacyLogout() || !Settings.validate().valid) return null;
+            if (signal?.aborted || !this.prepareAccountAccess() || !Settings.validate().valid) return null;
             return await this._authenticate(Settings.export(true), true, signal);
         } catch (error) {
             if (!signal?.aborted) console.warn('[XtreamAuth] Failed to restore session');

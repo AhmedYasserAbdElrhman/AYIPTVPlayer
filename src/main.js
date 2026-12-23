@@ -16,6 +16,7 @@ import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import Settings from './config/settings.js';
+import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
@@ -78,7 +79,9 @@ class App {
 
         const session = await this._splash.run();
         this._applyAppearance();
+        this._maintainRetention();
         document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) this._maintainRetention();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
                 this._currentPage?.onBackground?.();
@@ -107,6 +110,21 @@ class App {
         if (session) {
             EpisodeCheckTask.run().catch(() => {});
         }
+    }
+
+    _maintainRetention() {
+        clearTimeout(this._retentionTimer);
+        const scope = accountScope();
+        if (!scope?.retention) return;
+        const result = scope.retention.recover();
+        scope.bridge?.appearanceLibrary?.currentPreview();
+        const deadline = scope.retention.nextDeadline();
+        const retry = !result.ok || result.pendingPurge;
+        if (deadline === null && !retry) return;
+        const remaining = deadline === null ? Infinity : Math.max(0, deadline - scope.clock());
+        this._retentionTimer = setTimeout(
+            () => this._maintainRetention(), Math.min(remaining, retry ? 60_000 : 2_147_483_647),
+        );
     }
 
     _applyAppearance() {
@@ -184,6 +202,21 @@ class App {
         await this._currentPage.mount(this._container, streamInfo);
     }
 
+    async _signOut() {
+        if (!XtreamAuth.isAuthenticated()) return;
+        this._currentPage?.onBackground?.();
+        const complete = XtreamAuth.logout({ clearCredentials: true });
+        if (!complete && XtreamAuth.isAuthenticated()) {
+            this._currentPage?.showLogoutFailure?.();
+            return;
+        }
+        this._maintainRetention();
+        this._applyAppearance();
+        history.replaceState({ page: PAGES.LOGIN }, '');
+        await this._showLogin(true);
+        if (!complete) this._currentPage?.showCleanupPending?.();
+    }
+
     // ─── Global events ───────────────────────────────────────────
 
     _bindGlobalEvents() {
@@ -191,24 +224,11 @@ class App {
             const { session } = e.detail;
             if (!session || session !== XtreamAuth.getSession()) return;
             this._applyAppearance();
+            this._maintainRetention();
             await this._showHome(session);
         });
 
-        this._container.addEventListener(EVENTS.HOME_LOGOUT, () => {
-            if (!XtreamAuth.isAuthenticated()) return;
-            if (accountScope()) {
-                this._currentPage?.onBackground?.();
-                clearPlayback();
-            }
-            const complete = XtreamAuth.logout({ clearCredentials: true });
-            if (!complete && XtreamAuth.isAuthenticated()) {
-                this._currentPage?.showLogoutFailure?.();
-                return;
-            }
-            this._applyAppearance();
-            history.replaceState({ page: PAGES.LOGIN }, '');
-            this._showLogin(true);
-        });
+        this._container.addEventListener(EVENTS.HOME_LOGOUT, () => this._signOut());
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
@@ -251,6 +271,10 @@ class App {
         // Handle WebOS back button via History API popstate
         document.addEventListener(EVENTS.WEBOS_BACK, async (e) => {
             const state = e.detail.state;
+            if (this._currentPage?.closeLogoutConfirmation?.()) {
+                WebOSBackHandler.pushPageState(PAGES.HOME);
+                return;
+            }
 
             // Auth guard: if not authenticated, any back navigation goes to login.
             // This prevents old history entries from showing authenticated pages
@@ -412,14 +436,13 @@ class App {
     }
 }
 
-// Wait for DOM to be ready before initializing
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-        const app = new App();
-        app.init();
-    });
-} else {
-    // DOM already ready
-    const app = new App();
+// Keep the combined storage and lifecycle mode gated until approved for activation.
+const RETENTION_ENABLED = false;
+function start() {
+    const scope = RETENTION_ENABLED ? createRetainedAccountScope() : null;
+    const app = new App(scope);
     app.init();
 }
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+else start();

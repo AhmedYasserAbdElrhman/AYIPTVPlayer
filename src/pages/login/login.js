@@ -49,8 +49,8 @@ class LoginPage {
 
         this._cacheDom();
         this._bindEvents();
-        if (XtreamAuth.hasPendingLegacyLogout()) {
-            this._showStatus(this._getErrorMessage(new Error('Pending sign-out cleanup')), 'error');
+        if (!XtreamAuth.prepareAccountAccess()) {
+            this.showCleanupPending();
         } else this._loadSavedCredentials();
         this._setFocus(0);
     }
@@ -342,6 +342,10 @@ class LoginPage {
     _setLoading(loading) {
         this._isLoading = loading;
         this._els.button.classList.toggle('login-btn--loading', loading);
+    }
+
+    showCleanupPending() {
+        if (this._els.status) this._showStatus(this._getErrorMessage(new Error('Pending sign-out cleanup')), 'error');
     }
 
     _showStatus(message, type) {

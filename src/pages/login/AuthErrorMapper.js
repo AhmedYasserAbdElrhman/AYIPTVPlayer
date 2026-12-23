@@ -32,6 +32,11 @@ export function getAuthErrorMessage(error) {
         return 'Sign-out cleanup is pending. Check device storage and try again.';
     }
 
+    if (['Unresolved local account data', 'Cannot load account preferences', 'Account activation unavailable',
+        'Cannot verify account ownership'].includes(msg)) {
+        return 'Local account data is unavailable. Check device storage and try again.';
+    }
+
     if (msg === 'Cannot save verified connection') {
         return 'Cannot save this connection. Check device storage.';
     }

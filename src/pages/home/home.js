@@ -1,3 +1,4 @@
+import { retentionDeadline } from '../../settings/index.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -89,6 +90,7 @@ class HomePage {
     }
 
     destroy() {
+        this.closeLogoutConfirmation(false);
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
         document.removeEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
@@ -197,6 +199,10 @@ class HomePage {
 
     _onKeyDown(e) {
         const action = mapRemoteEvent(e);
+        if (this._logoutPrompt) {
+            this._handleLogoutKey(e, action);
+            return;
+        }
         if (this._settingsFocus) {
             e.preventDefault();
             e.stopPropagation();
@@ -723,10 +729,94 @@ class HomePage {
         button.setAttribute('aria-label', 'Logout failed. Check device storage and try again.');
     }
 
+    _logoutWarning() {
+        const scope = accountScope();
+        if (!scope?.retention) return 'Sign out and remove this account’s local app data from this TV?';
+        const deadline = retentionDeadline(scope.clock());
+        if (deadline === null) return null;
+        const display = new Date(deadline).toLocaleString([], {
+            year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        });
+        return 'Your login details will be removed now. Sign back in before ' + display +
+            ' to restore your appearance, favorites, history and progress. After 14 days the app deletes your local data when it is running. ' +
+            'Other users can copy your appearance during this period. Their completed copies remain theirs.';
+    }
+
     _handleLogout() {
-        this._container.dispatchEvent(
-            new CustomEvent(EVENTS.HOME_LOGOUT, { bubbles: true })
-        );
+        if (this._logoutPrompt || !this._accountCurrent()) return;
+        const warning = this._logoutWarning();
+        if (!warning) return this.showLogoutFailure();
+        const overlay = document.createElement('div');
+        overlay.className = 'resume-alert-overlay';
+        const panel = document.createElement('div');
+        panel.className = 'resume-alert';
+        panel.setAttribute('role', 'alertdialog');
+        panel.setAttribute('aria-modal', 'true');
+        panel.setAttribute('aria-labelledby', 'logout-warning');
+        const text = document.createElement('p');
+        text.id = 'logout-warning';
+        text.className = 'resume-alert__text';
+        text.textContent = warning;
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Cancel';
+        cancel.className = 'resume-alert__btn';
+        const confirm = document.createElement('button');
+        confirm.type = 'button';
+        confirm.textContent = 'Sign out';
+        confirm.className = 'resume-alert__btn';
+        cancel.addEventListener('click', () => this.closeLogoutConfirmation());
+        confirm.addEventListener('click', () => {
+            if (!this._accountCurrent()) return this.closeLogoutConfirmation();
+            const updated = this._logoutWarning();
+            if (!updated) {
+                this.closeLogoutConfirmation();
+                return this.showLogoutFailure();
+            }
+            if (updated !== text.textContent) {
+                text.textContent = updated;
+                this._focusLogoutButton(cancel);
+                return;
+            }
+            this.closeLogoutConfirmation(false);
+            this._container.dispatchEvent(new CustomEvent(EVENTS.HOME_LOGOUT, { bubbles: true }));
+        });
+        const actions = document.createElement('div');
+        actions.className = 'resume-alert__buttons';
+        actions.append(cancel, confirm);
+        panel.append(text, actions);
+        overlay.append(panel);
+        this._logoutPrompt = { overlay, cancel, confirm };
+        this._container.append(overlay);
+        this._focusLogoutButton(cancel);
+    }
+
+    closeLogoutConfirmation(restoreFocus = true) {
+        if (!this._logoutPrompt) return false;
+        this._logoutPrompt.overlay.remove();
+        this._logoutPrompt = null;
+        if (restoreFocus) this._els.btnLogout?.focus();
+        return true;
+    }
+
+    _focusLogoutButton(button) {
+        const { cancel, confirm } = this._logoutPrompt;
+        cancel.classList.toggle('focused', button === cancel);
+        confirm.classList.toggle('focused', button === confirm);
+        button.focus();
+    }
+
+    _handleLogoutKey(event, action) {
+        const { cancel, confirm } = this._logoutPrompt;
+        event.preventDefault();
+        event.stopPropagation();
+        if (action === RemoteActions.BACK) this.closeLogoutConfirmation();
+        else if (action === RemoteActions.LEFT) this._focusLogoutButton(cancel);
+        else if (action === RemoteActions.RIGHT) this._focusLogoutButton(confirm);
+        else if (event.key === 'Tab') this._focusLogoutButton(document.activeElement === cancel ? confirm : cancel);
+        else if (action === RemoteActions.OK && !event.repeat) {
+            (document.activeElement === confirm ? confirm : cancel).click();
+        }
     }
 
     _openRecentItem(itemId) {

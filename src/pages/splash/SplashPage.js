@@ -65,7 +65,7 @@ class SplashPage {
         this._restoreAttempt?.abort();
         const attempt = this._restoreAttempt = new AbortController();
         try {
-            if (!XtreamAuth.retryLegacyLogout()) return null;
+            if (!XtreamAuth.prepareAccountAccess()) return null;
             await Settings.init();
             if (attempt.signal.aborted || !this._hasSavedCredentials()) return null;
 

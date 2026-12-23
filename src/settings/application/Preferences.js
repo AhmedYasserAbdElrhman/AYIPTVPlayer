@@ -68,13 +68,13 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     }
 
     // Restrict repository outcomes even when an asynchronous adapter throws.
-    async function access(kind, values) {
+    async function access(kind, values, guard = current) {
         const address = Object.freeze({ ...identity, kind });
         const fallback = values ? 'write-failed' : 'read-failed';
         if (!current()) return failed('stale-session');
         try {
             const result = values
-                ? await repository.write(address, records[kind].revision, values, current)
+                ? await repository.write(address, records[kind].revision, values, () => current() && guard())
                 : await repository.read(address, current);
             if (!current()) return failed('stale-session');
             if (!result.ok) {
@@ -305,14 +305,22 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         }
     }
 
-    async function save(request, operation) {
+    async function save(request, operation, guard) {
         const { scope, section, values } = request;
         const error = check(request);
         if (error) return error;
         const before = records[scope];
-        const next = { ...before.values };
+        const next = { ...(operation === 'replace' ? values : before.values) };
         const changed = [];
-        if (operation === 'commit') {
+        if (operation === 'replace') {
+            if (!guard()) return failed('stale-source');
+            if (!catalog.valid(scope, next)) return failed('invalid-values');
+            for (const d of definitions) {
+                if (d.owner !== scope || next[d.id] === before.values[d.id]) continue;
+                if (!supported(d, next[d.id] ?? d.defaultValue)) return failed('unavailable');
+                changed.push(d.id);
+            }
+        } else if (operation === 'commit') {
             const invalid = validate(request);
             if (invalid) return invalid;
             for (const d of definitions) {
@@ -331,7 +339,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
             }
             if (!catalog.valid(scope, next)) return failed('invalid-values');
         }
-        const result = await access(scope, changed.length ? Object.freeze(next) : undefined);
+        const result = await access(scope, changed.length ? Object.freeze(next) : undefined, guard);
         if (!current()) return failed('stale-session');
         if (!result.ok || (!changed.length && result.revision !== before.revision)) {
             cancelPreview();
@@ -348,13 +356,13 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     }
 
     // Capture scalar changes now. Validate against the latest confirmed revision at execution.
-    function enqueue(request, operation) {
+    function enqueue(request, operation, guard) {
         if (!current()) return Promise.resolve(failed('stale-session'));
         if (!ready) return Promise.resolve(failed('not-ready'));
-        const input = capture(request, { commit: 'values', field: 'id', section: 'section' }[operation]);
+        const input = capture(request, { commit: 'values', replace: 'values', field: 'id', section: 'section' }[operation]);
         if (!input) return Promise.resolve(failed('invalid-values'));
         writing++;
-        const run = () => save(input, operation);
+        const run = () => save(input, operation, guard);
         const result = queue.then(run, run).finally(() => { writing--; });
         queue = result;
         return result;
@@ -373,6 +381,8 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         activatePending: () => retryEffects(true),
         resetPreference: request => enqueue(request, 'field'),
         commit: request => enqueue(request, 'commit'),
+        replaceAppearance: (expectedRevision, values, guard) =>
+            enqueue({ scope: 'appearance', expectedRevision, values }, 'replace', guard),
         resetSection: request => enqueue(request, 'section'),
         resetPreferences: request => enqueue(request, 'reset'),
     });

@@ -8,6 +8,7 @@
  * Legacy v1 (plain text) is auto-migrated on first load.
  */
 
+import { RETENTION_MODE } from '../integrations/settings/DataActions.js';
 import CryptoHelper from '../utils/CryptoHelper.js';
 
 const STORAGE_KEY = 'iptv_settings';
@@ -103,6 +104,27 @@ class SettingsStorage {
     static async save(data, current) {
         const commit = await this.prepareSave(data);
         if (!current || current()) commit();
+    }
+
+    static scopedModeRequired() {
+        return typeof localStorage !== 'undefined' && localStorage.getItem(RETENTION_MODE) !== null;
+    }
+
+    static removeScopedCredentials(owner, { expired = false } = {}) {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw === null) return true;
+        const data = JSON.parse(raw);
+        if (data?._version !== STORAGE_VERSION || typeof data.credentials !== 'string') return false;
+        const saved = data.accountSession;
+        if (!saved) return expired;
+        if (saved.ownerId !== owner.ownerId) {
+            return saved.styleId !== owner.styleId && saved.sourceId !== owner.sourceId;
+        }
+        if (saved.styleId !== owner.styleId || saved.sourceId !== owner.sourceId ||
+            (!expired && (saved.generation !== owner.generation || saved.activationId !== owner.activationId)) ||
+            localStorage.getItem(STORAGE_KEY) !== raw) return false;
+        this.clear();
+        return true;
     }
 
     static hasPendingLegacyLogout() {

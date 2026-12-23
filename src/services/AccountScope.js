@@ -1,4 +1,4 @@
-const DIRECTORY = 'iptv_account_directory';
+import { ACCOUNT_DIRECTORY as DIRECTORY } from '../integrations/settings/DataActions.js';
 const isOpaque = id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id);
 
 let configuredScope = null;
@@ -22,7 +22,7 @@ export function configureAccountScope(scope) {
 export class AccountScope {
     constructor({
         storage, protect, unprotect, issueId, migration, legacyPreferences, settingsOptions,
-        isEligible = () => true,
+        isEligible = () => true, retention = null, clock,
     }) {
         this.storage = storage;
         this.migration = migration;
@@ -32,6 +32,8 @@ export class AccountScope {
         this._unprotect = unprotect;
         this._issueId = issueId;
         this._isEligible = isEligible;
+        this.retention = retention;
+        this.clock = clock;
         this._active = null;
     }
 
@@ -105,8 +107,17 @@ export class AccountScope {
         return this.isCurrent(session) ? session : null;
     }
 
-    isEligible(session) {
+    admit(session) {
+        return this.retention?.admit(session);
+    }
+
+    isCandidateEligible(session) {
         try { return this._isEligible(session) === true; }
+        catch { return false; }
+    }
+
+    isEligible(session) {
+        try { return this.isCandidateEligible(session) && (!this.retention || this.retention.isEligible(session)); }
         catch { return false; }
     }
 

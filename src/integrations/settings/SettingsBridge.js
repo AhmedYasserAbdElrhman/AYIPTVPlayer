@@ -1,4 +1,4 @@
-import { createCatalog, createSettings } from '../../settings/index.js';
+import { createAppearanceLibrary, createCatalog, createSettings } from '../../settings/index.js';
 import { createCapabilities } from './Capabilities.js';
 import { createPreferencesStorage } from './PreferencesStorage.js';
 
@@ -7,12 +7,13 @@ import { createPreferencesStorage } from './PreferencesStorage.js';
  * Action handlers own their confirmations and must recheck current before late effects.
  */
 export function createSettingsBridge({
-    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {},
+    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention,
 }) {
+    const repository = createPreferencesStorage(storage, catalog);
+    const supports = createCapabilities(capabilities);
     const core = createSettings({
         session, isCurrent, catalog, apply,
-        supports: createCapabilities(capabilities),
-        repository: createPreferencesStorage(storage, catalog),
+        supports, repository,
     });
     const reader = Object.freeze({
         getSnapshot: core.getSnapshot, listSections: core.listSections, subscribe: core.subscribe,
@@ -24,6 +25,21 @@ export function createSettingsBridge({
     });
     const commands = new Map(Object.entries(actions));
     const current = () => reader.getSnapshot().ready;
+    const appearanceLibrary = retention && createAppearanceLibrary({
+        catalog, supports, isCurrent: current,
+        sources() {
+            retention.recover();
+            return retention.donors(session);
+        },
+        readSource: source => repository.read({ ...source, kind: 'appearance' }, current),
+        readRecipient() {
+            const snapshot = reader.getSnapshot();
+            return snapshot.ready && !snapshot.errors.appearance ? {
+                revision: snapshot.revisions.appearance, values: catalog.clean('appearance', snapshot.saved),
+            } : null;
+        },
+        replaceRecipient: core.replaceAppearance,
+    });
     async function runAction(id) {
         if (!current()) return { ok: false, error: 'stale-session' };
         const command = commands.get(id);
@@ -38,7 +54,11 @@ export function createSettingsBridge({
         return succeeded === true ? { ok: true } : { ok: false, error: 'action-failed' };
     }
     return Object.freeze({
-        initialize: core.initialize, reader, writer, runAction,
-        activatePending: core.activatePending, dispose: core.dispose,
+        initialize: core.initialize, reader, writer, runAction, appearanceLibrary,
+        activatePending: core.activatePending,
+        dispose() {
+            appearanceLibrary?.dispose();
+            core.dispose();
+        },
     });
 }

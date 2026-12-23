@@ -163,12 +163,17 @@ class Settings {
     reset() {
         ++this._saveRevision;
         try { SettingsStorage.clear(); } catch { return false; }
+        this.forgetConnection();
+        return true;
+    }
+
+    forgetConnection() {
+        ++this._saveRevision;
         this.accountSession = null;
         this.server = { host: '', port: '', useSSL: false };
         this.credentials = { username: '', password: '' };
         this.ui = { theme: 'dark', language: 'en', itemsPerPage: 20, autoplay: false };
         this._notify('reset', null);
-        return true;
     }
 
     /**
