@@ -2,7 +2,7 @@
 
 ## Status and provenance
 
-Prepared for independent review on 23 December 2026. Branch `codex/settings-part-03a-appearance` uses approved integration baseline `d15cd7093330c6190d0f78a78d874bc5156707ec`, which includes the corrected [Part 02 navigation](part-02-navigation.md) and [Part 11a retention and visual transfer](part-11a-retention.md). [Appearance cases and T3 plan](../../superpowers/plans/2026-12-21-player-settings.md#appearance)
+Corrected for independent re-review on 23 December 2026. Branch `codex/settings-part-03a-appearance` uses approved integration baseline `d15cd7093330c6190d0f78a78d874bc5156707ec`, which includes the corrected [Part 02 navigation](part-02-navigation.md) and [Part 11a retention and visual transfer](part-11a-retention.md). [Appearance cases and T3 plan](../../superpowers/plans/2026-12-21-player-settings.md#appearance)
 
 Routing — `appearance_author` gpt-6.2-sol medium, `appearance_review` gpt-6.2-sol high, usage unavailable, no escalation.
 
@@ -12,7 +12,7 @@ Routing — `appearance_author` gpt-6.2-sol medium, `appearance_review` gpt-6.2-
 | --- | --- |
 | A01 Background | Current dark and Black update scoped page, card, input and dialog surfaces. Video and letterboxing stay black. |
 | A02 Accent | Purple, Blue, Teal and Amber update headings, buttons, highlights and progress. Semantic colors stay independent. |
-| A03 High contrast | Off by default. The original verified migration preserves an explicitly saved false. On brightens secondary text and forces yellow focus. Off restores the saved focus palette. |
+| A03 High contrast | Off by default. The original verified migration preserves an explicitly saved false. On overrides the theme and accent with a high-contrast palette and yellow focus. Off restores the saved theme, accent and focus palette. |
 | A04 Focus | Theme, White, Cyan and Yellow plus Normal or Thick. Focus paints inside reserved dimensions or uses a shadow ring on video controls, with dark separation against video. |
 | A05 Family | System only. The bundle has no licensed bilingual face. The scoped stack uses native system and Arabic-capable fallback candidates. The single-choice control stays hidden. |
 | A06 Size | Standard, 115% or 130%. Larger sizes grow text, cards and rows while reducing catalogue columns from six to five or four. The sample contains a focused card, field and dialog and uses localized mixed-script copy. |
@@ -50,3 +50,16 @@ git --no-optional-locks diff --check
 ## Next agent
 
 Start by confirming the exact candidate SHA and its parent, then independently inspect its baseline diff and run the two focused/full Node commands above. The candidate SHA is reported separately after commit. Run both Vite modes in the Orchestrator's safe build workspace, verify CSS and template bundling and scoped-mode isolation, and exercise 1920 × 1080 with 130% Arabic/Latin text, wide help lines, Home with both content rows, poster grids, ResumeAlert and contrast rings over light/dark frames. T11b can reuse the existing appearance library and picker sample pattern. T3b owns motion, margins and density. The last author checkpoint is the passing focused and full test runs plus source whitespace check.
+
+### Independent review correction checkpoint
+
+The Orchestrator passed both isolated build modes for the initial candidate `b12253908e335f9776e536a3ba7297282f105a51`. Independent review identified four gaps. The new focused cases failed on that revision, with seven passes and four expected failures in the two appearance files.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| A02 · Progress could disappear over light video. | Scoped video progress uses an opaque dark track with light and dark edges. Automated endpoint checks verify at least 3:1 contrast for every accent against the track and for the relevant edges against white and black. |
+| A03 · High contrast overrode focus while retaining the selected theme and accent. | Scoped high contrast now takes precedence for the shared surface and accent tokens. Automated tests verify the overriding rules and that disabling High contrast reveals the saved theme, accent and focus. |
+| Appearance copy · Undo rejected a previously saved Light value. | The successful verified recipient replacement captures the exact prior validated values and exposes a private undo operation to the library. Undo checks the same owner and the copy revision at its durable write. Appearance capability checks still apply to ordinary copy and preference writes. The real bridge test verifies donor expiry, one successful undo, a later revision and a retired owner. |
+| Input and focus · Search and Details had fixed colors or width. | Catalogue search now uses the scoped input and text colors. Details title and plot use the selected focus thickness. Automated source checks verify both paths. |
+
+The corrected candidate passes 107/107 focused checks and 243/243 full checks, with zero skips or cancellations. The source and staged patch pass the whitespace check. The next exact action is independent re-review of the reported correction SHA, then isolated default and opt-in builds of that SHA. Browser rendering checks on white and black frames and physical LG checks remain pending for the correction.

@@ -310,14 +310,15 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         const error = check(request);
         if (error) return error;
         const before = records[scope];
-        const next = { ...(operation === 'replace' ? values : before.values) };
+        const replacing = operation === 'replace' || operation === 'undo-replace';
+        const next = { ...(replacing ? values : before.values) };
         const changed = [];
-        if (operation === 'replace') {
+        if (replacing) {
             if (!guard()) return failed('stale-source');
             if (!catalog.valid(scope, next)) return failed('invalid-values');
             for (const d of definitions) {
                 if (d.owner !== scope || next[d.id] === before.values[d.id]) continue;
-                if (!supported(d, next[d.id] ?? d.defaultValue)) return failed('unavailable');
+                if (operation === 'replace' && !supported(d, next[d.id] ?? d.defaultValue)) return failed('unavailable');
                 changed.push(d.id);
             }
         } else if (operation === 'commit') {
@@ -352,14 +353,23 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
             if (!current()) return failed('stale-session');
             publish(event);
         } else cancelPreview();
-        return Object.freeze({ ok: true, ...event, effectStatus });
+        const outcome = { ok: true, ...event, effectStatus };
+        if (operation === 'replace') {
+            // Only this successful copy can restore the exact validated record captured at its write.
+            outcome.undo = () => enqueue({
+                scope, expectedRevision: result.revision, values: before.values,
+            }, 'undo-replace', current);
+        }
+        return Object.freeze(outcome);
     }
 
     // Capture scalar changes now. Validate against the latest confirmed revision at execution.
     function enqueue(request, operation, guard) {
         if (!current()) return Promise.resolve(failed('stale-session'));
         if (!ready) return Promise.resolve(failed('not-ready'));
-        const input = capture(request, { commit: 'values', replace: 'values', field: 'id', section: 'section' }[operation]);
+        const input = capture(request, {
+            commit: 'values', replace: 'values', 'undo-replace': 'values', field: 'id', section: 'section',
+        }[operation]);
         if (!input) return Promise.resolve(failed('invalid-values'));
         writing++;
         const run = () => save(input, operation, guard);

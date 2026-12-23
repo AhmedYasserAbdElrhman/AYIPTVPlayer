@@ -24,8 +24,15 @@ function libraryFixture() {
         replaceRecipient: async (expectedRevision, values, guard) => {
             beforeWrite();
             if (!guard() || recipient.revision !== expectedRevision) return { ok: false, error: 'conflict' };
-            recipient = { revision: expectedRevision + 1, values: { ...values } };
-            return { ok: true, revision: recipient.revision };
+            const before = recipient;
+            const revision = expectedRevision + 1;
+            recipient = { revision, values: { ...values } };
+            const undo = async () => {
+                if (!recipientCurrent || recipient.revision !== revision) return { ok: false, error: 'conflict' };
+                recipient = { revision: revision + 1, values: before.values };
+                return { ok: true, revision: recipient.revision };
+            };
+            return { ok: true, revision, undo };
         },
     });
     return {
@@ -101,4 +108,59 @@ test('a shipped donor style copies all supported visual choices and filters gate
     assert.equal((await library.copy()).ok, true);
     donorAvailable = false;
     assert.deepEqual(copied, expected);
+});
+
+test('the real bridge can undo a copy over a once-supported value without reopening gated writes', async () => {
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const { appearanceCapabilities } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const recipient = { ownerId: 'appearance-recipient', styleId: 'appearance-recipient-style', generation: 1 };
+    const donor = { ownerId: 'appearance-donor-id', styleId: 'appearance-donor-style', generation: 2 };
+    const key = ({ styleId }) => 'iptv_appearance.' + styleId;
+    const recipientValues = { 'appearance.theme': 'light', 'text.size': 115 };
+    const stored = new Map([[key(recipient), JSON.stringify({
+        version: 1, revision: 1, ownerId: recipient.ownerId, styleId: recipient.styleId, values: recipientValues,
+    })], [key(donor), JSON.stringify({
+        version: 1, revision: 1, ownerId: donor.ownerId, styleId: donor.styleId,
+        values: { 'appearance.theme': 'black', 'appearance.accent': 'teal', 'locale.language': 'ar' },
+    })]]);
+    let current = true;
+    let eligible = true;
+    const bridge = createSettingsBridge({
+        session: recipient, isCurrent: () => current, capabilities: appearanceCapabilities,
+        storage: { getItem: name => stored.get(name) ?? null, setItem: (name, value) => stored.set(name, value) },
+        retention: { recover() {}, donors: () => eligible ? [donor] : [] },
+    });
+    assert.ok((await bridge.initialize()).ok);
+    const { appearanceLibrary: library, reader, writer } = bridge;
+    const copyStyle = async () => {
+        assert.ok(library.preview(library.list()[0].id).ok);
+        assert.ok((await library.copy()).ok);
+    };
+    await copyStyle();
+    assert.equal(reader.getSnapshot().effective['appearance.theme'], 'black');
+    assert.equal(reader.getSnapshot().saved['locale.language'], undefined);
+    assert.equal((await writer.commit({
+        scope: 'appearance', expectedRevision: 2, values: { 'appearance.theme': 'light' },
+    })).error, 'unavailable');
+    eligible = false;
+    assert.ok((await library.undo()).ok);
+    assert.equal((await library.undo()).error, 'undo-unavailable');
+    assert.deepEqual(reader.getSnapshot().saved, recipientValues);
+    assert.deepEqual(JSON.parse(stored.get(key(recipient))).values, recipientValues);
+    assert.equal(reader.getSnapshot().revisions.appearance, 3);
+    assert.equal(reader.getSnapshot().effective['appearance.theme'], 'dark');
+
+    eligible = true;
+    await copyStyle();
+    assert.ok((await writer.commit({
+        scope: 'appearance', expectedRevision: 4, values: { 'text.size': 130 },
+    })).ok);
+    assert.equal((await library.undo()).error, 'conflict');
+    assert.equal(reader.getSnapshot().saved['text.size'], 130);
+    await copyStyle();
+    current = false;
+    const before = stored.get(key(recipient));
+    assert.equal((await library.undo()).ok, false);
+    assert.equal(stored.get(key(recipient)), before);
+    bridge.dispose();
 });

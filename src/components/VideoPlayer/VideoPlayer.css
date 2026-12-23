@@ -114,7 +114,8 @@
     position: relative;
     width: 100%;
     height: 10px;
-    background: rgba(255, 255, 255, 0.45);
+    background: var(--appearance-progress-track, rgba(255, 255, 255, 0.45));
+    box-shadow: var(--appearance-progress-outline, none);
     border-radius: var(--radius-full);
     margin-bottom: 20px;
     cursor: pointer;

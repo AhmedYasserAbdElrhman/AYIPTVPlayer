@@ -89,7 +89,7 @@
     align-items: center;
     gap: 10px;
     padding: 12px 16px;
-    background: #0e0e16;
+    background: var(--appearance-input, #0e0e16);
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 10px;
     flex-shrink: 0;
@@ -114,7 +114,7 @@
     outline: none;
     font-family: inherit;
     font-size: calc(23px * var(--text-scale, 1));
-    color: #c8c8d8;
+    color: var(--appearance-label, #c8c8d8);
     caret-color: var(--appearance-accent-ink, #6c5ce7);
     min-width: 0;
     padding: 0;

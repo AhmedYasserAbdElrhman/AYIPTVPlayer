@@ -251,6 +251,8 @@ body {
     --accent-gradient: linear-gradient(135deg, var(--appearance-button-start), var(--appearance-button-end));
     --appearance-accent-ink: var(--accent);
     --appearance-progress: linear-gradient(90deg, var(--accent), var(--accent-hover));
+    --appearance-progress-track: #24242c;
+    --appearance-progress-outline: 0 0 0 2px #111111, 0 0 0 3px #f5f5f5;
     --accent-glow: rgba(var(--appearance-accent-rgb), 0.4);
     --appearance-surface: var(--bg-primary);
     --appearance-card: var(--bg-card);
@@ -305,6 +307,16 @@ body {
 :root[data-appearance-focus="yellow"] { --border-focus: #ffeb3b; }
 
 :root[data-scoped-appearance].high-contrast {
+    --bg-primary: #000;
+    --bg-secondary: #0b0b0b;
+    --bg-card: #161616;
+    --bg-input: #1d1d1d;
+    --bg-input-focus: #303030;
+    --accent: #f6f1da;
+    --accent-hover: #fff9df;
+    --appearance-accent-rgb: 246, 241, 218;
+    --appearance-button-start: #383838;
+    --appearance-button-end: #242424;
     --border-focus: #ffeb3b;
     --player-focus: #ffeb3b;
     --text-secondary: #fff;

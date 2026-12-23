@@ -8,7 +8,7 @@ export function createAppearanceLibrary({
 }) {
     let cards = new Map();
     let selected = null;
-    let undoRecord = null;
+    let undoCopy = null;
     let busy = false;
     let nextId = 0;
     const listeners = new Set();
@@ -74,20 +74,21 @@ export function createAppearanceLibrary({
         try {
             const guard = () => selected === preview && !!currentPreview();
             const result = await replaceRecipient(before.revision, { ...before.values, ...preview.values }, guard);
-            if (result.ok) undoRecord = { revision: result.revision, values: before.values };
-            return result;
+            if (!result.ok) return result;
+            const { undo, ...outcome } = result;
+            undoCopy = undo;
+            return Object.freeze(outcome);
         } catch { return failure('copy-failed'); }
         finally { cancel(); busy = false; }
     }
 
     async function undo() {
         if (busy) return failure('busy');
-        if (!undoRecord || !isCurrent()) return failure('undo-unavailable');
-        const { revision, values } = undoRecord;
+        if (!undoCopy || !isCurrent()) return failure('undo-unavailable');
         busy = true;
         try {
-            const result = await replaceRecipient(revision, values, isCurrent);
-            if (result.ok) undoRecord = null;
+            const result = await undoCopy();
+            if (result.ok) undoCopy = null;
             return result;
         } catch { return failure('undo-failed'); }
         finally { busy = false; }
@@ -96,7 +97,7 @@ export function createAppearanceLibrary({
     function dispose() {
         cancel();
         cards.clear();
-        undoRecord = null;
+        undoCopy = null;
         listeners.clear();
     }
 
