@@ -55,6 +55,7 @@ class VideoPlayer {
         this._retryCount = 0;
         this._retryTimer = null;
         this._savedTime = 0; // position to restore after retry
+        this._pendingRestoreTime = 0;
         this._playRequest = null;
         this._startupTimer = null;
         this._lastPosition = 0;
@@ -155,6 +156,8 @@ class VideoPlayer {
         if (!this._isMounted) return;
 
         this._unsubscribePreferences?.();
+        this._seekReadyCheck = null;
+        this._cancelSeekReadyDelay();
         if (this._information) this._information.afterClose = null;
         this._disposeInformation();
         this._removeKeyHandler();
@@ -724,7 +727,7 @@ class VideoPlayer {
         const currentInfo = this._currentInfo;
         const notify = () => {
             if (this._seekReadyCheck !== notify || !this.isActive() || this._currentInfo !== currentInfo ||
-                this._information || this._isLive || video.error || video.seeking ||
+                this._information || this._seekReadyTimer != null || this._isLive || video.error || video.seeking ||
                 !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
                 !this._hasCurrentMediaSource()) return;
             callback(video.duration, video.seekable);
@@ -733,9 +736,17 @@ class VideoPlayer {
         this._seekReadyCheck = notify;
         events.forEach(event => video.addEventListener(event, notify));
         return () => {
-            if (this._seekReadyCheck === notify) this._seekReadyCheck = null;
+            if (this._seekReadyCheck === notify) {
+                this._seekReadyCheck = null;
+                this._cancelSeekReadyDelay();
+            }
             events.forEach(event => video.removeEventListener(event, notify));
         };
+    }
+
+    _cancelSeekReadyDelay() {
+        clearTimeout(this._seekReadyTimer);
+        this._seekReadyTimer = null;
     }
 
     isPlaying() {
@@ -753,9 +764,14 @@ class VideoPlayer {
     }
 
     _restorePosition() {
-        if (this.isActive() && this._pendingRestoreTime > 0 && this._hasCurrentMediaSource()) {
-            this.seekTo(this._pendingRestoreTime, { exact: true });
+        if (!this.isActive() || this._pendingRestoreTime <= 0 || !this._hasCurrentMediaSource()) return;
+        const { duration } = this._els.video;
+        if (Number.isFinite(duration) && duration > 0 && this._pendingRestoreTime > duration) {
+            this._pendingRestoreTime = 0;
+            this._savedTime = 0;
+            return;
         }
+        this.seekTo(this._pendingRestoreTime, { exact: true });
     }
 
     _syncPlayState(playing) {
@@ -1015,9 +1031,19 @@ class VideoPlayer {
         }
         if (this.isActive()) this._showOverlay();
         state.afterClose?.();
-        // Let the History handler finish removing the Info layer before readiness can open a prompt.
+        // A follow-up prompt must wait for Info dismissal and any paired native Back repair.
         const check = this._seekReadyCheck;
-        if (check) Promise.resolve().then(check);
+        if (!check) return;
+        this._cancelSeekReadyDelay();
+        const delay = this._navigation?.backRepairDelay?.() ?? 0;
+        if (delay > 0) {
+            this._seekReadyTimer = setTimeout(() => {
+                this._seekReadyTimer = null;
+                check();
+            }, delay);
+        } else {
+            Promise.resolve().then(check);
+        }
     }
 
     _infoText(english, arabic) {

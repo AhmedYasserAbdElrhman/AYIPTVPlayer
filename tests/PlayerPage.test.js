@@ -804,3 +804,57 @@ test('switching VOD clears the old timeline until the new duration is known', as
     video.send('durationchange');
     assert.equal(node('time-total').textContent, '7:00');
 });
+
+test('a late paired native pop repairs the Info Back before Resume can open', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const { page, root, video, key, runTimer, back, pop, history } = await mount(t, {
+        ready: false, savedTime: 62, values: {}, navigation: WebOSBackHandler,
+    });
+    assert.equal(page._player.openStreamInformation(), true);
+    video.send('canplay');
+    key('Back');
+    assert.equal(back.mock.callCount(), 0);
+    runTimer(100);
+    pop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(root.child, undefined);
+    video.send('progress');
+    assert.equal(history.state.layerId, undefined);
+
+    now += 50;
+    pop();
+    assert.equal(history.state.page, 'player');
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(back.mock.callCount(), 1);
+
+    now += 351;
+    runTimer(401);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(root.child);
+    assert.ok(history.state.layerId);
+    assert.equal(history.state.page, 'player');
+});
+
+test('shorter known media retires an impossible recovery target and saves subsequent progress', async t => {
+    const { page, video, key, save, seek } = await mount(t, {
+        ready: false, values: {}, stream: { ...movie, startPaused: true, startTime: 120 },
+    });
+    video.duration = NaN;
+    video.send('loadedmetadata');
+    assert.equal(page._player.getRecoveryTime(), 120);
+
+    video.duration = 90;
+    video.seekable = { length: 1, start: () => 0, end: () => 90 };
+    video.send('durationchange');
+    assert.equal(page._player.getRecoveryTime(), 0);
+    assert.equal(video.currentTime, 0);
+    assert.equal(seek.mock.calls.filter(call => call.result === true).length, 0);
+
+    key('Enter');
+    video.currentTime = 21;
+    page.onBackground();
+    assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 21, 90]);
+    assert.equal(page.getRecoveryState().currentTime, 21);
+});

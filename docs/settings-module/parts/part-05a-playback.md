@@ -59,3 +59,14 @@ Independent review of `343882a9d6c026f85d5a1a6a0c9ef9c0ce254cc2` identified thre
 | P2 · Unknown VOD duration could leave stale timeline state after a source change. | Each scoped load clears the previous fill and timestamps. Metadata and duration changes report the active source's duration when known. The source-change fixture verifies the placeholder and later update. |
 
 **AUTOMATED** — Corrected focused suite 96/96 and full suite 262/262, zero skips or cancellations. The last verified checkpoint includes source whitespace verification. The next action is independent re-review of the correction and isolated package verification on the reported correction SHA. No browser, physical LG or provider was used for this correction.
+
+### Second correction checkpoint
+
+Re-review of `ab8dbefa0491993601502b707b1140595a8e7f6c` found two remaining cases. Focused tests reproduced both defects before the repair.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| P2 · After the Info fallback, a late paired native pop could also dismiss Resume. | The follow-up readiness check waits through the native Back repair window when fallback handled the first traversal. The real Back handler test drives the 100 ms fallback, verifies that media readiness cannot open a layer during repair, sends a late native pop, and checks that Resume opens over the repaired player after the window. |
+| P2 · Recovery beyond the known duration could leave an impossible target blocking future progress. | A definitive shorter duration retires the pending target before a seek. The test verifies unknown duration retains the target, 90 seconds rejects a 120-second target, and subsequent playback can save progress and supply a fresh suspension position. |
+
+**AUTOMATED** — Focused suite 98/98 and full suite 264/264, zero skips or cancellations. The next action is independent re-review and isolated default and opt-in builds on the reported correction SHA. Native hardware delivery remains unverified.

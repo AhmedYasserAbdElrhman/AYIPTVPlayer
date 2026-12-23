@@ -109,6 +109,13 @@ class WebOSBackHandler {
         } else history.back();
     }
 
+    /** Remaining time before a new layer can open without disrupting native Back repair. */
+    backRepairDelay() {
+        const repair = this._latePop;
+        if (!repair || !this._matchesState(this._currentState, repair.destination)) return 0;
+        return Math.max(0, repair.expires - Date.now() + 1);
+    }
+
     _captureKey(event) {
         if (nativeBack(event) && Date.now() <= this._unpairedPopUntil) {
             event.preventDefault();
