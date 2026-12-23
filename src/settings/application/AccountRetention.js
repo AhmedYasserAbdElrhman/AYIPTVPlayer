@@ -63,8 +63,10 @@ export function createAccountRetention({ clock, port }) {
             const time = clock();
             if (retentionDeadline(time) === null) return unavailable;
             for (const record of records) {
-                if (time < record.logoutAt) continue;
-                if (isOpen(record, time)) continue;
+                if (time < record.deadline) {
+                    if (record.state === 'deleting' || observedExpiry.has(record.activationId)) pendingPurge = true;
+                    continue;
+                }
                 observedExpiry.add(record.activationId);
                 if (record.state !== 'deleting') {
                     const marked = writeExpiry(records, records.map(item => item.ownerId === record.ownerId

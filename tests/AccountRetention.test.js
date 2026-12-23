@@ -82,7 +82,7 @@ test('expiry at the boundary survives purge denial and does not affect unrelated
     assert.deepEqual(f.records(), []);
 });
 
-async function application(t) {
+async function application(t, { legacyPreferences } = {}) {
     const { webcrypto } = await import('node:crypto');
     const { createRetainedAccountScope } = await import('../src/services/RetainedAccountScope.js');
     const { configureAccountScope, captureAccountGuard } = await import('../src/services/AccountScope.js');
@@ -133,7 +133,7 @@ async function application(t) {
         auth.logout();
         Settings.forgetConnection();
         Settings._initialized = false;
-        scope = createRetainedAccountScope({ storage, crypto: webcrypto, keys, clock: () => now });
+        scope = createRetainedAccountScope({ storage, crypto: webcrypto, keys, clock: () => now, legacyPreferences });
         configureAccountScope(scope);
         return scope;
     }
@@ -470,4 +470,67 @@ test('foreground maintenance replaces the previous timer and backs off a denied 
     deadline = null;
     maintenance.run();
     assert.equal(timers.size, 0);
+});
+
+test('denied legacy appearance migration keeps verified legacy proof available on restart', async t => {
+    const f = await application(t, { legacyPreferences: (_binding, ui) => ({ highContrast: ui.highContrast }) });
+    const envelope = {
+        _version: 2, server: { host: 'provider-a.invalid', port: '80', useSSL: false },
+        credentials: 'untouched-legacy-ciphertext', ui: { highContrast: true },
+    };
+    const serialized = JSON.stringify(envelope);
+    f.map.set('iptv_settings', serialized);
+    const set = f.storage.setItem;
+    let deny = true;
+    f.storage.setItem = (key, value) => {
+        if (deny && key.startsWith('iptv_appearance.')) throw new Error('appearance write denied');
+        set(key, value);
+    };
+    assert.equal(await f.start(), null);
+    assert.equal(f.auth.isAuthenticated(), false);
+    const afterFailure = f.map.get('iptv_settings');
+    deny = false;
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.style(), true);
+    assert.equal(afterFailure, serialized);
+    assert.equal(JSON.parse(f.map.get('iptv_settings')).credentials, envelope.credentials);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+});
+
+test('an already pending purge retries after clock rollback without deleting ahead of logout', async () => {
+    const { createRetentionMaintenance } = await import('../src/integrations/settings/DataActions.js');
+    const f = fixture();
+    f.retention.begin(f.original);
+    f.retention.recover();
+    f.time(1000 + RETENTION_MS);
+    const purge = f.port.purge;
+    f.port.purge = () => false;
+    assert.equal(f.retention.recover().pendingPurge, true);
+    assert.equal(f.records()[0].state, 'deleting');
+    let now = 999;
+    f.time(now);
+    f.port.purge = purge;
+    let delay;
+    let retry;
+    const maintenance = createRetentionMaintenance({
+        retention: f.restart(), clock: () => now, refreshPreview() {},
+        schedule(callback, ms) { retry = callback; delay = ms; },
+        cancel() { delay = undefined; },
+    });
+    maintenance.run();
+    assert.deepEqual(f.purged, []);
+    assert.equal(f.records()[0].state, 'deleting');
+    assert.equal(delay, 60_000);
+    now = 1001;
+    f.time(now);
+    retry();
+    assert.deepEqual(f.purged, []);
+    assert.equal(delay, 60_000);
+    now = 1000 + RETENTION_MS;
+    f.time(now);
+    retry();
+    assert.deepEqual(f.purged.map(item => item.ownerId), [f.original.ownerId]);
+    assert.deepEqual(f.records(), []);
+    assert.equal(delay, undefined);
 });

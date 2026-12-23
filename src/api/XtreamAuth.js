@@ -96,6 +96,7 @@ class XtreamAuth {
         let bindLegacy = false;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
+            && (!bindLegacy || scope.retention.canRestore(null))
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
         if (scope) {
@@ -144,7 +145,7 @@ class XtreamAuth {
         const bridge = scope && createSettingsBridge({
             ...scope.settingsOptions, session: binding, storage: scope.storage, retention: scope.retention,
             isCurrent: candidate => candidate.ownerId === binding.ownerId && candidate.styleId === binding.styleId
-                && candidate.generation === binding.generation && scope.isCurrent(binding),
+                && candidate.generation === binding.generation && (bindLegacy ? mayPublish() : scope.isCurrent(binding)),
         });
         const publish = confirmedState => {
             if (scope && confirmedState) expectedState = confirmedState;
@@ -162,7 +163,27 @@ class XtreamAuth {
             this._invalidateCaches();
         };
         requireEligible();
-        if (restoring) publish(bindLegacy ? Settings.bindVerifiedSession(binding) : undefined);
+        if (bindLegacy) {
+            try {
+                // Keep the proof on the exact legacy envelope until all proven preferences are installed.
+                const initialized = await bridge.initialize({ legacyUI: legacy });
+                requireEligible();
+                if (!initialized.ok || initialized.effectStatus !== 'applied') {
+                    throw new Error('Cannot load account preferences');
+                }
+                const confirmed = Settings.bindVerifiedSession(binding);
+                bindLegacy = false;
+                publish(confirmed);
+            } catch (error) {
+                bridge.dispose();
+                if (current() && persisted()) Settings.forgetConnection();
+                throw error;
+            }
+            ensureCurrent();
+            return authResponse;
+        }
+
+        if (restoring) publish();
         else {
             try { await Settings.commitConnection(connection, binding, mayPublish, publish); }
             catch { throw new Error('Cannot save verified connection'); }
