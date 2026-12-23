@@ -1450,3 +1450,33 @@ test('embedded Live blocks its Quick settings gear during channel admission', as
         live._player.destroy();
     }
 });
+
+for (const interruption of ['error', 'ended']) {
+    test('playback ' + interruption + ' after nested pop-first Back consumes the trailing native key', async t => {
+        let now = 10_000;
+        t.mock.method(Date, 'now', () => now);
+        const { back, history, key, node, pop, video } = await mount(t, {
+            values: {}, navigation: WebOSBackHandler,
+        });
+        node('quick-btn').click();
+        await Promise.resolve();
+        const panel = history.state.layerId;
+        key('Enter');
+        await Promise.resolve();
+        pop();
+        assert.equal(history.state.layerId, panel);
+        if (interruption === 'error') video.error = { code: 3 };
+        video.send(interruption);
+        assert.equal(back.mock.callCount(), 1);
+        pop();
+        await Promise.resolve();
+        assert.equal(history.state.page, 'player');
+        assert.equal(history.state.layerId, undefined);
+        now += 50;
+        key('Back');
+        assert.equal(back.mock.callCount(), 1);
+        now += 401;
+        key('Escape');
+        assert.equal(back.mock.callCount(), 2);
+    });
+}

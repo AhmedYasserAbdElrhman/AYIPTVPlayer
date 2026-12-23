@@ -99,7 +99,8 @@ class WebOSBackHandler {
      */
     requestBack(event) {
         if (event?.repeat || this._backPending) return;
-        this._clearPairing();
+        // A programmatic close can follow pop-first Back while its native key is still in flight.
+        this._clearPairing({ preservePopFirst: !event });
         const pending = this._backPending = { native: nativeBack(event), fallback: false };
         if (pending.native) {
             this._backTimer = setTimeout(() => {
@@ -126,8 +127,8 @@ class WebOSBackHandler {
         if (!event.repeat) this._clearPairing();
     }
 
-    _clearPairing() {
-        this._unpairedPopUntil = 0;
+    _clearPairing({ preservePopFirst = false } = {}) {
+        if (!preservePopFirst) this._unpairedPopUntil = 0;
         this._latePop = null;
         this._editorKey = null;
     }

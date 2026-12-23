@@ -58,3 +58,9 @@ Independent review of `9a4c0aa95940d7b06c5a6fc39ea382f7f1222914` identified five
 | Two dark backdrops obscured fit previews. | The shared picker uses a lighter playback backdrop and the parent card is hidden during fit preview, keeping the playing image visible behind the selection. |
 
 **AUTOMATED / SIMULATED** — The focused suite passes 142/142 and the full suite passes 325/325, with zero failures, skips or cancellations. The last author checkpoint is green Node verification and whitespace and staged sensitive-pattern checks. Next action is re-review of the correction SHA and both isolated package builds. CSS layering is checked from source. Browser rendering and physical LG behavior are unverified.
+
+### Second review correction checkpoint
+
+Re-review of `8721059ed704711018e0a61aa5b17bdb39598987` found that a terminal error or media end could close Quick Settings between a nested pop-first Back and its paired native key. The shared History handler now retains the pop-first key window across programmatic traversals. Explicit input and navigation resets still clear the window. The existing fallback repair handles key-first delivery.
+
+**AUTOMATED / SIMULATED** — Both new cases failed on the reviewed candidate. Each now verifies the paired key is consumed after the panel closes and a later explicit Back still works. The focused suite passes 144/144 and the full suite passes 327/327, with zero failures, skips or cancellations. The final author checkpoint is the green focused/full suites, staged whitespace and sensitive-pattern checks. Re-review and both isolated package builds are next on the separately reported revision. Physical LG delivery remains unverified.
