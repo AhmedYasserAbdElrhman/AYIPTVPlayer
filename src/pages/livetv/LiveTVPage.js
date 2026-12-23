@@ -55,7 +55,7 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter) {
         this._activatePending = activatePending;
         this._reader = reader;
         this._liveSession = liveSession;
@@ -104,7 +104,7 @@ class LiveTVPage {
 
         // Components
         this._player = new VideoPlayer({
-            reader, saveFit, navigation: reader ? WebOSBackHandler : undefined,
+            reader, saveFit, createTrackAdapter, navigation: reader ? WebOSBackHandler : undefined,
             canOpenPlaybackLayer: () => !this._tuneRequest,
             onSleep: () => this._clearPlaybackState(true),
         });

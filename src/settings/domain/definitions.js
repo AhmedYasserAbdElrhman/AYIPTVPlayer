@@ -53,9 +53,22 @@ function defaults() {
         choice('live.onReturn', 'account', 4, 'reconnect', ['reconnect', 'wait'], 'live-return'),
         choice('live.alternate', 'account', 5, false, [false, true], 'live-alternate'),
     ];
+    const languages = ['ui', 'ar', 'en', 'ar-EG', 'en-GB', 'en-US', 'fr', 'de', 'es', 'it',
+        'pt', 'tr', 'ru', 'hi', 'ur', 'fa', 'zh', 'ko', 'ja'];
+    const media = [
+        choice('audio.language', 'account', 1, 'default', ['default', ...languages], 'audio-tracks'),
+        choice('audio.description', 'account', 2, false, [false, true], 'audio-tracks'),
+        choice('captions.mode', 'account', 3, 'source', ['source', 'off', 'preferred', 'different', 'forced'], 'caption-tracks'),
+        choice('captions.language', 'account', 4, 'ui', languages, 'caption-tracks'),
+        choice('captions.sdh', 'account', 5, false, [false, true], 'caption-tracks'),
+        choice('captions.size', 'account', 6, 100, [100, 125, 150], 'caption-cues'),
+        choice('captions.color', 'account', 7, 'white', ['white', 'yellow'], 'caption-cues'),
+        choice('captions.background', 'account', 8, 'translucent', ['translucent', 'opaque', 'transparent'], 'caption-cues'),
+        choice('captions.position', 'account', 9, 'bottom', ['bottom', 'top'], 'caption-cues'),
+    ].map(definition => ({ ...definition, section: 'media' }));
     const offer = { ...choice(HIDE_APPEARANCE_OFFER, 'account', 1, false, [false, true], 'appearance-library'),
         reset: 'preserve' };
-    return [...appearance, ...locale, ...player, ...live, offer];
+    return [...appearance, ...locale, ...player, ...live, ...media, offer];
 }
 
 function scalar(value) {

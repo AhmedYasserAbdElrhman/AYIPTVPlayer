@@ -340,3 +340,21 @@
     cursor: default;
     pointer-events: none;
 }
+
+.settings-caption-sample {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    margin: 0;
+    width: min(490px, 34vw);
+    min-height: 230px;
+    max-height: 84vh;
+    padding: 18px;
+    border: 2px solid var(--appearance-outline, var(--border));
+    border-radius: var(--radius-lg);
+    background: linear-gradient(170deg, #263653, #788aa1 48%, #d9d1a6);
+    text-align: center;
+}
+
+.settings-caption-sample .caption-text[data-position="top"] { margin-bottom: auto; }

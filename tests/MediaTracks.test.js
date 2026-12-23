@@ -42,3 +42,125 @@ test('restores a logical choice after delayed retry data and discards it on a ne
     new MediaTracks(adapter).refresh();
     assert.equal(writes.length, 2);
 });
+
+test('applies exact language before description and respects a manual choice after retry', () => {
+    const audio = {
+        options: [
+            { id: 'source', role: 'default' },
+            { id: 'description', language: 'ar', description: true },
+            { id: 'egypt', language: 'ar-EG' },
+        ], selected: 'source',
+    };
+    const adapter = {
+        verified: true,
+        read: kind => kind === 'audio' ? audio : null,
+        select(kind, id) { audio.selected = id; return true; },
+    };
+    const tracks = new MediaTracks(adapter);
+    tracks.setPreferences({ 'audio.language': 'ar-EG', 'audio.description': true }, 'en');
+    tracks.refresh();
+    assert.equal(audio.selected, 'egypt');
+    assert.equal(tracks.select('audio', 'description'), true);
+    tracks.beforeLoad();
+    audio.selected = 'source';
+    tracks.refresh();
+    assert.equal(audio.selected, 'description');
+});
+
+test('optional off preserves explicitly forced captions, and unknown audio is never inferred', () => {
+    const states = {
+        audio: { options: [{ id: 'unknown' }], selected: 'unknown' },
+        captions: {
+            options: [{ id: 'off', role: 'off' }, { id: 'forced', language: 'ar', forced: true },
+                { id: 'ordinary', language: 'ar' }], selected: 'ordinary',
+        },
+    };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => states[kind],
+        select(kind, id) { states[kind].selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'off' }, 'ar');
+    tracks.refresh();
+    assert.equal(states.captions.selected, 'forced');
+    tracks.setPreferences({ 'captions.mode': 'different' }, 'ar');
+    assert.equal(states.captions.selected, 'forced');
+});
+
+test('delayed metadata retries a failed preference and selects explicit SDH without guessing tags', () => {
+    let state;
+    let callback;
+    let attempt = 0;
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? state : null,
+        select(kind, id) {
+            if (++attempt === 1) return false;
+            state.selected = id;
+            return true;
+        },
+        subscribe(notify) { callback = notify; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'preferred', 'captions.sdh': true }, 'ar-EG');
+    tracks.beforeLoad();
+    callback();
+    state = { options: [{ id: 'unknown', sdh: true }, { id: 'standard', language: 'ar' },
+        { id: 'sdh', language: 'ar', sdh: true }], selected: 'unknown' };
+    callback();
+    assert.equal(state.selected, 'unknown');
+    callback();
+    assert.equal(state.selected, 'sdh');
+});
+
+test('managed cues shift relative to media time without mutation and expose session-scoped delay', () => {
+    const cue = { startTime: 1, endTime: 2, text: '<b>السطر ١</b>\nالسطر ٢' };
+    const tracks = new MediaTracks({
+        verified: true, managedCues: true,
+        read: kind => kind === 'captions' ? { options: [{ id: 'managed', managed: true }], selected: 'managed' } : null,
+        select: () => false, readCues: () => [cue],
+    });
+    tracks.refresh();
+    assert.equal(tracks.setDelay(300), false);
+    assert.equal(tracks.setDelay(500), true);
+    assert.equal(tracks.captionText(1), '');
+    assert.equal(tracks.captionText(1.5), cue.text);
+    assert.equal(tracks.captionText(2.5), '');
+    tracks.beforeLoad();
+    assert.equal(tracks.captionText(1.5), '');
+    tracks.refresh();
+    assert.equal(tracks.captionText(1.5), cue.text);
+    assert.equal(cue.startTime, 1);
+    tracks.destroy();
+    assert.equal(tracks.captionText(1.5), '');
+});
+
+test('source behavior preserves native output until a preference actually overrides it', () => {
+    const captions = {
+        options: [{ id: 'default', role: 'default' }, { id: 'off', role: 'off' },
+            { id: 'untagged', forced: false }, { id: 'arabic', language: 'ar', forced: false }],
+        selected: 'untagged',
+    };
+    const writes = [];
+    const tracks = new MediaTracks({
+        verified: true,
+        read: kind => kind === 'captions' ? captions : null,
+        select(kind, id) { writes.push(id); captions.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'source' }, 'ar');
+    assert.deepEqual(writes, []);
+    tracks.setPreferences({ 'captions.mode': 'preferred' }, 'ar');
+    tracks.setPreferences({ 'captions.mode': 'source' }, 'ar');
+    assert.deepEqual(writes, ['arabic', 'default']);
+});
+
+test('optional off leaves current captions alone when forced metadata is missing', () => {
+    const writes = [];
+    const tracks = new MediaTracks({
+        verified: true,
+        read: kind => kind === 'captions' ? {
+            options: [{ id: 'default', role: 'default' }, { id: 'unknown' }, { id: 'off', role: 'off' }],
+            selected: 'unknown',
+        } : null,
+        select(kind, id) { writes.push(id); return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'off' }, 'en');
+    assert.deepEqual(writes, []);
+});

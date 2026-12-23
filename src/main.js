@@ -23,6 +23,7 @@ import { isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
+import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
@@ -74,8 +75,9 @@ function legacySettings(current) {
 }
 
 export class App {
-    constructor(scope = null) {
+    constructor(scope = null, createTrackAdapter) {
         this._scope = scope;
+        this._createTrackAdapter = createTrackAdapter;
         this._locale = scope ? createLocaleAdapter(document.documentElement) : null;
         this._appearance = scope ? createAppearanceAdapter(document.documentElement, layoutMetrics) : null;
         this._container = null;
@@ -238,7 +240,7 @@ export class App {
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
         this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
-            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge));
+            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge), this._createTrackAdapter);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._currentPage.mount(this._container, restoreState, recoveryReference, sleepCheckpoint);
     }
@@ -283,6 +285,7 @@ export class App {
             reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
             liveSession: bridge ? () => XtreamAuth.getSession() : undefined,
             activatePending: bridge?.activatePending, saveFit: saveDefaultFit(bridge),
+            createTrackAdapter: this._createTrackAdapter,
         });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo, recovery);
@@ -544,13 +547,27 @@ export class App {
 
 // Keep the combined storage and lifecycle mode gated until approved for activation.
 const RETENTION_ENABLED = false;
-function start() {
+export function createApp(mediaTracks) {
     const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
+    const verified = enabled && mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
+    const mediaCapabilities = {};
+    if (verified) {
+        const ids = ['audio.language', 'audio.description', 'captions.mode', 'captions.language', 'captions.sdh',
+            ...(mediaTracks.managedCues === true ? captionStyleIds : [])];
+        for (const id of ids) {
+            if (mediaTracks.capabilities?.[id]) mediaCapabilities[id] = mediaTracks.capabilities[id];
+        }
+    }
     const scope = enabled ? createRetainedAccountScope({
-        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities } },
+        settingsOptions: { capabilities: {
+            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities, ...mediaCapabilities,
+        } },
     }) : null;
-    const app = new App(scope);
-    app.init();
+    return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined);
+}
+
+function start() {
+    createApp().init();
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

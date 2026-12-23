@@ -509,3 +509,32 @@ test('Arabic wider margins preview all four corners and Back restores scoped geo
     page.destroy();
     bridge.dispose();
 });
+
+test('verified caption capabilities activate localized Settings and a reversible cue sample', async t => {
+    const { doc, element, key, pop } = fixture(t);
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    doc.documentElement.lang = 'ar';
+    const bridge = createSettingsBridge({
+        session: { ownerId: 'media-test-owner', styleId: 'media-test-style', generation: 1 },
+        isCurrent: () => true, storage: { getItem: () => null },
+        capabilities: { 'captions.size': true, 'captions.background': true },
+    });
+    assert.ok((await bridge.initialize()).ok);
+    const page = new SettingsPage(bridge);
+    await page.mount(element());
+    assert.deepEqual(bridge.reader.listSections().map(section => section.id), ['media']);
+    page.rowButtons[0].click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.root.dir, 'rtl');
+    const sample = page.picker.options.sample;
+    assert.match(sample.children[0].textContent, /١.*\n.*٢/);
+    page.picker.choices.at(-1).button.click();
+    assert.equal(sample.children[0].dataset.size, '150');
+    assert.equal(bridge.reader.getSnapshot().effective['captions.size'], 100);
+    key('Escape');
+    pop();
+    assert.equal(bridge.reader.getSnapshot().effective['captions.size'], 100);
+    assert.equal(doc.activeElement, page.rowButtons[0]);
+    page.destroy();
+    bridge.dispose();
+});

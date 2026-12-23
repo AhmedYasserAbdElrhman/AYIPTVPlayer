@@ -49,7 +49,7 @@ const PROGRESS_INTERVAL = 10_000; // save progress every 10s
 class PlayerPage {
     static PAGE_ID = 'player';
 
-    constructor({ reader, navigation, liveSession, activatePending, saveFit } = {}) {
+    constructor({ reader, navigation, liveSession, activatePending, saveFit, createTrackAdapter } = {}) {
         this._liveSession = liveSession;
         this._activatePending = activatePending;
         this._reader = reader;
@@ -58,7 +58,7 @@ class PlayerPage {
         this._accountCurrent = captureAccountGuard();
         this._resumeAlert = new ResumeAlert(navigation);
         this._player = new VideoPlayer({
-            reader, navigation, saveFit,
+            reader, navigation, saveFit, createTrackAdapter,
             canOpenPlaybackLayer: () => !this._resumeAlert.isOpen() && !this._pendingLiveTune && !this._suspendedLiveTune,
             canResumeLive: () => !this._pendingLiveTune && !this._suspendedLiveTune,
             onSleep: () => this._stopForSleep(),

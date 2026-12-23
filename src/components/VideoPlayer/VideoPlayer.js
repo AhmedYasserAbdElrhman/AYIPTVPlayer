@@ -25,7 +25,8 @@ import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import QuickSettings from '../QuickSettings/QuickSettings.js';
-import { MediaTracks } from '../../services/MediaTracks.js';
+import { captionStyle } from '../../services/CaptionCues.js';
+import { captionDelays, languageTag, MediaTracks } from '../../services/MediaTracks.js';
 import { playbackPolicy, seekTarget, streamInformation, videoFitText, videoFitOptions, sleepOptions } from '../../services/PlaybackPolicy.js';
 
 // ─── Constants ───────────────────────────────────────────────
@@ -48,7 +49,12 @@ const QUICK_TEXT = {
     close: ['Close', 'إغلاق'],
     audio: ['Audio track', 'مسار الصوت'],
     captions: ['Caption track', 'مسار الترجمة'],
-    trackHelp: ['This choice applies to the current item.', 'ينطبق هذا الاختيار على العنصر الحالي.'],
+    trackHelp: ['This choice applies to the current item. Numbered tracks may have missing language or type information.', 'ينطبق هذا الاختيار على العنصر الحالي. قد تفتقر المسارات المرقّمة إلى معلومات اللغة أو النوع.'],
+    description: ['Audio description', 'وصف صوتي'],
+    forced: ['Forced', 'إلزامية'],
+    sdh: ['Sound descriptions', 'وصف الأصوات'],
+    delay: ['Caption delay', 'تأخير الترجمة'],
+    delayHelp: ['Positive values show captions later. Resets for the next item.', 'تُظهر القيم الموجبة الترجمة لاحقًا. يُعاد الضبط عند تشغيل العنصر التالي.'],
     track: ['Track', 'المسار'],
     sourceDefault: ['Source default', 'افتراضي المصدر'],
     off: ['Off', 'إيقاف'],
@@ -69,10 +75,11 @@ const QUICK_TEXT = {
 };
 
 class VideoPlayer {
-    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer, canResumeLive, onSleep } = {}) {
+    constructor({ onRemoteAction, reader, navigation, saveFit, createTrackAdapter, canOpenPlaybackLayer, canResumeLive, onSleep } = {}) {
         this._reader = reader;
         this._navigation = navigation;
         this._saveFit = saveFit;
+        this._createTrackAdapter = createTrackAdapter;
         this._onSleep = onSleep;
         this._canOpenPlaybackLayer = canOpenPlaybackLayer;
         this._canResumeLive = canResumeLive;
@@ -153,7 +160,9 @@ class VideoPlayer {
             this._cancelRetry();
             this._showLoading(false);
         };
+        this._onCaptionTime = () => this._renderCaptions();
         this._onTimeUpdate = () => {
+            this._renderCaptions();
             const video = this._els.video;
             if (this._startupTimer === null || video.paused || video.seeking || video.error) return;
             if (this._reader && this._pendingRestoreTime > 0 && video.currentTime > this._lastPosition &&
@@ -201,10 +210,13 @@ class VideoPlayer {
         const video = this._els.video;
         if (previous.fit !== this._policy.fit || !video.style.objectFit) this._applyFit();
         if (this._els.quickButton) this._els.quickButton.hidden = !this._quick || !snapshot?.ready;
-        if (snapshot?.ready) this._quick?.refresh();
-        else {
+        if (snapshot?.ready) {
+            this._syncTrackPreferences(snapshot);
+            this._quick?.refresh();
+        } else {
             this.closeQuickSettings();
             this.invalidateNextEpisode();
+            this._clearCaptions();
         }
         if (this._nextPrompt && this._policy.nextEpisode === 'off') this.cancelNextEpisode();
         if (previous.controls !== this._policy.controls &&
@@ -265,6 +277,7 @@ class VideoPlayer {
         this.closeStreamInformation();
         this.closeQuickSettings();
         this._tracks?.destroy();
+        this._clearCaptions();
         this._itemFit = this._previewFit = undefined;
         this._currentInfo = info;
         this._activeLiveOutput = info.liveOutput;
@@ -274,9 +287,13 @@ class VideoPlayer {
         this._clearLiveWait();
         if (this._quick) {
             this._applyFit();
-            this._tracks = new MediaTracks(info.trackAdapter,
-                () => this._currentInfo === info && this._accountCurrent?.() !== false,
-                () => this._quick.refresh());
+            this._tracks = new MediaTracks(this._trackAdapter(info),
+                () => this._currentInfo === info && !this._liveReleased &&
+                    this._accountCurrent?.() !== false && this._reader.getSnapshot()?.ready === true,
+                () => {
+                    this._renderCaptions();
+                    this._quick.refresh();
+                });
         }
         this._terminalFailure = false;
         const prefs = this._reader?.getSnapshot();
@@ -318,7 +335,10 @@ class VideoPlayer {
         // Load source (HLS or native)
         if (this._currentInfo !== info) return;
         this._loadSource(info.url);
-        if (this._currentInfo === info) this._showOverlay();
+        if (this._currentInfo === info) {
+            this._syncTrackPreferences(this._reader?.getSnapshot());
+            this._showOverlay();
+        }
     }
 
     restoreSleepBeforeLive(sleepCheckpoint, fullscreen) {
@@ -377,6 +397,7 @@ class VideoPlayer {
     releaseLiveSource() {
         if (!this._isLive || !this.isActive() || this._liveReleased) return false;
         this._liveReleased = true;
+        this._tracks?.beforeLoad();
         this._cancelInformationEffects();
         const video = this._els.video;
         video.removeAttribute('src');
@@ -445,6 +466,7 @@ class VideoPlayer {
         this.closeStreamInformation();
         this.closeQuickSettings();
         this._tracks?.destroy();
+        this._clearCaptions();
         this._cancelStartup();
         this._cancelRetry();
         clearTimeout(this._overlayTimer);
@@ -599,6 +621,8 @@ class VideoPlayer {
         v.addEventListener('play', this._onPlay);
         v.addEventListener('playing', this._onPlaying);
         v.addEventListener('timeupdate', this._onTimeUpdate);
+        v.addEventListener('seeking', this._onCaptionTime);
+        v.addEventListener('seeked', this._onCaptionTime);
         v.addEventListener('pause', this._onPause);
         v.addEventListener('ended', this._onEnded);
         v.addEventListener('error', this._onError);
@@ -658,6 +682,8 @@ class VideoPlayer {
         v.removeEventListener('play', this._onPlay);
         v.removeEventListener('playing', this._onPlaying);
         v.removeEventListener('timeupdate', this._onTimeUpdate);
+        v.removeEventListener('seeking', this._onCaptionTime);
+        v.removeEventListener('seeked', this._onCaptionTime);
         v.removeEventListener('pause', this._onPause);
         v.removeEventListener('ended', this._onEnded);
         v.removeEventListener('error', this._onError);
@@ -681,7 +707,7 @@ class VideoPlayer {
         this._cancelStartup();
         clearTimeout(this._loadingTimer);
         this._showLoading(true);
-        this._tracks?.beforeLoad();
+        this._tracks?.beforeLoad(this._trackSourceFacts(this._currentInfo));
         this._liveReleased = false;
         video.src = url;
         video.load();
@@ -955,6 +981,7 @@ class VideoPlayer {
         }
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = target;
+        this._renderCaptions();
         this._pendingRestoreTime = 0;
         this._progressStart = target;
         if (this._startupTimer !== null) this._watchStartup(CONNECT_TIMEOUT);
@@ -1031,6 +1058,7 @@ class VideoPlayer {
     }
 
     _handleEnded() {
+        this._clearCaptions();
         this._cancelStartup();
         this._syncPlayState(false);
         this._showOverlay();
@@ -1296,6 +1324,7 @@ class VideoPlayer {
         this._syncPlayState(false);
         this._showLoading(false);
 
+        this._clearCaptions();
         const eligible = timedOut ? WEBOS_RETRIES : this._retryLimit(code);
         this._terminalFailure = !eligible;
         const policy = this._retryPolicy ?? this._currentInfo.retry;
@@ -1513,6 +1542,70 @@ class VideoPlayer {
         return this._quick?.close();
     }
 
+    _trackAdapter(info) {
+        try {
+            return info.trackAdapter ?? this._createTrackAdapter?.(this._els.video, this._trackSourceFacts(info));
+        } catch {
+            return null;
+        }
+    }
+
+    _trackSourceFacts(info) {
+        return {
+            live: !!info?.live,
+            observedTransport: info?.observedTransport,
+            requestedTransport: this._activeLiveOutput?.format,
+        };
+    }
+
+    _syncTrackPreferences(snapshot) {
+        this._tracks?.setPreferences(snapshot?.ready ? snapshot.effective : undefined,
+            globalThis.document?.documentElement?.lang);
+        this._renderCaptions();
+    }
+
+    _clearCaptions() {
+        const cue = this._els.captionText;
+        if (cue) {
+            cue.hidden = true;
+            cue.textContent = '';
+        }
+    }
+
+    _renderCaptions() {
+        const video = this._els.video;
+        const text = video && !video.error && !video.ended && !video.seeking && !globalThis.document?.hidden &&
+            !this._retryOnOK && !this._terminalFailure && this._tracks?.captionText(video.currentTime);
+        if (!text) {
+            if (this._els.captionText?.textContent) this._clearCaptions();
+            return;
+        }
+        if (!this._els.captionText) {
+            const cue = this._els.captionText = document.createElement('div');
+            cue.className = 'caption-text vplayer__captions';
+            cue.dir = 'auto';
+            this._els.root.append(cue);
+        }
+        const cue = this._els.captionText;
+        if (cue.textContent !== text) cue.textContent = text;
+        captionStyle(cue, this._reader.getSnapshot()?.effective);
+        cue.hidden = false;
+    }
+
+    _trackLabel(track, index, language) {
+        if (track.role === 'default') return this._quickText('sourceDefault');
+        if (track.role === 'off') return this._quickText('off');
+        const tag = languageTag(track.language);
+        const parts = [
+            this._quickText('track') + ' ' + formatters(language).number(index + 1),
+            tag ? isolate(track.language) : this._quickText('unknown'),
+        ];
+        for (const flag of ['description', 'forced', 'sdh']) {
+            if (track[flag] === true) parts.push(this._quickText(flag));
+        }
+        return parts.join(' · ');
+    }
+
     _quickRows(language, current) {
         const t = key => this._quickText(key);
         const items = videoFitOptions(language);
@@ -1605,11 +1698,19 @@ class VideoPlayer {
                 id: kind, dynamic: true, title: t(kind), detail: t('trackHelp'), value: tracks.selected,
                 items: tracks.options.map((track, index) => ({
                     value: track.id,
-                    label: track.role === 'default' ? t('sourceDefault') : track.role === 'off' ? t('off') :
-                        t('track') + ' ' + formatters().number(index + 1) + ' · ' +
-                        (/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(track.language ?? '') ? isolate(track.language) : t('unknown')),
+                    label: this._trackLabel(track, index, language),
                 })),
-                confirm: value => ({ ok: this._tracks.select(kind, value) }),
+                confirm: value => ({ ok: current() && this._tracks.select(kind, value) }),
+            });
+        }
+        if (this._tracks?.canDelay) {
+            rows.push({
+                id: 'caption-delay', dynamic: true, title: t('delay'), detail: t('delayHelp'), value: this._tracks.delay,
+                items: captionDelays.map(value => ({
+                    value,
+                    label: (value > 0 ? '+' : '') + formatters(language).number(value / 1000) + (language.startsWith('ar') ? ' ث' : ' s'),
+                })),
+                confirm: value => ({ ok: current() && this._tracks.setDelay(value) }),
             });
         }
         return rows;

@@ -3,6 +3,8 @@ import { formatters } from '../../i18n/formatters.js';
 import AccountControls from './AccountControls.js';
 import { accountText } from './AccountText.js';
 import { PAGES } from '../../config/AppConstants.js';
+import { captionStyle, captionStyleIds } from '../../services/CaptionCues.js';
+import { mediaTrackText } from '../../services/MediaTrackText.js';
 import { videoFitText } from '../../services/PlaybackPolicy.js';
 import SettingPicker, { dismissEditing } from '../../components/SettingPicker/SettingPicker.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
@@ -167,7 +169,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? accountText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -352,7 +354,9 @@ export default class SettingsPage {
             return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
         }
         if (item.section === 'player' && typeof value === 'number') return this._seconds(value);
-        if (item.id === 'live.wrap') return this.t('settings.live.wrap.value.' + value);
+        if (item.id === 'live.wrap' || item.section === 'media' && typeof value === 'boolean') {
+            return this.t('settings.' + item.id + '.value.' + value);
+        }
         return typeof value === 'boolean' ? this.t(value ? 'on' : 'off') :
             this.t('settings.' + item.id + '.value.' + value, String(value));
     }
@@ -456,17 +460,21 @@ export default class SettingsPage {
         }
         const saved = snapshot.saved[item.id];
         let base = snapshot;
+        const cueSample = captionStyleIds.includes(item.id) ? this._captionSample(snapshot.effective) : null;
         await this.openPicker({
             title, detail: help, invoker: button,
-            sample: this._choiceSample(item),
+            sample: cueSample ?? this._choiceSample(item),
             items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
             value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
-            preview: item.effectiveAt === 'now' && item.section !== 'locale' ? value => {
+            preview: cueSample ? value => {
+                captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
+                return { ok: true };
+            } : item.effectiveAt === 'now' && item.section !== 'locale' && item.section !== 'media' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
             } : undefined,
-            cancelPreview: item.section === 'locale' ? undefined : () => {
+            cancelPreview: item.section === 'locale' || item.section === 'media' ? undefined : () => {
                 this.writer.cancelPreview();
                 this.applyAppearance?.();
             },
@@ -476,6 +484,20 @@ export default class SettingsPage {
                 return result;
             },
         });
+    }
+
+    _captionSample(values) {
+        const sample = document.createElement('figure');
+        sample.className = 'settings-caption-sample';
+        sample.setAttribute('aria-hidden', 'true');
+        const cue = document.createElement('span');
+        cue.className = 'caption-text';
+        cue.dir = 'rtl';
+        cue.lang = 'ar';
+        cue.textContent = formatters(this.language).digits('المحطة ١ · أخبار المساء\nتبدأ النشرة عند الساعة ٢');
+        captionStyle(cue, values);
+        sample.append(cue);
+        return sample;
     }
 
     _choiceSample(item) {

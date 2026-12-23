@@ -373,3 +373,64 @@ test('successful fullscreen Live reconnect restores playback control focus', asy
     assert.deepEqual(loads, [undefined, episode]);
     assert.deepEqual(focused, ['playback']);
 });
+
+test('scoped mounted playback applies defaults, renders plain timed captions and resets delay on item change', t => {
+    const { player, video, loads } = setup(t);
+    const previousDocument = globalThis.document;
+    t.after(() => { globalThis.document = previousDocument; });
+    video.style = {};
+    const text = { style: {}, dataset: {}, textContent: '' };
+    globalThis.document = {
+        documentElement: { lang: 'ar' }, hidden: false, createElement: () => text,
+    };
+    player._reader = { getSnapshot: () => ({ ready: true, effective: {
+        'audio.language': 'ui', 'captions.mode': 'preferred', 'captions.position': 'top',
+        'captions.size': 150, 'captions.color': 'yellow',
+    } }) };
+    player._quick = { refresh() {}, close() {} };
+    Object.assign(player._els.root, { append() {} });
+    Object.assign(player._els, { subtitle: {}, title: {}, overlay: {}, captionText: text, loading: player._els.root });
+    for (const method of ['_showOverlay', '_showLoading', '_syncPlayState', 'setEpisodeNavigation', 'refreshChannelNavigation', 'enterFullscreen']) {
+        t.mock.method(player, method, () => {});
+    }
+    const selected = {};
+    let videoSeen;
+    player._createTrackAdapter = (element, { live }) => {
+        videoSeen = element;
+        assert.equal(live, false);
+        return {
+            verified: true, managedCues: true,
+            read: kind => ({
+                selected: selected[kind] ?? 'initial',
+                options: [{ id: 'initial', language: 'en' },
+                    { id: 'arabic', language: 'ar', managed: kind === 'captions' }],
+            }),
+            select(kind, id) { selected[kind] = id; return true; },
+            readCues: () => [{ startTime: 1, endTime: 2, text: '<img> سطر ١\nسطر ٢' }],
+        };
+    };
+    const load = () => player.load({ url: episode, mode: 'fullscreen', startPaused: true });
+    load();
+    video.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(videoSeen, video);
+    assert.deepEqual(selected, { audio: 'arabic', captions: 'arabic' });
+    const delay = player._quickRows('ar', () => true).find(row => row.id === 'caption-delay');
+    assert.ok(delay);
+    assert.equal(delay.confirm(500).ok, true);
+    video.currentTime = 1;
+    video.dispatchEvent(new Event('seeked'));
+    assert.equal(text.textContent, '');
+    video.currentTime = 1.5;
+    video.dispatchEvent(new Event('seeked'));
+    assert.equal(text.textContent, '<img> سطر ١\nسطر ٢');
+    assert.equal(text.dataset.position, 'top');
+    assert.equal(text.dataset.color, 'yellow');
+    assert.equal(text.dataset.size, '150');
+    load();
+    video.dispatchEvent(new Event('loadedmetadata'));
+    video.currentTime = 1;
+    video.dispatchEvent(new Event('seeked'));
+    assert.match(text.textContent, /سطر ١/);
+    assert.equal(player._quickRows('ar', () => true).find(row => row.id === 'caption-delay').value, 0);
+    assert.equal(loads.length, 2);
+});

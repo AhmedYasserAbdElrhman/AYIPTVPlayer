@@ -50,6 +50,10 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'player.fit': 'contain', 'player.nextEpisode': 'off', 'player.sleep': 'off', 'player.resume': 'ask', 'player.resumePromptSeconds': 8,
         'player.retry': 'current', 'live.output': 'auto', 'live.openMode': 'mini',
         'live.wrap': false, 'live.onReturn': 'reconnect', 'live.alternate': false,
+        'audio.language': 'default', 'audio.description': false,
+        'captions.mode': 'source', 'captions.language': 'ui', 'captions.sdh': false,
+        'captions.size': 100, 'captions.color': 'white',
+        'captions.background': 'translucent', 'captions.position': 'bottom',
         'account.hideAppearanceOffer': false,
     });
     for (const part of [core, view, view.saved, view.temporary, view.effective, view.revisions,

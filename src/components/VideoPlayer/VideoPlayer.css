@@ -400,3 +400,48 @@
 }
 
 .vplayer__sleep-back { margin-inline-start: 16px; }
+
+.caption-text {
+    color: #fff;
+    background: #000b;
+    font-family: system-ui, sans-serif;
+    font-size: clamp(22px, 3vh, 34px);
+    line-height: 1.25;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    text-shadow: 0 1px 3px #000, 0 -1px 3px #000;
+    padding: .17em .36em;
+}
+
+.caption-text[data-size="125"] { font-size: clamp(27.5px, 3.75vh, 42.5px); }
+.caption-text[data-size="150"] { font-size: clamp(33px, 4.5vh, 51px); }
+.caption-text[data-color="yellow"] { color: #ffeb3b; }
+.caption-text[data-background="opaque"] { background: #000; }
+.caption-text[data-background="transparent"] { background: transparent; }
+
+.vplayer__captions {
+    position: absolute;
+    z-index: 2;
+    left: 50%;
+    bottom: calc(6% + var(--safe-area-extra-y, 0px));
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 84%;
+    max-height: 40%;
+    overflow: hidden;
+    text-align: center;
+    pointer-events: none;
+    unicode-bidi: plaintext;
+}
+
+.vplayer__overlay--visible ~ .vplayer__captions { bottom: 30%; }
+.vplayer__captions[data-position="top"],
+.vplayer__overlay--visible ~ .vplayer__captions[data-position="top"] {
+    top: calc(6% + var(--safe-area-extra-y, 0px));
+    bottom: auto;
+}
+
+.vplayer--mini .vplayer__captions { font-size: 16px; bottom: 6%; }
+.vplayer--mini .vplayer__captions[data-size="125"] { font-size: 20px; }
+.vplayer--mini .vplayer__captions[data-size="150"] { font-size: 24px; }
+.vplayer--mini .vplayer__captions[data-position="top"] { bottom: auto; }

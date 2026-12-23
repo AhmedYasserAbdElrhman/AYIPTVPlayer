@@ -1789,3 +1789,62 @@ test('an end waiting on Resume allows native Back repair before opening Next', a
     pop();
     assert.equal(history.state.layerId, undefined);
 });
+
+test('embedded Live applies injected track preferences and keeps a manual choice through a paused reconnect', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { page, root, video, node, key, pop, history } = await mount(t, {
+        values: { 'audio.language': 'ar' }, navigation: WebOSBackHandler,
+    });
+    let selected = 'source';
+    let notify;
+    let ready = false;
+    const live = new LiveTVPage(undefined, page._reader, undefined, undefined, undefined, (element, facts) => {
+        assert.equal(element, video);
+        assert.equal(facts.live, true);
+        return {
+            verified: true,
+            read: kind => ready && kind === 'audio' ? {
+                selected, options: [{ id: 'source', language: 'en' }, { id: 'other', language: 'ar' }],
+            } : null,
+            select(kind, id) { selected = id; return true; },
+            subscribe(callback) { notify = callback; return () => { notify = null; }; },
+        };
+    });
+    page.destroy();
+    await live._player.mount(root);
+    try {
+        WebOSBackHandler.pushPageState('livetv');
+        live._player.load({ ...movie, mode: 'fullscreen', live: true, startPaused: true });
+        video.send('loadedmetadata');
+        ready = true;
+        notify();
+        assert.equal(selected, 'other');
+        assert.equal(video.paused, true);
+        node('quick-btn').click();
+        await Promise.resolve();
+        key('ArrowDown');
+        key('Enter');
+        await Promise.resolve();
+        const quick = live._player._quick;
+        quick.state.picker.choices[0].button.click();
+        quick.state.picker.keep.click();
+        await Promise.resolve();
+        await Promise.resolve();
+        pop();
+        assert.equal(selected, 'source');
+        quick.state.close.click();
+        pop();
+        assert.equal(history.state.page, 'livetv');
+
+        ready = false;
+        live._player._loadSource(movie.url);
+        selected = 'other';
+        ready = true;
+        notify();
+        assert.equal(selected, 'source');
+        assert.equal(video.paused, true);
+    } finally {
+        live._player.destroy();
+    }
+    assert.equal(notify, null);
+});
