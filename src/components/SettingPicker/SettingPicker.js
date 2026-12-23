@@ -129,6 +129,7 @@ export default class SettingPicker {
             }
             this.previewing = true;
             this.keep.removeAttribute('aria-disabled');
+            this.status.textContent = '';
             this._startTimer();
         }
         this.value = value;

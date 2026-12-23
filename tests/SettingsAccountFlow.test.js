@@ -9,7 +9,7 @@ const identity = (label, generation = 1) => ({
     sourceId: `source_${label}_123456789`, activationId: `active_${label}_${generation}_123456789`, generation,
 });
 
-function setup({ apply } = {}) {
+function setup({ apply, capabilities } = {}) {
     let now = 1000;
     let records = [];
     let active;
@@ -37,7 +37,7 @@ function setup({ apply } = {}) {
             const current = () => active === bridge;
             const bridge = createSettingsBridge({
                 session, storage, retention, isCurrent: current, apply,
-                capabilities: { 'appearance.accent': true, 'player.fit': true },
+                capabilities: { 'appearance.accent': true, 'player.fit': true, ...capabilities },
             });
             active = bridge;
             assert.equal((await bridge.initialize()).ok, true);
@@ -460,4 +460,42 @@ test('copy and undo retry failed effects without rewriting, and reset reports pa
     assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
     assert.equal(b.reader.getSnapshot().effective['player.fit'], 'cover');
     page.destroy();
+});
+
+test('the font family reset choice and review use the active language', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { doc, element, pop } = fixture(t);
+    const f = setup({ capabilities: { 'text.family': ['system'], 'text.size': true } });
+    const donor = identity('alpha');
+    const a = await f.bind(donor);
+    await commit(a, 'appearance', { 'appearance.accent': 'blue' });
+    f.retention.begin(donor);
+    f.retention.recover();
+    const b = await f.bind(identity('beta'));
+    await b.account.dismissAppearanceOffer();
+    b.appearanceLibrary.preview(b.appearanceLibrary.list()[0].id);
+    assert.equal((await b.appearanceLibrary.copy()).ok, true);
+    const idle = () => new Promise(resolve => setImmediate(resolve));
+    for (const [language, family, system] of [['en', 'Font family', 'System'], ['ar', 'نوع الخط', 'النظام']]) {
+        doc.documentElement.lang = language;
+        const page = new SettingsPage({
+            ...b, library: b.appearanceLibrary, reviewSignOut() {}, signOut() {},
+        });
+        WebOSBackHandler.pushPageState('settings');
+        await page.mount(element());
+        page._selectSection('typography');
+        page.rowButtons.at(-1).click();
+        await idle();
+        const choice = page.picker.choices.find(item => item.value === 'text.family');
+        assert.equal(choice.button.textContent, family);
+        choice.button.click();
+        await idle();
+        pop();
+        await idle();
+        assert.ok(page.picker.detail.textContent.includes(family + ' · ' + system + ' → ' + system));
+        page.picker.cancel.click();
+        pop();
+        page.destroy();
+    }
 });

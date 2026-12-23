@@ -58,3 +58,9 @@ The remaining work is the shared managed Home confirmation, scrollable bilingual
 | The first flow test substituted route and sign-out callbacks, and replaced B’s copied appearance through a direct write. | The regression runs real App initialization, Login submissions, Home navigation, PlayerPage policy, Settings and Home sign-out, and neutral Login with cleared inputs and theme. B keeps the completed copy, A returns and changes only A’s own accent, and verified B return restores the same copy. The test loader substitutes Vite assets and the video load boundary. |
 
 The last verified checkpoint is Node v20.12.2 with 99/99 focused and 333/333 full tests, zero skips or cancellations, and a clean whitespace check. The correction uses the same focused and full commands above. The initial candidate's build results apply to `e9bd649`. The next exact action is independent re-review and both isolated builds of the reported correction SHA, followed by physical remote, browser layout and device storage checks when available.
+
+### Final review follow-up
+
+Independent review of `0b4b2006298bdb8a6edc92e4264a6300fbd1b8a8` identified two remaining details. The field selector and confirmation now show the localized Font family label in English and Arabic. A successful re-preview now clears stale expiry or copy errors. Timed previews still show their timer instructions. The new tests reproduced both findings before the fix and verify both reset labels and re-preview after either error.
+
+The verified checkpoint is 101/101 focused and 335/335 full tests on Node v20.12.2, with zero failures, skips or cancellations. The next exact action is independent re-review and both isolated builds on the follow-up SHA reported separately.

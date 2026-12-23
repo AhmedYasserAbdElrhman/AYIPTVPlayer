@@ -58,6 +58,7 @@ const TEXT = {
     'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
     'settings.appearance.theme.value.black': ['Black', 'أسود'],
     'settings.appearance.theme.value.light': ['Light', 'فاتح'],
+    'settings.text.family.name': ['Font family', 'نوع الخط'],
     'settings.text.family.value.system': ['System', 'النظام'],
     'settings.appearance.accent.name': ['Accent color', 'اللون المميّز'],
     'settings.appearance.accent.help': ['Changes highlights, buttons and progress bars.', 'يغيّر لون التمييز والأزرار وأشرطة التقدّم.'],

@@ -430,3 +430,27 @@ test('a long reset summary is reachable and scrollable from default Cancel with 
     assert.equal(doc.activeElement, picker.keep);
     picker.destroy();
 });
+
+test('successful untimed re-preview clears an expired or failed copy message', async t => {
+    const { element } = fixture(t);
+    WebOSBackHandler.pushPageState('settings');
+    const picker = new SettingPicker({ translate: value => value });
+    await picker.open(element(), {
+        title: 'Saved appearances',
+        items: [{ value: 1, label: 'Style 1' }, { value: 2, label: 'Style 2' }],
+        noPreviewTimer: true,
+        requirePreview: true,
+        confirm: () => ({ ok: false, message: 'Could not copy this appearance.' }),
+        preview: () => ({ ok: true }),
+    });
+    picker.choices[0].button.click();
+    picker.invalidatePreview('Style 1 expired.', 1);
+    assert.equal(picker.status.textContent, 'Style 1 expired.');
+    picker.choices[1].button.click();
+    assert.equal(picker.status.textContent, '');
+    await picker._confirm();
+    assert.equal(picker.status.textContent, 'Could not copy this appearance.');
+    picker.choices[1].button.click();
+    assert.equal(picker.status.textContent, '');
+    picker.destroy();
+});
