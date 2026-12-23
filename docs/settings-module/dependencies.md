@@ -31,6 +31,6 @@ The dependency order below is the execution prompt's section 8 order. Case owner
 
 ## Gates and ownership
 
-The foundation gate requires T1 injected ports, T6 verified ownership and T11a lifecycle safety together. T2 remains opt-in with a local synthetic build and must not combine shared and scoped writes. The base gate reviews the combined first eleven rows through 13a against plan section 10. T12 and T14 remain removable extensions.
+The foundation gate requires T1 injected ports, T6 verified ownership and T11a lifecycle safety together. T2 remains opt-in with a local synthetic build and must not combine shared and scoped writes. The base gate reviews the combined first eleven rows through 13a against plan section 10. T12 is pending an owner policy decision. T14 is approved within the standing local authority and planned as a removable extension; implementation waits only for the stable Xtream prerequisite and its assigned phase work.
 
 One author owns one part branch and its assigned handoff. Shared files—including app entry, settings definitions, authentication, routing, storage, player components, shared tests and central records—need a single reserved writer at a time. Parallel work requires explicit owner approval, separate workspaces and disjoint owned paths. Central records are written only by the integration owner as an assigned documentation author on a dedicated part branch.

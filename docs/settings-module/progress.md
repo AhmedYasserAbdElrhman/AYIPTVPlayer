@@ -40,7 +40,7 @@ Foundation work through T11a is implemented and locally integrated according to 
 | 10-guide | NOT_STARTED | — | Base review and direct dependencies | Track after base review |
 | 13b-diagnostics | NOT_STARTED | — | Base review and direct dependencies | Track after base review |
 | 12-family | BLOCKED | — | Policy unresolved | Obtain approved family policy and consumer inventory |
-| 14-playlists | DEFERRED | — | Stable Xtream prerequisite | Resume when prerequisite is met |
+| 14-playlists | PLANNED | — | Stable Xtream prerequisite pending | Begin when the prerequisite is met |
 
 ## Current documentation assignment
 
