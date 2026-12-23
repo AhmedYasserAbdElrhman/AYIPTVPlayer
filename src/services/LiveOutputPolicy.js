@@ -44,6 +44,7 @@ const REASONS = {
     'provider-restriction': ['The provider does not allow the requested Live output.', 'المزوّد لا يسمح بصيغة البث المباشر المطلوبة.'],
     'ts-unverified': ['Direct MPEG-TS has not been verified on this TV.', 'لم يتم التحقق من بث MPEG-TS المباشر على هذا التلفزيون.'],
     'channel-loading': ['Checking channel availability…', 'جارٍ التحقق من توفر القناة…'],
+    'catalogue-unavailable': ['Could not check channel availability.', 'تعذّر التحقق من توفر القناة.'],
     'channel-unavailable': ['This channel is unavailable.', 'هذه القناة غير متاحة.'],
 };
 

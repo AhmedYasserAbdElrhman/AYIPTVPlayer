@@ -69,3 +69,11 @@ Re-review of `da7033e428726adbac572be0c09340bc92113f70` found lost Live intent w
 - A scoped foreground, automatic or manual reconnect checks the same live channel, selected output, current account generation, source and actual provider session expiry before opening the existing URL. A removed channel, explicit lock, unavailable catalogue, expiry or format restriction ends the attempt with the relevant reason. A pending check cannot reopen after Back, hide or source replacement.
 
 Final focused Node suites passed 136/136 and the full suite passed 307/307 with zero skips or cancellations. Whitespace and added-line sensitive-pattern checks passed. The next action is re-review of the exact correction SHA, then both isolated package builds. Physical LG and direct MPEG-TS remain unverified.
+
+### Third independent review correction checkpoint
+
+Re-review of `6bc2e89fa7e8ee8fbaadec24a3695b980daded17` found that transient catalogue failures could disable manual reconnect and an interrupted embedded tune could leave a stale checking message. Three tests reproduced those failures before the correction.
+
+Live admission distinguishes a catalogue failure from a confirmed unavailable channel, provider access denial and expiry. A temporary failure reports that channel availability could not be checked and retains manual OK. Every subsequent attempt still requires fresh admission before opening the existing URL. Pending embedded availability checks restore the preceding status when canceled on Back, background or an explicit return to the playing channel. Late results cannot redraw or tune after cancellation.
+
+Final focused Node suites passed 140/140 and the full suite passed 311/311 with zero skips or cancellations. Fixtures cover temporary error followed by successful manual reconnect, a malformed response shared with Home, provider denial, and canceled initial and CH checks whose results arrive late. The last checkpoint includes whitespace and added-line sensitive-pattern checks. The next action is independent re-review and both isolated package builds. Physical LG and direct MPEG-TS evidence remain pending.

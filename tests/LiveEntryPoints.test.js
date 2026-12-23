@@ -199,3 +199,59 @@ test('a superseded embedded lookup cannot retune after the latest selection', as
     assert.equal(load.mock.callCount(), 1);
     assert.equal(record.mock.callCount(), 1);
 });
+
+for (const interruption of ['background', 'back']) {
+    test('canceling a pending Live availability check via ' + interruption + ' restores the stable status', async t => {
+        const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
+        globalThis.document = { hidden: false };
+        t.after(() => { delete globalThis.document; });
+        t.mock.method(navigation, 'requestBack', () => {});
+        const reader = { getSnapshot: () => ({ ready: true, saved: {} }) };
+        const page = new LiveTVPage(undefined, reader, session);
+        const outputStatus = {};
+        page._el = { outputStatus, outputAuto: {} };
+        page._viewStreams = channels;
+        if (interruption === 'back') {
+            page._isFS = true;
+            page._playingId = 10;
+            page._setOutputInfo({ format: 'hls', reason: 'auto-hls' }, null);
+        }
+        const stable = outputStatus.textContent ?? '';
+        let release;
+        t.mock.method(LiveService, 'getPlaybackStreams', () => new Promise(resolve => { release = resolve; }));
+        const play = t.mock.method(page._player, 'load', () => {});
+        const request = interruption === 'back' ? page._switchChannel(1) : page._activateChannel(channels[0]);
+        assert.match(outputStatus.textContent, /Checking channel/);
+        if (interruption === 'back') page._goBack();
+        else {
+            page.onBackground();
+            page.onForeground();
+        }
+        assert.equal(outputStatus.textContent, stable);
+        release(channels);
+        await request;
+        assert.equal(outputStatus.textContent, stable);
+        assert.equal(play.mock.callCount(), 0);
+        assert.equal(page._playingId, interruption === 'back' ? 10 : null);
+    });
+}
+
+test('a malformed warm response remains retryable while a provider access denial is definitive', async t => {
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    LiveService.clearCache();
+    t.after(() => LiveService.clearCache());
+    let reply;
+    const fetch = t.mock.method(client, 'execute', () => new Promise((resolve, reject) => { reply = { resolve, reject }; }));
+    const options = { session: session(), current: () => true, output: 'hls' };
+    const home = LiveService.getStreams();
+    const fresh = LiveService.checkReopen(10, options);
+    reply.resolve({ unexpected: true });
+    assert.deepEqual(await home, []);
+    assert.deepEqual(await fresh, { reason: 'catalogue-unavailable', retryable: true });
+    assert.equal(fetch.mock.callCount(), 1);
+
+    const denied = LiveService.checkReopen(10, options);
+    reply.reject(Object.assign(new Error('fixture provider denied access'), { statusCode: 403 }));
+    assert.deepEqual(await denied, { reason: 'channel-unavailable' });
+    assert.equal(fetch.mock.callCount(), 2);
+});

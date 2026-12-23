@@ -287,3 +287,32 @@ test('Back retires a Live reopen awaiting fresh admission', async t => {
     await Promise.resolve();
     assert.deepEqual(loads, []);
 });
+
+test('a temporary catalogue failure keeps manual OK available until fresh access succeeds', async t => {
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const { player, loads, timers, fail } = setup(t);
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    let available = false;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => {
+        if (!available) throw new TypeError('fixture catalogue temporarily unavailable');
+        return [{ stream_id: 10 }];
+    });
+    const session = { userInfo: {} };
+    player._isLive = true;
+    player._currentInfo = {
+        url: episode, authorizeReopen: current => LiveService.checkReopen(10, { session, current, output: 'hls' }),
+    };
+    fail(2);
+    const [queued] = timers.keys();
+    timers.delete(queued);
+    queued();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(loads, []);
+    assert.equal(timers.size, 0);
+    assert.match(player._els.errorText.textContent, /check channel availability.*OK to retry/i);
+    available = true;
+    assert.equal(player.retryIfFailed(), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(loads, [episode]);
+});

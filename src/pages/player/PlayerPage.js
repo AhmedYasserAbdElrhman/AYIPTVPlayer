@@ -247,13 +247,13 @@ class PlayerPage {
         const request = this._pendingLiveTune = { info, autoOnce };
         const current = () => this._pendingLiveTune === request &&
             this.isAccountCurrent() && this._liveSession() === session;
-        const channel = await LiveService.getPlaybackChannel(info.contentId, { session, current });
+        const result = await LiveService.getPlaybackChannel(info.contentId, { session, current });
         if (!current()) return;
         const snapshot = this._reader.getSnapshot();
-        const output = LiveService.resolvePlayback(channel, {
+        const output = result.channel ? LiveService.resolvePlayback(result.channel, {
             session, current: () => current() && snapshot.ready,
             output: snapshot.saved?.['live.output'], autoOnce,
-        });
+        }) : result;
         this._pendingLiveTune = null;
         this._clearLiveStatus();
         if (!output.url) {

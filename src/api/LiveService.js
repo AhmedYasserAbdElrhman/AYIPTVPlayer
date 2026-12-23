@@ -6,6 +6,8 @@ import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
 import Settings from '../config/settings.js';
 
+const INVALID_CATALOGUE = Symbol('invalid Live catalogue');
+
 /**
  * Service for all Live TV related API actions.
  * Now uses Router for clean endpoint definitions.
@@ -47,11 +49,14 @@ class LiveService {
             const data = await client.execute(Endpoint.liveStreams(categoryId), {
                 requestId: `live_streams_${categoryId || 'all'}`,
             });
-            return Array.isArray(data) ? data : [];
+            return Array.isArray(data) ? data : INVALID_CATALOGUE;
         };
         const ttl = categoryId ? undefined : Infinity;
-        if (fresh) return this._cache.load(cacheKey, fetch, forceRefresh, ttl);
-        return fetchWithCache(this._cache, cacheKey, fetch, { forceRefresh, ttl });
+        const data = await (fresh ? this._cache.load(cacheKey, fetch, forceRefresh, ttl)
+            : fetchWithCache(this._cache, cacheKey, fetch, { forceRefresh, ttl }));
+        if (Array.isArray(data)) return data;
+        if (fresh) throw new TypeError('Invalid Live catalogue response');
+        return [];
     }
 
     /** Fetch current channel admission data, sharing an in-flight catalogue request. */
@@ -79,19 +84,22 @@ class LiveService {
     }
 
     async getPlaybackChannel(id, { session, current }) {
-        if (!this._canAdmit(id, session, current)) return null;
+        const denied = { reason: 'channel-unavailable' };
+        if (!this._canAdmit(id, session, current)) return denied;
         try {
             const channels = await this.getPlaybackStreams();
-            if (this._canAdmit(id, session, current)) {
-                return channels.find(stream => String(stream?.stream_id) === String(id)) ?? null;
-            }
-        } catch { /* An unavailable catalogue cannot authorize playback. */ }
-        return null;
+            if (!this._canAdmit(id, session, current)) return denied;
+            const channel = channels.find(stream => String(stream?.stream_id) === String(id));
+            return channel ? { channel } : denied;
+        } catch (error) {
+            if (!this._canAdmit(id, session, current) || error?.statusCode === 401 || error?.statusCode === 403) return denied;
+            return { reason: 'catalogue-unavailable', retryable: true };
+        }
     }
 
     async checkReopen(id, options) {
-        const stream = await this.getPlaybackChannel(id, options);
-        return this._playbackDecision(stream, options);
+        const result = await this.getPlaybackChannel(id, options);
+        return result.channel ? this._playbackDecision(result.channel, options) : result;
     }
 
     _canAdmit(id, session, current) {
@@ -125,7 +133,8 @@ class LiveService {
      */
     getCachedCount() {
         const data = this._cache.get('live_streams_all');
-        return data ? data.length : null;
+        if (data === null) return null;
+        return data === INVALID_CATALOGUE ? 0 : data.length;
     }
 
     clearCache() {

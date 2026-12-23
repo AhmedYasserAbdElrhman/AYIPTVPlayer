@@ -861,16 +861,19 @@ class VideoPlayer {
                 this._reloadCurrentSource(count);
                 return;
             }
-            this._terminalFailure = true;
-            this._retryOnOK = false;
+            const retryable = decision.retryable === true;
+            this._terminalFailure = !retryable;
+            this._retryOnOK = retryable;
             this._showLoading(false);
-            this._els.errorText.textContent = liveOutputLabel(decision, document.documentElement?.lang?.startsWith('ar'));
+            const reason = liveOutputLabel(decision, document.documentElement?.lang?.startsWith('ar'));
+            const prompt = retryable ? this._infoText(' Press OK to retry.', ' اضغط OK لإعادة المحاولة.') : '';
+            this._els.errorText.textContent = reason + prompt;
             this._els.errorWrap.classList.add('vplayer__error--active');
             this._afterInformationCloses(() => this._dispatchEvent('player:error', {
-                retryable: false, outputFailure: decision.reason,
+                retryable, outputFailure: decision.reason,
             }));
         };
-        info.authorizeReopen(current).then(settle, () => settle({ reason: 'channel-unavailable' }));
+        info.authorizeReopen(current).then(settle, () => settle({ reason: 'catalogue-unavailable', retryable: true }));
     }
 
     _reloadCurrentSource(count) {
