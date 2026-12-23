@@ -1,3 +1,6 @@
+import { accountScope } from './AccountScope.js';
+import { readCollection, writeCollection } from './ScopedAccountData.js';
+
 /**
  * PlaybackProgressService — tracks playback position for VOD content.
  *
@@ -20,19 +23,27 @@ class PlaybackProgressService {
         this._lastSaveTime = {};
     }
 
+    invalidate() {
+        this._cache = null;
+        this._lastSaveTime = {};
+    }
+
     /**
      * Saves playback position.
      * @param {string} entryId
      * @param {number} currentTime — seconds
      * @param {number} duration — seconds
      */
-    save(entryId, currentTime, duration) {
+    save(entryId, currentTime, duration, current = () => true) {
+        if (!current()) return false;
+        this._syncThrottle();
         const now = Date.now();
         if (this._lastSaveTime[entryId] && (now - this._lastSaveTime[entryId]) < MIN_SAVE_INTERVAL) {
             return;
         }
 
-        const progress = this._load();
+        const progress = this._load(true);
+        if (!progress) return false;
         const percentage = duration > 0 ? Math.floor((currentTime / duration) * 100) : 0;
 
         // Don't overwrite with a lower position (e.g. user replayed from beginning)
@@ -52,8 +63,9 @@ class PlaybackProgressService {
             };
         }
 
-        this._save(progress);
+        if (!this._save(progress)) return false;
         this._lastSaveTime[entryId] = now;
+        return true;
     }
 
     /**
@@ -77,7 +89,8 @@ class PlaybackProgressService {
      * Clears progress for a single entry.
      */
     clear(entryId) {
-        const progress = this._load();
+        const progress = this._load(true);
+        if (!progress) return false;
         delete progress[entryId];
         this._save(progress);
     }
@@ -85,9 +98,11 @@ class PlaybackProgressService {
     /**
      * Force-saves without throttle (used on player exit).
      */
-    saveImmediate(entryId, currentTime, duration) {
+    saveImmediate(entryId, currentTime, duration, current = () => true) {
+        if (!current()) return false;
+        this._syncThrottle();
         this._lastSaveTime[entryId] = 0;
-        this.save(entryId, currentTime, duration);
+        return this.save(entryId, currentTime, duration, current);
     }
 
     /**
@@ -115,14 +130,22 @@ class PlaybackProgressService {
 
     // ─── Private ───────────────────────────────────────────────
 
-    _load() {
+    _syncThrottle() {
+        const session = accountScope()?.capture();
+        if (session === this._throttleSession) return;
+        this._throttleSession = session;
+        this._lastSaveTime = {};
+    }
+
+    _load(forWrite = false) {
+        if (accountScope()) return readCollection('progress', {}, forWrite ? null : {});
         if (this._cache) return this._cache;
 
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             this._cache = raw ? JSON.parse(raw) : {};
         } catch (err) {
-            console.warn('[PlaybackProgressService] Failed to load:', err);
+            console.warn('[PlaybackProgressService] Failed to load');
             this._cache = {};
         }
 
@@ -130,11 +153,14 @@ class PlaybackProgressService {
     }
 
     _save(progress) {
+        if (accountScope()) return writeCollection('progress', progress);
         this._cache = progress;
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+            return true;
         } catch (err) {
-            console.error('[PlaybackProgressService] Failed to save:', err);
+            console.error('[PlaybackProgressService] Failed to save');
+            return false;
         }
     }
 }

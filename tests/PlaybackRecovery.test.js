@@ -170,3 +170,138 @@ for (const [Page, field, type] of [[MoviesPage, 'stream_id', 'movie'], [SeriesPa
         assert.equal(fresh._viewItems[fresh._gridRow * 6 + fresh._gridCol][field], selected);
     });
 }
+
+test('scoped replay restores the same source and omits search and signed values from the marker', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { entry, store } = fixture(t, 'episode');
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    const binding = { ownerId: 'owner', styleId: 'style', sourceId: 'source', generation: 4 };
+    scope.bind(binding, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    WatchHistoryService.add(entry);
+    const page = new PlayerPage();
+    t.mock.method(page._player, 'isActive', () => true);
+    t.mock.method(page._player, 'getCurrentTime', () => 45);
+    page._recordHistory({
+        contentId: '5', contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 0,
+        url: SeriesService.getEpisodeUrl('5', 'mkv'), title: 'Sample series',
+    });
+    savePlayback(page, { fromDetails: true, listPage: 'series', listState: { gridRow: 4, searchQ: 'private term' } });
+    const marker = [...store.entries()].find(([key]) => key.startsWith('iptv_suspended_playback.'));
+    assert.ok(marker);
+    assert.doesNotMatch(marker[1], /https?:|secret|private term|Sample series/);
+    const state = takePlayback();
+    assert.equal(state.streamInfo.url, SeriesService.getEpisodeUrl('5', 'mkv'));
+    assert.equal(state.streamInfo.startTime, 45);
+    assert.equal(state.listState.gridRow, 4);
+    assert.equal(WatchHistoryService.getById('series:12').contentId, '7');
+    savePlayback(page);
+    scope.bind({ ...binding, generation: binding.generation + 1 }, () => true);
+    assert.equal(takePlayback(), null);
+});
+
+test('an obsolete producer cannot clear a current scoped recovery marker', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { entry, store } = fixture(t);
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    const ownerA = { ownerId: 'owner-a', styleId: 'style-a', sourceId: 'source-a', generation: 1 };
+    const ownerB = { ownerId: 'owner-b', styleId: 'style-b', sourceId: 'source-b', generation: 2 };
+    scope.bind(ownerA, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    const old = new PlayerPage();
+    scope.bind(ownerB, () => true);
+    WatchHistoryService.add(entry);
+    const active = new PlayerPage();
+    t.mock.method(active._player, 'isActive', () => true);
+    t.mock.method(active._player, 'getCurrentTime', () => 20);
+    active._recordHistory({ contentId: entry.contentId, contentType: entry.contentType, url: entry.url });
+    assert.equal(savePlayback(active), true);
+    const marker = store.get('iptv_suspended_playback.owner-b');
+    assert.equal(savePlayback(old), false);
+    assert.equal(store.get('iptv_suspended_playback.owner-b'), marker);
+    assert.equal(takePlayback().streamInfo.startTime, 20);
+});
+
+test('a scoped marker cannot substitute a prior container after the current history write fails', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { entry, store } = fixture(t);
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind({ ownerId: 'owner', sourceId: 'source', styleId: 'style', generation: 1 }, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    WatchHistoryService.add(entry);
+    const write = localStorage.setItem;
+    localStorage.setItem = (key, value) => {
+        if (key.startsWith('iptv_account_data.')) throw new Error('quota');
+        write(key, value);
+    };
+    const page = new PlayerPage();
+    t.mock.method(page._player, 'isActive', () => true);
+    t.mock.method(page._player, 'getCurrentTime', () => 20);
+    page._recordHistory({
+        contentId: entry.contentId, contentType: entry.contentType,
+        url: VodService.getStreamUrl(entry.contentId, 'mkv'),
+    });
+    assert.equal(WatchHistoryService.getById(entry.id).reference.extension, 'mp4');
+    assert.equal(savePlayback(page), false);
+    assert.equal(store.has('iptv_suspended_playback.owner'), false);
+    assert.equal(takePlayback(), null);
+});
+
+test('scoped Live TV keeps a pending reference across repeated suspension and refuses a changed container', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { default: TemplateEngine } = await import('../src/utils/templateEngine.js');
+    const { store } = fixture(t, 'live');
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind({ ownerId: 'owner', sourceId: 'source', styleId: 'style', generation: 1 }, () => true);
+    configureAccountScope(scope);
+    globalThis.document = { hidden: false };
+    t.after(() => { configureAccountScope(null); delete globalThis.document; });
+    t.mock.method(TemplateEngine, 'load', async () => {});
+    const channel = ext => ({ stream_id: '7', category_id: '4', name: 'Fixture live', container_extension: ext });
+    const fixturePage = ext => {
+        const page = new LiveTVPage();
+        page._allStreams = [channel(ext)];
+        page._buildIndex();
+        page._el = {
+            playerMount: {}, count: {}, catSearch: {}, chSearch: {}, catList: {},
+            chList: { querySelectorAll: () => [] }, catEmpty: { style: {} },
+            infoName: {}, playerPanel: { classList: { add() {} } },
+        };
+        for (const name of ['_cache', '_bind', '_clockStart', '_setupImgObserver', '_loadData', '_focusTo', '_renderCh']) {
+            t.mock.method(page, name, () => {});
+        }
+        t.mock.method(page._player, 'mount', async () => {});
+        const load = t.mock.method(page._player, 'load', () => {});
+        return { page, load };
+    };
+    const original = fixturePage('m3u8');
+    original.page._play(channel('m3u8'));
+    assert.equal(savePlayback(original.page), true);
+
+    const recovered = takePlayback();
+    const matching = fixturePage('m3u8');
+    const mounted = matching.page.mount({ style: {} }, recovered.liveState, recovered.liveReference);
+    matching.page.onBackground();
+    assert.equal(savePlayback(matching.page), true);
+    assert.match(store.get('iptv_suspended_playback.owner'), /m3u8/);
+    await mounted;
+    matching.page._applyRestoredState();
+    assert.equal(matching.load.mock.callCount(), 1);
+    assert.equal(matching.load.mock.calls[0].arguments[0].url, LiveService.getStreamUrl('7', 'm3u8'));
+
+    const pending = takePlayback();
+    const changed = fixturePage('ts');
+    await changed.page.mount({ style: {} }, pending.liveState, pending.liveReference);
+    changed.page._applyRestoredState();
+    assert.equal(changed.load.mock.callCount(), 0);
+    assert.equal(changed.page.getRecoveryReference(), null);
+    assert.equal(changed.page.getState().playingId, null);
+});

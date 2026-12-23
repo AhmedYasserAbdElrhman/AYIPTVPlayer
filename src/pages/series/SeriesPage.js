@@ -1,3 +1,4 @@
+import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
@@ -34,6 +35,7 @@ class SeriesPage {
     static PAGE_ID = 'series';
 
     constructor() {
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
         this._clockTimer = null;
@@ -94,7 +96,8 @@ class SeriesPage {
     async mount(container, restoreState) {
         this._container = container;
         this._restoreState = restoreState || null;
-        await TemplateEngine.load('pages/series/series.html', this._container);
+        await TemplateEngine.load('pages/series/series.html', container, () => this._container === container && this._accountCurrent());
+        if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
         this._container.tabIndex = -1;
         this._container.style.outline = 'none';
 
@@ -236,7 +239,7 @@ class SeriesPage {
                 SeriesService.getCategories(),
                 SeriesService.getSeries(),
             ]);
-            if (this._isDestroyed) return;
+            if (this._isDestroyed || !this._accountCurrent()) return;
 
             this._categories = categories;
             this._allItems = items;
@@ -251,8 +254,8 @@ class SeriesPage {
             }
             this._showLoading(false);
         } catch (err) {
-            if (this._isDestroyed) return;
-            console.error('[Series] Load failed:', err);
+            if (this._isDestroyed || !this._accountCurrent()) return;
+            console.error('[Series] Load failed');
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
             this._els.gridEmpty.querySelector('span').textContent = 'Failed to load series';

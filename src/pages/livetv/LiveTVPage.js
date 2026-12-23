@@ -1,3 +1,7 @@
+import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
+import Settings from '../../config/settings.js';
+import { capturePlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
+import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
@@ -47,6 +51,7 @@ class LiveTVPage {
     static PAGE_ID = 'livetv';
 
     constructor() {
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
         this._clockTimer = null;
@@ -97,10 +102,12 @@ class LiveTVPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, restoreState) {
+    async mount(container, restoreState, recoveryReference = null) {
         this._container = container;
         this._restoreState = restoreState || null;
-        await TemplateEngine.load('pages/livetv/livetv.html', this._container);
+        this._recoveryReference = recoveryReference;
+        await TemplateEngine.load('pages/livetv/livetv.html', container, () => this._container === container && !this._destroyed && this._accountCurrent());
+        if (this._container !== container || this._destroyed || !this._accountCurrent()) return;
         this._container.tabIndex = -1;
         this._container.style.outline = 'none';
 
@@ -110,7 +117,8 @@ class LiveTVPage {
         this._setupImgObserver();
 
         // Player mounts inside the panel slot
-        await this._player.mount(this._el.playerMount);
+        await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
+        if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = 'Loading channels…';
         this._loadData();
         this._focusTo(0, 0);
@@ -131,6 +139,10 @@ class LiveTVPage {
         this._nameLC.clear();
         this._el = {};
     }
+
+    isAccountCurrent() { return !this._destroyed && this._accountCurrent(); }
+
+    getRecoveryReference() { return this._recoveryReference; }
 
     getState() {
         // A second suspension can happen before the replacement catalogue arrives.
@@ -183,9 +195,12 @@ class LiveTVPage {
         const channelIndex = focused ? this._viewStreams.indexOf(focused) : -1;
         if (channelIndex >= 0) this._chIdx = channelIndex;
         const stream = this._streamById.get(String(s.playingId));
-        if (stream) this._play(stream, false);
+        const reference = this._recoveryReference;
+        this._recoveryReference = null;
+        const canTune = stream && (!reference || this._matchesRecoveryStream(reference, stream));
+        if (canTune) this._play(stream, false);
         this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
-        if (stream && s.fullscreen) this._goFullscreen();
+        if (canTune && s.fullscreen) this._goFullscreen();
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -319,7 +334,7 @@ class LiveTVPage {
                 LiveService.getCategories(),
                 LiveService.getStreams(),
             ]);
-            if (this._destroyed) return;
+            if (this._destroyed || !this._accountCurrent()) return;
 
             this._cats = cats;
             this._allStreams = streams;
@@ -337,8 +352,8 @@ class LiveTVPage {
                 if (!this._inputActive) this._focusTo(2, 0);
             }
         } catch (e) {
-            if (this._destroyed) return;
-            console.error('[LiveTV]', e);
+            if (this._destroyed || !this._accountCurrent()) return;
+            console.error('[LiveTV] Load failed');
             this._el.empty.style.display = 'flex';
             this._el.empty.querySelector('span').textContent = 'Failed to load channels';
         }
@@ -621,11 +636,19 @@ class LiveTVPage {
 
     /* ═══════════════ PLAYBACK ═══════════════ */
 
+    _streamUrl(stream) {
+        return LiveService.getStreamUrl(stream.stream_id, stream.container_extension || 'm3u8');
+    }
+
+    _matchesRecoveryStream(reference, stream) {
+        const item = { contentType: 'live', contentId: stream.stream_id };
+        const url = resolvePlaybackReference(reference, item, accountScope()?.capture(), Settings);
+        return !!url && url === this._streamUrl(stream);
+    }
+
     _play(stream, record = true) {
-        const url = LiveService.getStreamUrl(
-            stream.stream_id,
-            stream.container_extension || 'm3u8'
-        );
+        if (!this.isAccountCurrent()) return;
+        const url = this._streamUrl(stream);
 
         this._playingId = stream.stream_id;
         this._el.infoName.textContent = stream.name || 'Unknown';
@@ -646,7 +669,6 @@ class LiveTVPage {
         });
 
         if (document.hidden) this._resumeLive = true;
-        if (!record) return;
         // Record in watch history
         const entry = WatchHistoryEntry.fromPlayRequest({
             url,
@@ -656,7 +678,9 @@ class LiveTVPage {
             contentType: 'live',
             thumbnail: stream.stream_icon || '',
         });
-        WatchHistoryService.add(entry);
+        const scope = accountScope();
+        this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
+        if (record) WatchHistoryService.add(entry, this._accountCurrent);
     }
 
     _switchChannel(direction) {
@@ -690,6 +714,7 @@ class LiveTVPage {
      * We just tell it to go fullscreen and hand over key control.
      */
     _goFullscreen() {
+        if (!this._accountCurrent()) return;
         if (this._isFS || !this._player.isActive()) return;
         if (this._player.retryIfFailed()) return;
         this._isFS = true;
@@ -697,7 +722,7 @@ class LiveTVPage {
         document.removeEventListener('keydown', this._keyHandler);
         // Push a history entry so back exits fullscreen (not the page)
         if (!history.state?.fullscreen) {
-            history.pushState({ page: 'livetv', fullscreen: true }, '', window.location.href);
+            WebOSBackHandler.pushPageState(LiveTVPage.PAGE_ID, { fullscreen: true });
         }
     }
 

@@ -34,6 +34,8 @@ class Settings {
         };
 
         this._initialized = false;
+        this._saveRevision = 0;
+        this.accountSession = null;
     }
 
     /**
@@ -46,30 +48,17 @@ class Settings {
         this._initialized = true;
     }
 
-    /**
-     * Updates server connection details.
-     * @param {string} host
-     * @param {string} port
-     * @param {boolean} [useSSL=false]
-     */
-    setServer(host, port, useSSL = false) {
-        this.server.host = host.replace(/\/+$/, ''); // strip trailing slashes
-        this.server.port = port;
-        this.server.useSSL = useSSL;
-        this._saveToStorage();
-        this._notify('server', this.server);
-    }
-
-    /**
-     * Updates user credentials.
-     * @param {string} username
-     * @param {string} password
-     */
-    setCredentials(username, password) {
-        this.credentials.username = username;
-        this.credentials.password = password;
-        this._saveToStorage();
-        this._notify('credentials', this.credentials);
+    /** Publish only after the verified connection has been durably saved. */
+    async commitConnection({ server, credentials }, accountSession, current, publish) {
+        const commit = await SettingsStorage.prepareSave({ ...this.export(), server, credentials, accountSession });
+        if (!current()) throw new Error('Sign-in superseded');
+        const confirmedState = commit();
+        ++this._saveRevision;
+        this.accountSession = accountSession;
+        this.server = { ...server };
+        this.credentials = { ...credentials };
+        publish(confirmedState);
+        this._notify('connection', this.export());
     }
 
     /**
@@ -128,6 +117,7 @@ class Settings {
         
         if (includeCredentials) {
             exported.credentials = { ...this.credentials };
+            exported.accountSession = this.accountSession;
         }
         
         return exported;
@@ -138,6 +128,7 @@ class Settings {
      * @param {Object} data
      */
     import(data) {
+        if (this._importing) this.accountSession = data.accountSession ?? null;
         if (data.server) {
             this.server = { ...this.server, ...data.server };
         }
@@ -170,11 +161,14 @@ class Settings {
      * Clears all settings and removes from storage.
      */
     reset() {
+        ++this._saveRevision;
+        try { SettingsStorage.clear(); } catch { return false; }
+        this.accountSession = null;
         this.server = { host: '', port: '', useSSL: false };
         this.credentials = { username: '', password: '' };
         this.ui = { theme: 'dark', language: 'en', itemsPerPage: 20, autoplay: false };
-        SettingsStorage.clear();
         this._notify('reset', null);
+        return true;
     }
 
     /**
@@ -196,8 +190,9 @@ class Settings {
      */
     _saveToStorage() {
         const data = this.export(true); // include credentials for persistent login
-        SettingsStorage.save(data).catch(err =>
-            console.error('[Settings] Save failed:', err),
+        const revision = ++this._saveRevision;
+        SettingsStorage.save(data, () => revision === this._saveRevision).catch(() =>
+            console.error('[Settings] Save failed'),
         );
     }
 
@@ -212,7 +207,7 @@ class Settings {
             try {
                 callback(key, value);
             } catch (error) {
-                console.error('Error in settings listener:', error);
+                console.error('[Settings] Listener failed');
             }
         }
     }

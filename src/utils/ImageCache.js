@@ -19,6 +19,7 @@ class _ImageCache {
         /** @type {Array<{url: string, img: HTMLImageElement}>} */
         this._queue = [];
         this._activeCount = 0;
+        this._generation = 0;
     }
 
     /**
@@ -68,6 +69,7 @@ class _ImageCache {
     }
 
     async _processOne(url, img) {
+        const generation = this._generation;
         // Skip if element was removed from DOM while waiting
         if (!img.isConnected) {
             this._drain();
@@ -87,12 +89,12 @@ class _ImageCache {
         if (this._inflight.has(url)) {
             try {
                 const objectUrl = await this._inflight.get(url);
-                if (img.isConnected) {
+                if (generation === this._generation && img.isConnected) {
                     img.src = objectUrl;
                     img.classList.add('mcard__poster-img--loaded');
                 }
             } catch (_) {
-                if (img.isConnected) img.style.display = 'none';
+                if (generation === this._generation && img.isConnected) img.style.display = 'none';
             }
             // Don't decrement activeCount — the original fetch owns the slot
             this._drain();
@@ -102,20 +104,20 @@ class _ImageCache {
         // New fetch — occupy a concurrency slot
         this._activeCount++;
 
-        const promise = this._fetch(url);
+        const promise = this._fetch(url, generation);
         this._inflight.set(url, promise);
 
         try {
             const objectUrl = await promise;
             // Only apply if element is still in the DOM
-            if (img.isConnected) {
+            if (generation === this._generation && img.isConnected) {
                 img.src = objectUrl;
                 img.classList.add('mcard__poster-img--loaded');
             }
         } catch (_) {
-            if (img.isConnected) img.style.display = 'none';
+            if (generation === this._generation && img.isConnected) img.style.display = 'none';
         } finally {
-            this._inflight.delete(url);
+            if (this._inflight.get(url) === promise) this._inflight.delete(url);
             this._activeCount--;
             this._drain(); // kick next item in queue
         }
@@ -125,12 +127,13 @@ class _ImageCache {
      * @param {string} url
      * @returns {Promise<string>} objectURL
      */
-    async _fetch(url) {
+    async _fetch(url, generation) {
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const blob = await res.blob();
 
+        if (generation !== this._generation) throw new Error('Image request superseded');
         const objectUrl = URL.createObjectURL(blob);
         this._put(url, objectUrl);
         return objectUrl;
@@ -156,6 +159,7 @@ class _ImageCache {
 
     /** Clear entire cache and cancel pending queue */
     clear() {
+        ++this._generation;
         this._queue.length = 0;
         for (const objectUrl of this._cache.values()) {
             URL.revokeObjectURL(objectUrl);

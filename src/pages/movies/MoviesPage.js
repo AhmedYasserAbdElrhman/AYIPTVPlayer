@@ -1,3 +1,4 @@
+import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
@@ -40,6 +41,7 @@ class MoviesPage {
     static PAGE_ID = 'movies';
 
     constructor() {
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
         this._clockTimer = null;
@@ -91,7 +93,8 @@ class MoviesPage {
     async mount(container, restoreState) {
         this._container = container;
         this._restoreState = restoreState || null;
-        await TemplateEngine.load('pages/movies/movies.html', this._container);
+        await TemplateEngine.load('pages/movies/movies.html', container, () => this._container === container && this._accountCurrent());
+        if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
         this._container.tabIndex = -1;
         this._container.style.outline = 'none';
 
@@ -240,7 +243,7 @@ class MoviesPage {
                 VodService.getCategories(),
                 VodService.getStreams(),
             ]);
-            if (this._isDestroyed) return;
+            if (this._isDestroyed || !this._accountCurrent()) return;
 
             this._categories = categories;
             this._allItems = items;
@@ -256,8 +259,8 @@ class MoviesPage {
             }
             this._showLoading(false);
         } catch (err) {
-            if (this._isDestroyed) return;
-            console.error('[Movies] Load failed:', err);
+            if (this._isDestroyed || !this._accountCurrent()) return;
+            console.error('[Movies] Load failed');
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
             this._els.gridEmpty.querySelector('span').textContent = 'Failed to load movies';

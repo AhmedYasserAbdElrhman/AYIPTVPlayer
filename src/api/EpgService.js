@@ -1,5 +1,5 @@
 import client from './XtreamClient.js';
-import { Endpoint, Router } from './Router.js';
+import { Endpoint, Router } from './router.js';
 import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
 import Settings from '../config/settings.js';

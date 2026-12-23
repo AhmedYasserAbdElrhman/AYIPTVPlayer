@@ -28,7 +28,14 @@ export function getAuthErrorMessage(error) {
         return 'Server returned an unexpected response.';
     }
 
-    // Fallback to a generic message with the original error text.
-    return `Connection failed: ${msg}`;
+    if (msg === 'Pending sign-out cleanup') {
+        return 'Sign-out cleanup is pending. Check device storage and try again.';
+    }
+
+    if (msg === 'Cannot save verified connection') {
+        return 'Cannot save this connection. Check device storage.';
+    }
+
+    return 'Connection failed. Check the server address and credentials.';
 }
 

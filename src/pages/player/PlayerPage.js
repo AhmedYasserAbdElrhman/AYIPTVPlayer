@@ -1,3 +1,6 @@
+import Settings from '../../config/settings.js';
+import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
+import { capturePlaybackReference } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
@@ -39,6 +42,7 @@ class PlayerPage {
 
     constructor() {
         this._container = null;
+        this._accountCurrent = captureAccountGuard();
         this._resumeAlert = new ResumeAlert();
         this._player = new VideoPlayer({
             onRemoteAction: action => this._resumeAlert.handleAction(action),
@@ -77,8 +81,8 @@ class PlayerPage {
         this._container.innerHTML = '<div class="player-page" id="player-page"></div>';
 
         const root = this._container.querySelector('#player-page');
-        await this._player.mount(root);
-        if (this._isDestroyed) {
+        await this._player.mount(root, () => !this._isDestroyed && this._accountCurrent());
+        if (this._isDestroyed || !this._accountCurrent()) {
             this._player.destroy();
             return;
         }
@@ -166,12 +170,15 @@ class PlayerPage {
         }
     }
 
+    isAccountCurrent() { return !this._isDestroyed && this._accountCurrent(); }
+
     getRecoveryState() {
         const entry = this._historyEntry;
-        if (!entry || !this._player.isActive()) return null;
+        if (!this._accountCurrent() || !entry || !this._player.isActive()) return null;
         return {
             historyId: entry.id,
             progressKey: this._progressKey,
+            ...(this._recoveryReference && { reference: this._recoveryReference }),
             currentTime: entry.contentType === 'live' ? 0 : this._player.getRecoveryTime(),
             ...(entry.contentType === 'episode' && {
                 episode: {
@@ -185,10 +192,12 @@ class PlayerPage {
     // ─── Watch History ────────────────────────────────────────
 
     _recordHistory(streamInfo) {
-        if (!streamInfo?.contentId) return;
+        if (!this._accountCurrent() || !streamInfo?.contentId) return;
 
         const entry = WatchHistoryEntry.fromPlayRequest(streamInfo);
-        WatchHistoryService.add(entry);
+        const scope = accountScope();
+        this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
+        WatchHistoryService.add(entry, this._accountCurrent);
         this._historyEntry = entry;
         this._progressKey = entry.getProgressKey();
     }
@@ -204,9 +213,9 @@ class PlayerPage {
         // canplay does not bubble. Capture it once, even if startup takes several retries.
         this._pendingPrompt = async () => {
             this._pendingPrompt = null;
-            if (this._isDestroyed || key !== this._progressKey || document.hidden) return;
+            if (this._isDestroyed || !this._accountCurrent() || key !== this._progressKey || document.hidden) return;
             const resume = await this._resumeAlert.show(this._rootEl, progress.currentTime);
-            if (this._isDestroyed || key !== this._progressKey) return;
+            if (this._isDestroyed || !this._accountCurrent() || key !== this._progressKey) return;
             if (resume) this._player.seekTo(progress.currentTime);
             this._player.showControls();
         };
@@ -216,7 +225,7 @@ class PlayerPage {
     // ─── Progress Tracking ────────────────────────────────────
 
     _startProgressTracking() {
-        if (!this._progressKey) return;
+        if (!this._accountCurrent() || !this._progressKey) return;
         if (this._progressKey.startsWith('live:')) return;
 
         this._progressInterval = setInterval(() => {
@@ -234,7 +243,7 @@ class PlayerPage {
     }
 
     _saveCurrentProgress(immediate = false) {
-        if (!this._progressKey) return;
+        if (!this._accountCurrent() || !this._progressKey) return;
         if (this._progressKey.startsWith('live:')) return;
 
         const currentTime = this._player.getCurrentTime();
@@ -253,7 +262,7 @@ class PlayerPage {
     async _restoreEpisodeControls(contentId) {
         try {
             const info = await SeriesService.getInfo(this._seriesId);
-            if (this._isDestroyed) return;
+            if (this._isDestroyed || !this._accountCurrent()) return;
             const episodes = info?.episodes?.[this._season];
             const index = episodes?.findIndex(ep => String(ep.id) === String(contentId)) ?? -1;
             if (index < 0) return;
@@ -280,6 +289,7 @@ class PlayerPage {
     }
 
     _loadEpisode(episode) {
+        if (!this.isAccountCurrent()) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);

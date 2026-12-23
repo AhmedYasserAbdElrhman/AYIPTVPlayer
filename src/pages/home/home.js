@@ -1,3 +1,4 @@
+import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
@@ -38,6 +39,7 @@ class HomePage {
     static PAGE_ID = 'home';
 
     constructor() {
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKeyDown.bind(this);
         this._clockTimer = null;
@@ -68,7 +70,8 @@ class HomePage {
         this._container = container;
         this._session = session;
 
-        await TemplateEngine.load('pages/home/home.html', this._container);
+        await TemplateEngine.load('pages/home/home.html', container, () => this._container === container && this._accountCurrent());
+        if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
 
         this._container.setAttribute('tabindex', '-1');
         this._container.style.outline = 'none';
@@ -405,14 +408,27 @@ class HomePage {
         button.focus({ preventScroll: true });
     }
 
-    _toggleContrast() {
-        Settings.setUiConfig({ highContrast: !Settings.ui.highContrast });
+    async _toggleContrast() {
+        if (!this._accountCurrent()) return;
+        const scope = accountScope();
+        if (scope) {
+            const bridge = scope.bridge;
+            const view = bridge?.reader.getSnapshot();
+            if (!view?.ready) return;
+            await bridge.writer.commit({
+                scope: 'appearance', expectedRevision: view.revisions.appearance,
+                values: { 'appearance.highContrast': !view.effective['appearance.highContrast'] },
+            });
+            if (!this._accountCurrent() || !this._container) return;
+        } else Settings.setUiConfig({ highContrast: !Settings.ui.highContrast });
         this._renderContrast();
         this._focusSetting(this._els.contrastButton);
     }
 
     _renderContrast() {
-        const enabled = !!Settings.ui.highContrast;
+        const scope = accountScope();
+        const enabled = scope ? !!scope.bridge?.reader.getSnapshot().effective['appearance.highContrast']
+            : !!Settings.ui.highContrast;
         document.documentElement.classList.toggle('high-contrast', enabled);
         this._els.contrastButton.setAttribute('aria-pressed', String(enabled));
         this._els.contrastValue.textContent = enabled ? 'On' : 'Off';
@@ -504,17 +520,18 @@ class HomePage {
                 target.textContent = 'Loading…';
                 ({ length } = await load());
             }
-            if (target !== this._els[key]) return;
+            if (!this._accountCurrent() || target !== this._els[key]) return;
             const suffix = length === 1 || label === 'series' ? '' : 's';
             target.textContent = `${length} ${label}${suffix}`;
         } catch {
-            if (target === this._els[key]) target.textContent = 'Unavailable';
+            if (this._accountCurrent() && target === this._els[key]) target.textContent = 'Unavailable';
         }
     }
 
     // ─── Recent / Favourites ───────────────────────────────────
 
     _loadRecentItems() {
+        if (!this._accountCurrent()) return;
         // Load real watch history from service
         const entries = WatchHistoryService.getRecent(10);
         this._recentItems = entries.map(entry => {
@@ -582,39 +599,32 @@ class HomePage {
         const history = WatchHistoryService.getById('series:' + result.seriesId);
         if (history?.contentId) {
             const caught = String(history.contentId) === episodeId;
-            console.log('[CaughtUp]', result.seriesId, 'history contentId:', history.contentId,
-                '| result episodeId:', result.episodeId, '→ caught:', caught);
             return caught;
         }
         // History trimmed (MAX_ENTRIES) — fall back to playback progress.
         const latest = PlaybackProgressService.getLatestByPrefix('episode:' + result.seriesId + ':');
         if (!latest?.key) {
-            console.log('[CaughtUp]', result.seriesId, 'NO history/progress → show');
             return false;
         }
         const contentId = latest.key.split(':')[3];
         const caught = String(contentId) === episodeId;
-        console.log('[CaughtUp]', result.seriesId, 'progress contentId:', contentId,
-            '| result episodeId:', result.episodeId, '→ caught:', caught);
         return caught;
     }
 
     _renderNewEpisodes() {
+        if (!this._accountCurrent()) return;
         const section = this._els.newEpisodesSection;
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
 
         const raw = EpisodeNotificationsService.getNewEpisodes();
         const results = raw.filter(r => !this._hasCaughtUp(r));
-        console.log('[Home] newEpisodes raw:', raw.map(r => `${r.seriesId}→S${r.season}E${r.episodeNum}`),
-            '| after caught-up filter:', results.length,
-            raw.filter(r => this._hasCaughtUp(r)).map(r => `${r.seriesId} (caught up)`));
 
         const same = results.length === this._newEpisodeItems.length &&
             results.every((r, i) =>
                 r.seriesId === this._newEpisodeItems[i].seriesId &&
                 r.episodeId === this._newEpisodeItems[i].episodeId);
-        if (same) { console.log('[Home] same results as before, skip render'); return; }
+        if (same) return;
 
         this._newEpisodeCards.forEach(c => c.remove());
         this._newEpisodeCards = [];
@@ -691,6 +701,7 @@ class HomePage {
     }
 
     _toggleFavourite(item) {
+        if (!this._accountCurrent()) return;
         FavouritesService.toggle(item);
     }
 
@@ -705,6 +716,13 @@ class HomePage {
         );
     }
 
+    showLogoutFailure() {
+        const button = this._els.btnLogout;
+        if (!button) return;
+        button.querySelector('.action-btn__text').textContent = 'Logout failed';
+        button.setAttribute('aria-label', 'Logout failed. Check device storage and try again.');
+    }
+
     _handleLogout() {
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_LOGOUT, { bubbles: true })
@@ -712,7 +730,7 @@ class HomePage {
     }
 
     _openRecentItem(itemId) {
-        if (!itemId) return;
+        if (!this._accountCurrent() || !itemId) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_OPEN_ITEM, {
                 detail: { itemId },
@@ -733,6 +751,7 @@ class HomePage {
     }
 
     setFavouriteItems(items) {
+        if (!this._accountCurrent()) return;
         items.forEach(item => FavouritesService.add(item));
         this._favouriteItems = FavouritesService.getAll();
         this._renderFavourites();

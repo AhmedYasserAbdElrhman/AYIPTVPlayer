@@ -1,7 +1,16 @@
 import client from './XtreamClient.js';
-import { Endpoint } from './Router.js';
+import LiveService from './LiveService.js';
+import VodService from './VodService.js';
+import SeriesService from './SeriesService.js';
+import EpgService from './EpgService.js';
+import ImageCache from '../utils/ImageCache.js';
+import { Endpoint } from './router.js';
 import Settings from '../config/settings.js';
 import AuthResponse from '../models/AuthResponse.js';
+import SettingsStorage from '../config/SettingsStorage.js';
+import { accountScope, advanceAccountEpoch, captureAccountGuard } from '../services/AccountScope.js';
+import { clearLegacyAccountData } from '../services/AccountMigration.js';
+import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
 /**
  * Handles authentication and connection verification.
@@ -9,6 +18,8 @@ import AuthResponse from '../models/AuthResponse.js';
 class XtreamAuth {
     constructor() {
         this._session = null;
+        this._request = 0;
+        this._connectionGeneration = 0;
     }
 
     /**
@@ -18,45 +29,138 @@ class XtreamAuth {
      * @param {string} username
      * @param {string} password
      * @param {boolean} [useSSL=false]
+     * @param {AbortSignal} [signal]
      * @returns {Promise<AuthResponse>}
      */
-    async login(host, port, username, password, useSSL = false) {
-        Settings.setServer(host, port, useSSL);
-        Settings.setCredentials(username, password);
-        return this._authenticate();
+    async login(host, port, username, password, useSSL = false, signal) {
+        if (signal?.aborted) throw new Error('Sign-in superseded');
+        if (!this.retryLegacyLogout()) throw new Error('Pending sign-out cleanup');
+        const server = { host: host.replace(/\/+$/, ''), port, useSSL };
+        return this._authenticate({ server, credentials: { username, password } }, false, signal);
     }
 
-    async _authenticate() {
-        const validation = Settings.validate();
-        if (!validation.valid) {
-            throw new Error(`Missing required fields: ${validation.missing.join(', ')}`);
+    async _authenticate(connection, restoring, signal) {
+        const { server, credentials } = connection;
+        if (!server.host || !server.port || !credentials.username || !credentials.password) {
+            throw new Error('Missing required connection details');
         }
 
+        const scope = accountScope();
+        const initialState = scope ? SettingsStorage.readProtectedState() : null;
+        const persisted = () => !scope || JSON.stringify(SettingsStorage.readProtectedState()) === JSON.stringify(initialState);
+        const request = ++this._request;
+        const current = () => request === this._request && accountScope() === scope && !signal?.aborted;
+        const ensureCurrent = () => { if (!current()) throw new Error('Sign-in superseded'); };
         const data = await client.execute(Endpoint.serverInfo(), {
-            requestId: 'auth_login',
+            connection, requestId: 'auth_login', current, signal,
         });
-
-        if (!data || !data.user_info) {
-            throw new Error('Invalid server response: missing user_info');
-        }
+        ensureCurrent();
+        if (!data?.user_info) throw new Error('Invalid server response: missing user_info');
 
         const authResponse = AuthResponse.fromApi(data);
-
-        if (!authResponse.userInfo.isAuthenticated()) {
+        if (!authResponse.userInfo.isAuthenticated()
+            || (authResponse.userInfo.username && authResponse.userInfo.username !== credentials.username)) {
             throw new Error('Authentication failed: invalid credentials');
         }
+        // Authentication output is used for status and capabilities, not as a credential store.
+        authResponse.userInfo.password = '';
+        authResponse.userInfo.message = '';
 
-        this._session = authResponse;
+        let binding = null;
+        let legacy = null;
+        let durable = null;
+        let expectedState = initialState;
+        const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
+            && (!scope || scope.isEligible(binding));
+        const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
+        if (scope) {
+            if (!persisted() || (restoring && !initialState)) throw new Error('Cannot verify saved account');
+            const state = initialState;
+            const identity = await scope.resolve(connection, authResponse.userInfo.username, () => current() && persisted());
+            ensureCurrent();
+            const saved = state?.accountSession;
+            if (restoring && saved && (saved.ownerId !== identity.ownerId || saved.styleId !== identity.styleId
+                || saved.sourceId !== identity.sourceId || !Number.isSafeInteger(saved.generation)
+                || saved.generation < 1)) throw new Error('Cannot verify saved account');
 
-        return this._session;
+            const prior = saved?.generation ?? this._connectionGeneration;
+            if (!Number.isSafeInteger(prior) || prior < 0 || prior >= Number.MAX_SAFE_INTEGER) {
+                throw new Error('Cannot verify account generation');
+            }
+            const activationId = restoring ? (saved?.activationId ?? identity.sourceId) : scope.issueSessionId();
+            if (typeof activationId !== 'string' || !/^[a-z0-9_-]{16,128}$/i.test(activationId)) {
+                throw new Error('Cannot verify account activation');
+            }
+            binding = Object.freeze({ ...identity, activationId, generation: restoring && saved ? prior : prior + 1 });
+            requireEligible();
+            // Only verified restoration of the previous saved context can claim legacy data.
+            // Other paths resume existing owner journals but have no proof to start a migration.
+            const legacyVerified = restoring && !!state && !saved;
+            if (legacyVerified) legacy = scope.legacyPreferences?.(binding, Settings.ui);
+            await scope.migration.run({
+                session: binding, connection, current: mayPublish, legacyVerified,
+            });
+            requireEligible();
+            durable = () => {
+                const latest = SettingsStorage.readProtectedState();
+                return !!latest && JSON.stringify(latest) === JSON.stringify(expectedState);
+            };
+            if (restoring && !durable()) throw new Error('Cannot verify saved account');
+        }
+
+        const bridge = scope && createSettingsBridge({
+            ...scope.settingsOptions, session: binding, storage: scope.storage,
+            isCurrent: candidate => candidate.ownerId === binding.ownerId && candidate.styleId === binding.styleId
+                && candidate.generation === binding.generation && scope.isCurrent(binding),
+        });
+        const publish = confirmedState => {
+            if (scope && !restoring) expectedState = confirmedState;
+            this._connectionGeneration++;
+            this._session = authResponse;
+            if (scope) {
+                scope.bind(binding, durable);
+                scope.attachBridge(bridge);
+            }
+            this._invalidateCaches();
+        };
+        requireEligible();
+        if (restoring) publish();
+        else {
+            try { await Settings.commitConnection(connection, binding, mayPublish, publish); }
+            catch { throw new Error('Cannot save verified connection'); }
+        }
+        ensureCurrent();
+
+        if (bridge) {
+            await bridge.initialize({ legacyUI: legacy });
+            if (!scope.isCurrent(binding)) throw new Error('Account session no longer current');
+        }
+        ensureCurrent();
+        return authResponse;
+    }
+
+    _invalidateCaches() {
+        advanceAccountEpoch();
+        client.abortAll();
+        LiveService.clearCache();
+        VodService.clearCache();
+        SeriesService.clearCache();
+        EpgService.clearCache();
+        ImageCache.clear();
+        this.onConnectionChanged?.();
+    }
+
+    captureSessionGuard() {
+        return captureAccountGuard();
     }
 
     getSession() {
-        return this._session;
+        return this.isAuthenticated() ? this._session : null;
     }
 
     isAuthenticated() {
-        return this._session !== null;
+        const scope = accountScope();
+        return this._session !== null && !this.hasPendingLegacyLogout() && (!scope || !!scope.capture());
     }
 
     isExpired() {
@@ -79,22 +183,69 @@ class XtreamAuth {
         return this._session.userInfo.activeConnections || 0;
     }
 
-    logout() {
+    hasPendingLegacyLogout() {
+        try { return SettingsStorage.hasPendingLegacyLogout(); }
+        catch { return true; }
+    }
+
+    retryLegacyLogout() {
+        try {
+            if (!SettingsStorage.hasPendingLegacyLogout()) return true;
+            return Settings.reset() && this._finishLegacyLogout();
+        } catch { return false; }
+    }
+
+    _finishLegacyLogout() {
+        try {
+            return SettingsStorage.hasPendingLegacyLogout() &&
+                clearLegacyAccountData(() => localStorage) && SettingsStorage.finishLegacyLogout();
+        } catch { return false; }
+    }
+
+    _retireSession() {
+        ++this._connectionGeneration;
+        accountScope()?.dispose();
         this._session = null;
+        this._invalidateCaches();
+    }
+
+    logout({ clearCredentials = false } = {}) {
+        ++this._request;
+        if (!clearCredentials || accountScope()) {
+            if (clearCredentials && !Settings.reset()) return false;
+            this._retireSession();
+            return true;
+        }
+
+        let credentialsBefore;
+        try { credentialsBefore = SettingsStorage.beginLegacyLogout(); }
+        catch {
+            if (this.hasPendingLegacyLogout()) this._retireSession();
+            return false;
+        }
+        if (!Settings.reset()) {
+            try {
+                if (SettingsStorage.cancelLegacyLogout(credentialsBefore)) return false;
+            } catch { /* The durable intent still prevents re-entry. */ }
+            this._retireSession();
+            return false;
+        }
+        this._retireSession();
+        return this._finishLegacyLogout();
     }
 
     /**
      * Attempts to restore session from cached credentials.
      * @returns {Promise<AuthResponse|null>} Returns session if successful, null otherwise
      */
-    async restoreSession() {
+    async restoreSession(signal) {
         try {
             // Settings.init() already loaded this account. Re-saving it would
             // start two more encryption jobs while Home is being mounted.
-            if (!Settings.validate().valid) return null;
-            return await this._authenticate();
+            if (signal?.aborted || !this.retryLegacyLogout() || !Settings.validate().valid) return null;
+            return await this._authenticate(Settings.export(true), true, signal);
         } catch (error) {
-            console.warn('[XtreamAuth] Failed to restore session:', error.message);
+            if (!signal?.aborted) console.warn('[XtreamAuth] Failed to restore session');
             return null;
         }
     }

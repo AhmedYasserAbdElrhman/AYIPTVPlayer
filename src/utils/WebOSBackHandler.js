@@ -10,6 +10,9 @@ class WebOSBackHandler {
     constructor() {
         this._isInstalled = false;
         this._currentPage = null;
+        this._navigationId = null;
+        this._sequence = 0;
+        this._items = new Map();
     }
 
     /**
@@ -18,11 +21,10 @@ class WebOSBackHandler {
     install() {
         if (this._isInstalled) return;
 
-        console.log('[WebOSBackHandler] Installing via History API...');
+        this.resetNavigation();
 
         // Listen for popstate events (fired when user presses back)
         window.addEventListener('popstate', (event) => {
-            console.log('[WebOSBackHandler] popstate event received:', event.state);
             this._handleBackPressed(event.state);
         });
 
@@ -35,20 +37,42 @@ class WebOSBackHandler {
      * Call this when navigating to a new page
      */
     pushPageState(page, data = {}) {
-        const state = { page, ...data };
+        const state = { page, navigationId: this._navigationId };
+        if (data.fullscreen === true) state.fullscreen = true;
+        if (data.settings === true) state.settings = true;
+        if (data.itemInfo) {
+            state.entryId = ++this._sequence;
+            if (this._items.size === 100) this._items.delete(this._items.keys().next().value);
+            this._items.set(state.entryId, data.itemInfo);
+        }
         history.pushState(state, '', window.location.href);
-        console.log('[WebOSBackHandler] Pushed state:', state);
+    }
+
+    resetNavigation() {
+        this._navigationId = String(Date.now()) + ':' + String(Math.random());
+        this._sequence = 0;
+        this._items.clear();
+    }
+
+    resolveState(state) {
+        if (!state || state.navigationId !== this._navigationId) return null;
+        const itemInfo = this._items.get(state.entryId);
+        return itemInfo ? { ...state, itemInfo } : state;
+    }
+
+    setDetailsFocus(detailsFocus) {
+        const state = this.resolveState(globalThis.history?.state);
+        if (state?.itemInfo) this._items.set(state.entryId, { ...state.itemInfo, detailsFocus });
     }
 
     /**
      * Handle back button press
      */
     _handleBackPressed(state) {
-        console.log('[WebOSBackHandler] Back button handled, state:', state);
         const backEvent = new CustomEvent('webos:back', {
             bubbles: true,
             cancelable: false,
-            detail: { state }
+            detail: { state: this.resolveState(state) }
         });
         document.dispatchEvent(backEvent);
     }

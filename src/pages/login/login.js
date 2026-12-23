@@ -1,3 +1,4 @@
+import { accountScope } from '../../services/AccountScope.js';
 import Settings from '../../config/settings.js';
 import XtreamAuth from '../../api/XtreamAuth.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -39,7 +40,8 @@ class LoginPage {
 
     async mount(container) {
         this._container = container;
-        await TemplateEngine.load('pages/login/login.html', this._container);
+        await TemplateEngine.load('pages/login/login.html', container, () => this._container === container);
+        if (this._container !== container) return;
 
         // Make container focusable so we can pull focus away from inputs
         this._container.setAttribute('tabindex', '-1');
@@ -47,11 +49,14 @@ class LoginPage {
 
         this._cacheDom();
         this._bindEvents();
-        this._loadSavedCredentials();
+        if (XtreamAuth.hasPendingLegacyLogout()) {
+            this._showStatus(this._getErrorMessage(new Error('Pending sign-out cleanup')), 'error');
+        } else this._loadSavedCredentials();
         this._setFocus(0);
     }
 
     destroy() {
+        this._loginAttempt?.abort();
         clearTimeout(this._loginTimeout);
         document.removeEventListener('keydown', this._keyHandler);
         if (this._container) this._container.innerHTML = '';
@@ -304,12 +309,16 @@ class LoginPage {
         this._setLoading(true);
         this._showStatus('Connecting to server…', 'loading');
 
+        const container = this._container;
+        const attempt = this._loginAttempt = new AbortController();
+        const current = () => !!container && this._container === container && !attempt.signal.aborted;
         try {
-            const session = await XtreamAuth.login(host, port, username, password, useSSL);
+            const session = await XtreamAuth.login(host, port, username, password, useSSL, attempt.signal);
+            if (!current() || XtreamAuth.getSession() !== session) return;
             this._showStatus('Connected successfully!', 'success');
 
             this._loginTimeout = setTimeout(() => {
-                if (!this._container) return;
+                if (!current() || XtreamAuth.getSession() !== session) return;
                 this._container.dispatchEvent(
                     new CustomEvent(EVENTS.LOGIN_SUCCESS, {
                         detail: { session },
@@ -319,9 +328,12 @@ class LoginPage {
             }, 1000);
 
         } catch (error) {
+            if (!current()) return;
             this._setLoading(false);
             this._showStatus(this._getErrorMessage(error), 'error');
             this._setFocus(5);
+        } finally {
+            if (this._loginAttempt === attempt) this._loginAttempt = null;
         }
     }
 
@@ -345,6 +357,7 @@ class LoginPage {
     // ─── Saved Credentials ─────────────────────────────────────
 
     _loadSavedCredentials() {
+        if (accountScope()) return;
         const { server, credentials } = Settings;
 
         if (server.host) this._els.host.value = server.host;

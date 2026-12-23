@@ -113,10 +113,12 @@ class VideoPlayer {
 
     // ─── Lifecycle ───────────────────────────────────────────
 
-    async mount(container) {
+    async mount(container, current = () => true) {
         if (this._isMounted) return;
         this._container = container;
-        await TemplateEngine.load('components/VideoPlayer/VideoPlayer.html', this._container);
+        this._accountCurrent = current;
+        await TemplateEngine.load('components/VideoPlayer/VideoPlayer.html', container, current);
+        if (!current()) return;
         this._cacheDom();
         this._bindVideoEvents();
         this._bindControls();
@@ -686,7 +688,7 @@ class VideoPlayer {
 
     _retrySource() {
         this._retryTimer = null;
-        if (!this._isMounted || !this._currentInfo || this._paused) return;
+        if (!this._isMounted || !this._currentInfo || this._paused || this._accountCurrent?.() === false) return;
         this._els.errorWrap.classList.remove('vplayer__error--active');
         this._loadSource(this._currentInfo.url);
     }
@@ -717,7 +719,7 @@ class VideoPlayer {
         }
         if (this._retryCount < retryLimit) {
             this._retryCount++;
-            console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit} — ${msg}`);
+            console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit}`);
 
             this._els.errorText.textContent = `${msg} — Retrying (${this._retryCount}/${retryLimit})…`;
             this._els.errorWrap.classList.add('vplayer__error--active');
@@ -728,7 +730,7 @@ class VideoPlayer {
 
         // Non-recoverable or retries exhausted — show final error
         this._retryOnOK = retryLimit > 0;
-        console.warn(`[VideoPlayer] Playback failed: ${msg} (code ${code})`);
+        console.warn(`[VideoPlayer] Playback failed (code ${code})`);
         if (retryLimit) msg += '. Press OK to retry.';
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');

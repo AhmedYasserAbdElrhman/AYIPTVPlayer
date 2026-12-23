@@ -1,0 +1,130 @@
+const DIRECTORY = 'iptv_account_directory';
+const isOpaque = id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id);
+
+let configuredScope = null;
+let connectionEpoch = 0;
+
+export function accountScope() { return configuredScope; }
+
+export function advanceAccountEpoch() { ++connectionEpoch; }
+
+export function configureAccountScope(scope) {
+    if (configuredScope === scope) return;
+    configuredScope?.dispose();
+    configuredScope = scope;
+    advanceAccountEpoch();
+}
+
+/**
+ * The protection port must use a provisioned local secret or secure store.
+ * Provider aliases require an explicit verified mapping. Xtream supplies none.
+ */
+export class AccountScope {
+    constructor({
+        storage, protect, unprotect, issueId, migration, legacyPreferences, settingsOptions,
+        isEligible = () => true,
+    }) {
+        this.storage = storage;
+        this.migration = migration;
+        this.legacyPreferences = legacyPreferences;
+        this.settingsOptions = settingsOptions;
+        this._protect = protect;
+        this._unprotect = unprotect;
+        this._issueId = issueId;
+        this._isEligible = isEligible;
+        this._active = null;
+    }
+
+    async resolve(connection, verifiedUsername, current) {
+        try {
+            const { host, port, useSSL } = connection.server;
+            const { username } = connection.credentials;
+            const url = new URL(`${useSSL ? 'https' : 'http'}://${host}:${port}`);
+            if (verifiedUsername !== username || !username || url.username || url.password
+                || url.pathname !== '/' || url.search || url.hash) throw new Error();
+            const matchingValue = JSON.stringify([url.origin, username]);
+
+            const raw = this.storage.getItem(DIRECTORY);
+            const directory = raw === null ? { version: 1, owners: [] } : JSON.parse(raw);
+            if (directory.version !== 1 || !Array.isArray(directory.owners)) throw new Error();
+            const idSet = new Set();
+            let found = null;
+            for (const { identity, matchingReference } of directory.owners) {
+                if (!identity || Object.keys(identity).length !== 3) throw new Error();
+                for (const id of [identity.ownerId, identity.styleId, identity.sourceId]) {
+                    if (!isOpaque(id) || idSet.has(id)) throw new Error();
+                    idSet.add(id);
+                }
+                const decoded = JSON.parse(await this._unprotect(matchingReference));
+                if (typeof decoded.matchingValue !== 'string' ||
+                    Object.keys(identity).some(key => identity[key] !== decoded.identity?.[key])) throw new Error();
+                if (decoded.matchingValue === matchingValue) {
+                    if (found) throw new Error();
+                    found = identity;
+                }
+            }
+            if (!current() || this.storage.getItem(DIRECTORY) !== raw) throw new Error();
+            if (found) return Object.freeze(found);
+
+            const identity = { ownerId: this._issueId(), styleId: this._issueId(), sourceId: this._issueId() };
+            for (const id of Object.values(identity)) {
+                if (!isOpaque(id) || idSet.has(id)) throw new Error();
+                idSet.add(id);
+            }
+            const association = JSON.stringify({ identity, matchingValue });
+            const matchingReference = await this._protect(association);
+            if (typeof matchingReference !== 'string' || matchingReference === association
+                || !current() || this.storage.getItem(DIRECTORY) !== raw) throw new Error();
+            directory.owners.push({ identity, matchingReference });
+            this.storage.setItem(DIRECTORY, JSON.stringify(directory));
+            return Object.freeze(identity);
+        } catch {
+            throw new Error('Cannot verify account ownership');
+        }
+    }
+
+    issueSessionId() {
+        const id = this._issueId();
+        if (!isOpaque(id)) throw new Error('Cannot create account session');
+        return id;
+    }
+
+    bind(session, checkDurable) {
+        this.dispose();
+        this._active = { session, checkDurable, bridge: null };
+    }
+
+    attachBridge(bridge) {
+        this._active.bridge = bridge;
+    }
+
+    get bridge() { return this.capture() ? this._active.bridge : null; }
+
+    capture() {
+        const session = this._active?.session;
+        return this.isCurrent(session) ? session : null;
+    }
+
+    isEligible(session) {
+        try { return this._isEligible(session) === true; }
+        catch { return false; }
+    }
+
+    isCurrent(session) {
+        if (!session || this._active?.session !== session) return false;
+        try { return this._active.checkDurable() && this.isEligible(session); }
+        catch { return false; }
+    }
+
+    dispose() {
+        this._active?.bridge?.dispose();
+        this._active = null;
+    }
+}
+
+export function captureAccountGuard() {
+    const scope = accountScope();
+    const session = scope?.capture();
+    const epoch = connectionEpoch;
+    return () => connectionEpoch === epoch && accountScope() === scope && (!scope || scope.isCurrent(session));
+}

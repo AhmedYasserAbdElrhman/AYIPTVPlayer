@@ -1,3 +1,4 @@
+import WebOSBackHandler from '../src/utils/WebOSBackHandler.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import MediaDetailsPage from '../src/pages/details/MediaDetailsPage.js';
@@ -169,15 +170,19 @@ test('Continue follows the watched season and never opens the wrong episode afte
 
 test('Back from the player restores the chosen episode by ID and its scroll position', t => {
     const { page, el, press, focused } = setup(t, { 1: episodes(2), 2: episodes(10, 'S2') });
-    globalThis.history = {
-        state: { page: 'details', itemInfo: { item: page._item, type: 'series' } },
-        replaceState(state) { this.state = state; },
-    };
-    t.after(() => { delete globalThis.history; });
+    globalThis.window = { location: { href: 'https://app.invalid/' } };
+    globalThis.history = { pushState(state) { this.state = state; } };
+    WebOSBackHandler.resetNavigation();
+    WebOSBackHandler.pushPageState('details', { itemInfo: { item: page._item, type: 'series' } });
+    t.after(() => { delete globalThis.history; delete globalThis.window; });
     press('ArrowDown', 'ArrowRight', ...Array(9).fill('ArrowDown'), 'Enter');
-    const saved = history.state.itemInfo.detailsFocus;
+    assert.equal(history.state.itemInfo, undefined);
+    const savedState = history.state;
+    const saved = WebOSBackHandler.resolveState(savedState).itemInfo.detailsFocus;
     assert.equal(saved?.episodeId, 'S2-8');
     assert.equal(saved.scrollTop, el.episodes.scrollTop);
+    WebOSBackHandler.resetNavigation();
+    assert.equal(WebOSBackHandler.resolveState(savedState), null);
     page._info.episodes[2].unshift({ id: 'special' });
     page._renderSeriesDetails(page._info, saved);
     focused(el.episodes.children[9]);

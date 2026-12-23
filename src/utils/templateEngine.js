@@ -30,9 +30,9 @@ class TemplateEngine {
      * @param {HTMLElement} container
      * @returns {Promise<void>}
      */
-    async load(templatePath, container) {
+    async load(templatePath, container, current = () => true) {
         const html = await this.fetch(templatePath);
-        container.innerHTML = html;
+        if (current()) container.innerHTML = html;
     }
 
     /**

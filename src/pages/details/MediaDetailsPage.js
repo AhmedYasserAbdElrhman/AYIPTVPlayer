@@ -1,3 +1,5 @@
+import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
+import { captureAccountGuard } from '../../services/AccountScope.js';
 /**
  * MediaDetailsPage — shared detail page for Movies & Series.
  *
@@ -34,6 +36,7 @@ class MediaDetailsPage {
     static PAGE_ID = 'details';
 
     constructor() {
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._el = {};
         this._type = 'movie';   // 'movie' or 'series'
@@ -79,7 +82,8 @@ class MediaDetailsPage {
         this._type = type;
         this._favItem = this._buildFavItem();
 
-        await TemplateEngine.load('pages/details/details.html', this._container);
+        await TemplateEngine.load('pages/details/details.html', container, () => this._container === container && !this._isDestroyed && this._accountCurrent());
+        if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
         this._cacheDom();
         this._populateInitial();
         this._bindEvents();
@@ -195,19 +199,19 @@ class MediaDetailsPage {
             if (this._type === 'movie') {
                 const id = this._item.stream_id || this._item.id;
                 const full = await VodService.getInfo(id);
-                if (this._isDestroyed) return;
+                if (this._isDestroyed || !this._accountCurrent()) return;
                 this._info = full;
                 this._renderMovieDetails(full);
             } else {
                 const id = this._item.series_id || this._item.id;
                 const full = await SeriesService.getInfo(id);
-                if (this._isDestroyed) return;
+                if (this._isDestroyed || !this._accountCurrent()) return;
                 this._info = full;
                 this._renderSeriesDetails(full, detailsFocus);
             }
         } catch (err) {
-            console.error('[MediaDetailsPage] Failed to load details:', err);
-            if (this._isDestroyed) return;
+            console.error('[MediaDetailsPage] Failed to load details');
+            if (this._isDestroyed || !this._accountCurrent()) return;
             // Show basic info from grid item
             if (this._type === 'movie') {
                 this._renderMovieDetails({ info: this._item });
@@ -242,6 +246,7 @@ class MediaDetailsPage {
     }
 
     _playMovie() {
+        if (this._isDestroyed || !this._accountCurrent()) return;
         const item = this._item;
         const info = this._info?.info || this._info?.movie_data || {};
         const merged = { ...item, ...info };
@@ -419,21 +424,17 @@ class MediaDetailsPage {
     }
 
     _playEpisode(episode) {
+        if (!this._accountCurrent()) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
         const seriesName = this._item?.name || 'Series';
         const epTitle = episode.title || episode.name || 'Episode ' + (episode.episode_num || '');
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
-        const state = globalThis.history?.state;
-        if (state?.page === MediaDetailsPage.PAGE_ID && state.itemInfo) {
-            const detailsFocus = this._region === 'episodes' ? {
-                episodeId: String(episode.id),
-                season: this._activeSeason,
-                scrollTop: this._el.episodes.scrollTop,
-            } : null;
-            history.replaceState({ ...state, itemInfo: { ...state.itemInfo, detailsFocus } }, '');
-        }
+        const detailsFocus = this._region === 'episodes' ? {
+            episodeId: String(episode.id), season: this._activeSeason, scrollTop: this._el.episodes.scrollTop,
+        } : null;
+        WebOSBackHandler.setDetailsFocus(detailsFocus);
 
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.PLAY_REQUEST, {
@@ -510,6 +511,7 @@ class MediaDetailsPage {
     }
 
     _toggleFav() {
+        if (this._isDestroyed || !this._accountCurrent()) return;
         if (!this._favItem) return;
         FavouritesService.toggle(this._favItem);
     }
@@ -536,6 +538,7 @@ class MediaDetailsPage {
     }
 
     _resetHistory() {
+        if (this._isDestroyed || !this._accountCurrent()) return;
         const historyId = this._getHistoryId();
         WatchHistoryService.remove(historyId);
         if (this._type === 'movie') {
@@ -607,6 +610,7 @@ class MediaDetailsPage {
     }
 
     _toggleNotify() {
+        if (!this._accountCurrent()) return;
         if (this._type !== 'series' || !this._canSubscribe || !this._notifyBtn) return;
         const seriesId = String(this._item.series_id || this._item.id);
 
@@ -636,12 +640,9 @@ class MediaDetailsPage {
                 name: this._item?.name || this._info?.info?.name || 'Series',
                 cover: this._item?.cover || this._info?.info?.cover || '',
             }, baselineIds);
-            console.log('[Notify] SUBSCRIBE', seriesId, 'watchPos:', pos, 'baseline size:', baselineIds.length,
-                'total episodes:', Object.values(episodes).reduce((n, l) => n + (l?.length || 0), 0));
         }
 
         const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        console.log('[Notify] toggle done, subscribed =', subscribed, 'canSubscribe =', this._canSubscribe);
         this._notifyBtn.classList.toggle('details-notify--active', subscribed);
         const span = this._notifyBtn.querySelector('span');
         if (span) span.textContent = subscribed ? 'Following' : 'Notify me';

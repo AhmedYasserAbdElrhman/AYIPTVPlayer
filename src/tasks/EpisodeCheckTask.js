@@ -1,5 +1,5 @@
 import client from '../api/XtreamClient.js';
-import { Endpoint } from '../api/Router.js';
+import { Endpoint } from '../api/router.js';
 import XtreamAuth from '../api/XtreamAuth.js';
 import EpisodeNotificationsService from '../services/EpisodeNotificationsService.js';
 import WatchHistoryService from '../services/WatchHistoryService.js';
@@ -71,10 +71,9 @@ function _findNextNew(subscription, flatEpisodes, rawEpisodes, watchedId) {
 
 class EpisodeCheckTask {
     static async run() {
-        if (!EpisodeNotificationsService.isEnabled()) { console.log('[CheckTask] disabled, skip'); return; }
-        if (!XtreamAuth.isAuthenticated()) { console.log('[CheckTask] not authenticated, skip'); return; }
+        if (!EpisodeNotificationsService.isEnabled() || !XtreamAuth.isAuthenticated()) return;
+        const current = XtreamAuth.captureSessionGuard();
         const subscriptions = EpisodeNotificationsService.getSubscriptions();
-        console.log('[CheckTask] start, subscriptions:', subscriptions.length);
         if (!subscriptions.length) return;
 
         const previous = EpisodeNotificationsService.getNewEpisodes();
@@ -83,18 +82,16 @@ class EpisodeCheckTask {
         let nextIdx = 0;
 
         const worker = async () => {
-            while (nextIdx < subscriptions.length) {
+            while (current() && nextIdx < subscriptions.length) {
                 const sub = subscriptions[nextIdx++];
                 try {
                     const info = await client.execute(Endpoint.seriesInfo(sub.seriesId), {
-                        requestId: `epcheck_${sub.seriesId}`,
+                        requestId: `epcheck_${sub.seriesId}`, current,
                     });
+                    if (!current()) return;
                     const flat = _flattenEpisodes(info?.episodes);
                     const watchedId = _watchedEpisodeId(sub.seriesId);
                     const result = _findNextNew(sub, flat, info?.episodes, watchedId);
-                    console.log('[CheckTask]', sub.seriesId, 'fetched:', flat.length, 'episodes, watchedId:', watchedId,
-                        'new:', result ? `${result.season}E${result.episodeNum} (id ${result.episodeId})` : 'none',
-                        '| baseline size:', sub.baselineEpisodeIds?.length);
                     if (result) results.push(result);
                 } catch (_) { failedIds.add(sub.seriesId); }
             }
@@ -118,9 +115,7 @@ class EpisodeCheckTask {
             if (prev) results.push(prev);
         }
 
-        if (!XtreamAuth.isAuthenticated()) return;
-        console.log('[CheckTask] finished, results:', results.map(r => `${r.seriesId}→S${r.season}E${r.episodeNum}`));
-        EpisodeNotificationsService.setCheckResults(results);
+        if (current()) EpisodeNotificationsService.setCheckResults(results, current);
     }
 }
 

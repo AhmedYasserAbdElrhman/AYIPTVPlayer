@@ -75,9 +75,9 @@ class Router {
      * @param {Object} endpoint - Endpoint definition from Endpoint enum
      * @returns {URLRequest}
      */
-    static request(endpoint) {
+    static request(endpoint, connection = Settings) {
         const { action, params } = endpoint;
-        return new URLRequest(this._buildApiUrl(action, params), 'GET');
+        return new URLRequest(this._buildApiUrl(action, params, connection), 'GET');
     }
 
     /**
@@ -87,15 +87,19 @@ class Router {
      * @param {string} extension - File extension (m3u8, ts, mp4, mkv, etc.)
      * @returns {string}
      */
-    static stream(type, streamId, extension) {
-        const base = Settings.getBaseUrl();
-        const { username, password } = Settings.credentials;
+    static stream(type, streamId, extension, connection = Settings) {
+        const base = this.baseUrl(connection.server);
+        const { username, password } = connection.credentials;
 
         if (!Object.values(StreamType).includes(type)) {
             throw new Error(`Invalid stream type: ${type}`);
         }
 
         return `${base}/${type}/${username}/${password}/${streamId}.${extension}`;
+    }
+
+    static baseUrl({ host, port, useSSL }) {
+        return `${useSSL ? 'https' : 'http'}://${host}:${port}`;
     }
 
     /**
@@ -128,9 +132,9 @@ class Router {
      * @returns {string}
      * @private
      */
-    static _buildApiUrl(action, params) {
-        const base = Settings.getBaseUrl();
-        const { username, password } = Settings.credentials;
+    static _buildApiUrl(action, params, connection) {
+        const base = this.baseUrl(connection.server);
+        const { username, password } = connection.credentials;
 
         const query = new URLSearchParams({ username, password });
 

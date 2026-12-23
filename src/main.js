@@ -15,10 +15,8 @@ import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
-import LiveService from './api/LiveService.js';
-import VodService from './api/VodService.js';
-import SeriesService from './api/SeriesService.js';
 import Settings from './config/settings.js';
+import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
@@ -31,11 +29,14 @@ import WebOSBackHandler from './utils/WebOSBackHandler.js';
 import { PAGES, EVENTS, SELECTORS } from './config/AppConstants.js';
 import WatchHistoryService from './services/WatchHistoryService.js';
 import FavouritesService from './services/FavouritesService.js';
+import PlaybackProgressService from './services/PlaybackProgressService.js';
+import EpisodeNotificationsService from './services/EpisodeNotificationsService.js';
 import ImageCache from './utils/ImageCache.js';
 import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
 
 class App {
-    constructor() {
+    constructor(scope = null) {
+        this._scope = scope;
         this._container = null;
         this._currentPage = null;
         this._savedPageState = null;
@@ -60,11 +61,25 @@ class App {
         // Install WebOS back button handler to prevent platform exit prompts
         WebOSBackHandler.install();
 
+        // The production entry point supplies no scope until the T6/T11a gate.
+        configureAccountScope(this._scope);
+        XtreamAuth.onConnectionChanged = () => {
+            WebOSBackHandler.resetNavigation();
+            WatchHistoryService.invalidate();
+            FavouritesService.invalidate();
+            PlaybackProgressService.invalidate();
+            EpisodeNotificationsService.invalidate();
+            this._savedPageId = null;
+            this._savedPageState = null;
+            this._playerFromDetails = false;
+            if (this._currentPage?.constructor.PAGE_ID !== PAGES.LOGIN) this._destroyCurrent();
+        };
         this._bindGlobalEvents();
 
         const session = await this._splash.run();
-        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
+        this._applyAppearance();
         document.addEventListener('visibilitychange', () => {
+            if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
                 this._currentPage?.onBackground?.();
                 savePlayback(this._currentPage, {
@@ -83,7 +98,6 @@ class App {
             if (recovery) await this._restorePlayback(recovery);
             else await this._showHome(session);
         } else {
-            clearPlayback();
             await this._showLogin();
         }
 
@@ -95,12 +109,19 @@ class App {
         }
     }
 
+    _applyAppearance() {
+        const scope = accountScope();
+        const enabled = scope ? !!scope.bridge?.reader.getSnapshot().effective['appearance.highContrast']
+            : !!Settings.ui.highContrast;
+        document.documentElement.classList.toggle('high-contrast', enabled);
+    }
+
     // ─── Page navigation ─────────────────────────────────────────
 
-    async _restorePlayback({ liveState, streamInfo, listPage, listState, itemInfo }) {
+    async _restorePlayback({ liveState, liveReference, streamInfo, listPage, listState, itemInfo }) {
         // Rebuild Back destinations without mounting or fetching the intermediate pages.
         WebOSBackHandler.pushPageState(PAGES.HOME);
-        if (liveState) return this._showLiveTV(false, liveState);
+        if (liveState) return this._showLiveTV(false, liveState, liveReference);
         if (listPage) {
             this._savedPageId = listPage;
             this._savedPageState = listState;
@@ -112,37 +133,40 @@ class App {
 
     async _showLogin(skipPush) {
         this._destroyCurrent();
-        this._currentPage = new LoginPage();
-        await this._currentPage.mount(this._container);
-        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LOGIN);
+        const page = this._currentPage = new LoginPage();
+        await page.mount(this._container);
+        if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
     }
 
     async _showHome(session, skipPush) {
         this._destroyCurrent();
-        this._currentPage = new HomePage();
-        await this._currentPage.mount(this._container, session);
-        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.HOME);
+        const page = this._currentPage = new HomePage();
+        const current = XtreamAuth.captureSessionGuard();
+        await page.mount(this._container, session);
+        if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.HOME);
     }
 
-    async _showLiveTV(skipPush, restoreState) {
+    async _showLiveTV(skipPush, restoreState, recoveryReference) {
         this._destroyCurrent();
         this._currentPage = new LiveTVPage();
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
-        await this._currentPage.mount(this._container, restoreState);
+        await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
 
     async _showMovies(skipPush, restoreState) {
         this._destroyCurrent();
-        this._currentPage = new MoviesPage();
-        await this._currentPage.mount(this._container, restoreState);
-        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.MOVIES);
+        const page = this._currentPage = new MoviesPage();
+        const current = XtreamAuth.captureSessionGuard();
+        await page.mount(this._container, restoreState);
+        if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
 
     async _showSeries(skipPush, restoreState) {
         this._destroyCurrent();
-        this._currentPage = new SeriesPage();
-        await this._currentPage.mount(this._container, restoreState);
-        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.SERIES);
+        const page = this._currentPage = new SeriesPage();
+        const current = XtreamAuth.captureSessionGuard();
+        await page.mount(this._container, restoreState);
+        if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
 
     async _showDetails(itemInfo, skipPush) {
@@ -153,7 +177,7 @@ class App {
     }
 
     async _showPlayer(streamInfo) {
-        this._playerFromDetails = history.state?.page === PAGES.DETAILS;
+        this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
         this._destroyCurrent();
         this._currentPage = new PlayerPage();
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
@@ -165,22 +189,29 @@ class App {
     _bindGlobalEvents() {
         this._container.addEventListener(EVENTS.LOGIN_SUCCESS, async (e) => {
             const { session } = e.detail;
+            if (!session || session !== XtreamAuth.getSession()) return;
+            this._applyAppearance();
             await this._showHome(session);
         });
 
         this._container.addEventListener(EVENTS.HOME_LOGOUT, () => {
-            localStorage.clear();
-            LiveService.clearCache();
-            VodService.clearCache();
-            SeriesService.clearCache();
-            XtreamAuth.logout();
-            // Replace current history entry with login so the back button
-            // cannot return the user to authenticated pages after logout.
+            if (!XtreamAuth.isAuthenticated()) return;
+            if (accountScope()) {
+                this._currentPage?.onBackground?.();
+                clearPlayback();
+            }
+            const complete = XtreamAuth.logout({ clearCredentials: true });
+            if (!complete && XtreamAuth.isAuthenticated()) {
+                this._currentPage?.showLogoutFailure?.();
+                return;
+            }
+            this._applyAppearance();
             history.replaceState({ page: PAGES.LOGIN }, '');
             this._showLogin(true);
         });
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
+            if (!XtreamAuth.isAuthenticated()) return;
             this._savedPageState = null;
             this._savedPageId = null;
             const { target } = e.detail;
@@ -194,12 +225,14 @@ class App {
         });
 
         this._container.addEventListener(EVENTS.HOME_OPEN_ITEM, (e) => {
+            if (!XtreamAuth.isAuthenticated()) return;
             const { itemId } = e.detail;
             this._openHistoryItem(itemId);
         });
 
         // Listen for detail page requests
         this._container.addEventListener(EVENTS.SHOW_DETAILS, (e) => {
+            if (!XtreamAuth.isAuthenticated()) return;
             this._savedPageState = this._currentPage?.getState?.() || null;
             this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
             this._showDetails(e.detail);
@@ -207,6 +240,7 @@ class App {
 
         // Any page can request playback — navigate to PlayerPage
         this._container.addEventListener(EVENTS.PLAY_REQUEST, (e) => {
+            if (!XtreamAuth.isAuthenticated()) return;
             if (!this._savedPageState) {
                 this._savedPageState = this._currentPage?.getState?.() || null;
                 this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
@@ -216,8 +250,6 @@ class App {
 
         // Handle WebOS back button via History API popstate
         document.addEventListener(EVENTS.WEBOS_BACK, async (e) => {
-            console.log('[App] Back button pressed, state:', e.detail.state);
-
             const state = e.detail.state;
 
             // Auth guard: if not authenticated, any back navigation goes to login.
@@ -304,9 +336,10 @@ class App {
     _openHistoryItem(itemId) {
         const entry = WatchHistoryService.getById(itemId);
         if (entry) {
+            if (entry.contentType !== 'episode' && !entry.getPlaybackUrl()) return;
             if (entry.contentType === 'live') {
                 this._showPlayer({
-                    url: entry.url,
+                    url: entry.getPlaybackUrl(),
                     title: entry.name,
                     subtitle: 'Live',
                     contentId: entry.contentId,
@@ -325,7 +358,7 @@ class App {
                 });
             } else {
                 this._showPlayer({
-                    url: entry.url,
+                    url: entry.getPlaybackUrl(),
                     title: entry.name,
                     subtitle: entry.meta,
                     contentId: entry.contentId,
@@ -339,7 +372,7 @@ class App {
         const favs = FavouritesService.getAll();
         const fav = favs.find(f => f.id === itemId);
         if (!fav) {
-            console.warn('[App] Item not found:', itemId);
+
             return;
         }
 

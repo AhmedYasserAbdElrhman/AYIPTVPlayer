@@ -1,3 +1,6 @@
+import Settings from '../config/settings.js';
+import { accountScope } from '../services/AccountScope.js';
+import { resolvePlaybackReference } from '../services/PlaybackReference.js';
 /**
  * WatchHistoryEntry — data model for watch history items.
  *
@@ -16,6 +19,7 @@ class WatchHistoryEntry {
         this.meta = raw.meta || '';
         this.thumbnail = raw.thumbnail || '';
         this.url = raw.url || '';
+        this.reference = raw.reference || null;
 
         // Series-specific
         this.seriesId = raw.seriesId || null;
@@ -70,6 +74,12 @@ class WatchHistoryEntry {
      * Per-episode for series (so each episode tracks independently),
      * same as ID for movies/live.
      */
+    getPlaybackUrl() {
+        const scope = accountScope();
+        if (!scope) return this.url;
+        return resolvePlaybackReference(this.reference, this, scope.capture(), Settings);
+    }
+
     getProgressKey() {
         if (this.contentType === 'episode') {
             return `episode:${this.seriesId}:${this.season}:${this.contentId}`;

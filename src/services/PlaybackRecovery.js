@@ -1,3 +1,6 @@
+import Settings from '../config/settings.js';
+import { accountScope } from './AccountScope.js';
+import { isMediaId, resolvePlaybackReference } from './PlaybackReference.js';
 import { PAGES } from '../config/AppConstants.js';
 import LiveService from '../api/LiveService.js';
 import SeriesService from '../api/SeriesService.js';
@@ -8,20 +11,61 @@ import WatchHistoryService from './WatchHistoryService.js';
 const KEY = 'iptv_suspended_playback';
 const MAX_AGE = 30 * 60 * 1000;
 
+function access() {
+    const scope = accountScope();
+    const session = scope?.capture();
+    if (scope && !session) return null;
+    return {
+        session,
+        storage: scope ? scope.storage : localStorage,
+        key: session ? KEY + '.' + session.ownerId : KEY,
+        current: () => !scope || scope.isCurrent(session),
+    };
+}
+
+function cleanNavigation(state) {
+    if (!state) return undefined;
+    const safe = {};
+    for (const key of ['catIdx', 'chIdx', 'region', 'catScrollTop', 'chScrollTop', 'sidebarIdx', 'gridRow', 'gridCol', 'scrollTop']) {
+        if (Number.isFinite(state[key]) && state[key] >= 0) safe[key] = state[key];
+    }
+    for (const key of ['activeCat', 'focusedCatId', 'activeCatId', 'playingId', 'focusedId']) {
+        const value = state[key];
+        if (isMediaId(value) || ['__all__', '__last_watched__', '__recent__', '__favourites__'].includes(value)) safe[key] = value;
+    }
+    if (state.fullscreen === true) safe.fullscreen = true;
+    return safe;
+}
+
 export function clearPlayback() {
-    try { localStorage.removeItem(KEY); } catch { /* Storage may be unavailable. */ }
+    try {
+        const slot = access();
+        if (slot?.current()) slot.storage.removeItem(slot.key);
+    } catch { /* Storage may be unavailable. */ }
 }
 
 export function savePlayback(page, { fromDetails, listPage, listState } = {}) {
+    if (accountScope() && page?.isAccountCurrent?.() !== true) return false;
     clearPlayback();
+    try { return stagePlayback(page, fromDetails, listPage, listState); }
+    catch { return false; }
+}
+
+function stagePlayback(page, fromDetails, listPage, listState) {
+    const slot = access();
+    if (!slot) return false;
+    const { session, storage, key, current } = slot;
     const state = { savedAt: Date.now() };
+    let actualReference;
     if (page?.constructor.PAGE_ID === PAGES.LIVETV) {
-        state.liveState = page.getState();
+        state.liveState = session ? cleanNavigation(page.getState()) : page.getState();
         if (!state.liveState.playingId) return;
         state.historyId = 'live:' + state.liveState.playingId;
+        actualReference = page.getRecoveryReference?.();
     } else if (page?.constructor.PAGE_ID === PAGES.PLAYER) {
         const playback = page.getRecoveryState();
         if (!playback) return;
+        actualReference = playback.reference;
         state.historyId = playback.historyId;
         state.progressKey = playback.progressKey;
         state.currentTime = playback.currentTime;
@@ -30,44 +74,69 @@ export function savePlayback(page, { fromDetails, listPage, listState } = {}) {
             // that exact history entry without moving Continue back or storing a URL.
             const history = WatchHistoryService.getById(playback.historyId);
             if (history && history.getProgressKey() !== playback.progressKey) {
-                state.replay = { ...playback.episode, historyKey: history.getProgressKey() };
+                const { contentId, season, episodeIdx, ext } = playback.episode;
+                state.replay = { contentId, season, episodeIdx, ext, historyKey: history.getProgressKey() };
+                if (session) {
+                    state.replay.reference = playback.reference;
+                    if (!resolvePlaybackReference(playback.reference, {
+                        contentType: 'episode', contentId, season, seriesId: history.seriesId,
+                    }, session, Settings)) return false;
+                }
             }
         }
         state.fromDetails = fromDetails;
         if (fromDetails && (listPage === PAGES.MOVIES || listPage === PAGES.SERIES)) {
             state.listPage = listPage;
-            state.listState = listState;
+            state.listState = session ? cleanNavigation(listState) : listState;
         }
     } else return;
 
-    // Never copy stream URLs, credentials, posters or complete media objects.
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* Playback is already paused. */ }
+    if (session) {
+        const entry = WatchHistoryService.getById(state.historyId);
+        const historyUrl = entry?.getPlaybackUrl();
+        if (!historyUrl || (!state.replay &&
+            resolvePlaybackReference(actualReference, entry, session, Settings) !== historyUrl)) return false;
+        state.binding = session;
+        state.reference = state.replay ? entry.reference : actualReference;
+    }
+    if (!current()) return false;
+    storage.setItem(key, JSON.stringify(state));
+    return true;
 }
 
 export function takePlayback() {
     try {
-        const value = localStorage.getItem(KEY);
+        const slot = access();
+        if (!slot) return null;
+        const { session, storage, key, current } = slot;
+        const value = storage.getItem(key);
         if (!value) return null;
         // A read-only store must not restore the same record on every launch.
-        localStorage.removeItem(KEY);
+        if (!current()) return null;
+        storage.removeItem(key);
+        if (storage.getItem(key) != null) return null;
         const state = JSON.parse(value);
+        if (session && Object.keys(session).some(field => session[field] !== state.binding?.[field])) return null;
         const age = Date.now() - state.savedAt;
         if (!Number.isFinite(age) || age < 0 || age >= MAX_AGE) return null;
 
         const entry = WatchHistoryService.getById(state.historyId);
-        if (!entry?.url) return null;
-        const ext = entry.url.match(/\.([a-z0-9]+)$/i)?.[1];
+        if (!entry) return null;
+        const ext = session ? entry.reference?.extension : entry.url.match(/\.([a-z0-9]+)$/i)?.[1];
         if (!ext) return null;
         const episode = entry.contentType === 'episode';
         const live = entry.contentType === 'live';
-        const url = live ? LiveService.getStreamUrl(entry.contentId, ext)
+        const url = session ? entry.getPlaybackUrl() : live ? LiveService.getStreamUrl(entry.contentId, ext)
             : episode ? SeriesService.getEpisodeUrl(entry.contentId, ext)
                 : VodService.getStreamUrl(entry.contentId, ext);
         // The stored entry must belong to the current account and the exact episode.
-        if (url !== entry.url) return null;
+        if (!url || (session
+            ? resolvePlaybackReference(state.reference, entry, session, Settings) !== url
+            : url !== entry.url)) return null;
         if (state.liveState) {
             if (!live || String(state.liveState.playingId) !== String(entry.contentId)) return null;
-            return { liveState: state.liveState };
+            return session ? { liveState: cleanNavigation(state.liveState), liveReference: entry.reference }
+                : { liveState: state.liveState };
         }
         if (!Number.isFinite(state.currentTime) || state.currentTime < 0) return null;
 
@@ -84,8 +153,12 @@ export function takePlayback() {
             if (!/^\d+$/.test(contentId) || !/^\d+$/.test(season) || !/^[a-z0-9]+$/i.test(ext || '')) return null;
             if (!Number.isInteger(episodeIdx) || episodeIdx < 0) return null;
             if (state.progressKey !== `episode:${entry.seriesId}:${season}:${contentId}`) return null;
+            const replayUrl = session ? resolvePlaybackReference(state.replay.reference, {
+                contentId, season, seriesId: entry.seriesId, contentType: 'episode',
+            }, session, Settings) : SeriesService.getEpisodeUrl(contentId, ext);
+            if (!replayUrl || (session && state.replay.reference.extension !== ext)) return null;
             Object.assign(streamInfo, {
-                contentId, season, episodeIdx, url: SeriesService.getEpisodeUrl(contentId, ext),
+                contentId, season, episodeIdx, url: replayUrl,
                 subtitle: 'S' + season + ' · Episode ' + (episodeIdx + 1),
             });
         } else if (entry.getProgressKey() !== state.progressKey) return null;
@@ -101,7 +174,7 @@ export function takePlayback() {
         const expectedPage = episode ? PAGES.SERIES : PAGES.MOVIES;
         if (state.listPage !== expectedPage) return { streamInfo, itemInfo };
         const focusedId = String(episode ? entry.seriesId : entry.contentId);
-        const listState = state.listState && { ...state.listState, focusedId };
+        const listState = state.listState && { ...(session ? cleanNavigation(state.listState) : state.listState), focusedId };
         return { streamInfo, itemInfo, listPage: expectedPage, listState };
     } catch {
         // Missing or damaged storage must never block an authenticated launch.
