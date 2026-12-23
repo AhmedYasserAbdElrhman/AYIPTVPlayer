@@ -236,3 +236,54 @@ test('Back cancels a scheduled retry, including a callback already queued for de
     assert.equal(player.retryIfFailed(), true);
     assert.deepEqual(loads, [episode]);
 });
+
+for (const intent of ['foreground', 'manual', 'automatic']) {
+    test('Live ' + intent + ' reopen refuses a newly expired session', async t => {
+        const { default: LiveService } = await import('../src/api/LiveService.js');
+        const { player, loads, timers, fail } = setup(t);
+        globalThis.document = { hidden: false };
+        t.after(() => { delete globalThis.document; });
+        let expired = false;
+        const session = { userInfo: { isExpired: () => expired } };
+        const fetch = t.mock.method(LiveService, 'getPlaybackStreams', async () => [{ stream_id: 10 }]);
+        player._isLive = true;
+        player._currentInfo = {
+            url: episode,
+            retry: intent === 'manual' ? 'manual' : 'once',
+            authorizeReopen: current => LiveService.checkReopen(10, { current, session, output: 'hls' }),
+        };
+        if (intent === 'foreground') player.pause();
+        else fail(2);
+        expired = true;
+        if (intent === 'foreground') player.resume();
+        else if (intent === 'manual') player.retryIfFailed();
+        else {
+            const [queued] = timers.keys();
+            timers.delete(queued);
+            queued();
+        }
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(fetch.mock.callCount(), 0);
+        assert.deepEqual(loads, []);
+        assert.match(player._els.errorText.textContent, /channel is unavailable/);
+    });
+}
+
+test('Back retires a Live reopen awaiting fresh admission', async t => {
+    const { player, loads, timers, fail } = setup(t);
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    let admit;
+    player._isLive = true;
+    player._currentInfo = {
+        url: episode, authorizeReopen: () => new Promise(resolve => { admit = resolve; }),
+    };
+    fail(2);
+    const [queued] = timers.keys();
+    timers.delete(queued);
+    queued();
+    player._onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    admit({ format: 'hls' });
+    await Promise.resolve();
+    assert.deepEqual(loads, []);
+});

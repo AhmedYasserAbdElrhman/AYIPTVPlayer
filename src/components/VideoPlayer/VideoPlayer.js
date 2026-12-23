@@ -55,6 +55,7 @@ class VideoPlayer {
         // Retry state
         this._retryCount = 0;
         this._retryTimer = null;
+        this._reopenAttempt = null;
         this._savedTime = 0; // position to restore after retry
         this._pendingRestoreTime = 0;
         this._playRequest = null;
@@ -246,7 +247,8 @@ class VideoPlayer {
     pause() {
         if (!this.isActive() || this._paused) return false;
         const video = this._els.video;
-        const wasActive = !this._terminalFailure && !video.ended && ((!video.error && !this._retryOnOK) || this._retryTimer !== null);
+        const wasActive = !this._terminalFailure && !video.ended &&
+            ((!video.error && !this._retryOnOK) || this._retryTimer !== null || this._reopenAttempt !== null);
         this._paused = true;
         this._cancelStartup();
         this._cancelRetry();
@@ -259,7 +261,7 @@ class VideoPlayer {
     }
 
     resume() {
-        if (!this.isActive() || this._terminalFailure || document.hidden || this._retryTimer !== null) return;
+        if (!this.isActive() || this._terminalFailure || document.hidden || this._retryTimer !== null || this._reopenAttempt) return;
         const video = this._els.video;
         if (!this._paused && !video.paused && !video.error) return;
         this._paused = false;
@@ -331,7 +333,7 @@ class VideoPlayer {
     }
 
     retryIfFailed() {
-        if (!this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || globalThis.document?.hidden) return false;
+        if (!this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || this._reopenAttempt || globalThis.document?.hidden) return false;
         this._retryCount = 0;
         this._paused = false;
         this._retrySource();
@@ -563,7 +565,7 @@ class VideoPlayer {
             return;
         }
 
-        if (action === RemoteActions.OK && (this._retryTimer !== null || this.retryIfFailed())) return;
+        if (action === RemoteActions.OK && (this._retryTimer !== null || this._reopenAttempt || this.retryIfFailed())) return;
 
         // Show overlay on any key if hidden
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
@@ -828,7 +830,7 @@ class VideoPlayer {
     }
 
     cancelPendingRetry() {
-        if (this._retryTimer === null) return;
+        if (this._retryTimer === null && this._reopenAttempt === null) return;
         this._cancelRetry();
         this._retryOnOK = true;
         this._els.errorText.textContent = this._infoText('Playback paused. Press OK to retry.', 'توقف التشغيل مؤقتًا. اضغط OK لإعادة المحاولة.');
@@ -837,11 +839,41 @@ class VideoPlayer {
     _cancelRetry() {
         clearTimeout(this._retryTimer);
         this._retryTimer = null;
+        this._reopenAttempt = null;
     }
 
     _retrySource(count = true) {
         this._retryTimer = null;
-        if (!this._isMounted || !this._currentInfo || this._paused || this._terminalFailure || this._accountCurrent?.() === false) return;
+        const info = this._currentInfo;
+        const canReopen = () => this.isActive() && this._currentInfo === info &&
+            !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false;
+        if (!canReopen() || this._reopenAttempt) return;
+        if (!info.authorizeReopen) {
+            this._reloadCurrentSource(count);
+            return;
+        }
+        const request = this._reopenAttempt = {};
+        const current = () => this._reopenAttempt === request && canReopen();
+        const settle = decision => {
+            if (!current()) return;
+            this._reopenAttempt = null;
+            if (decision.format) {
+                this._reloadCurrentSource(count);
+                return;
+            }
+            this._terminalFailure = true;
+            this._retryOnOK = false;
+            this._showLoading(false);
+            this._els.errorText.textContent = liveOutputLabel(decision, document.documentElement?.lang?.startsWith('ar'));
+            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._afterInformationCloses(() => this._dispatchEvent('player:error', {
+                retryable: false, outputFailure: decision.reason,
+            }));
+        };
+        info.authorizeReopen(current).then(settle, () => settle({ reason: 'channel-unavailable' }));
+    }
+
+    _reloadCurrentSource(count) {
         if (count) this._infoRetries++;
         this._els.errorWrap.classList.remove('vplayer__error--active');
         this._loadSource(this._currentInfo.url);
@@ -850,7 +882,7 @@ class VideoPlayer {
     _handleError(timedOut = false) {
         const video = this._els.video;
         const code = video.error?.code;
-        if (!this._currentInfo || this._terminalFailure || (this._retryTimer !== null && code !== 3)) return;
+        if (!this._currentInfo || this._terminalFailure || ((this._retryTimer !== null || this._reopenAttempt) && code !== 3)) return;
         if (code === 3) {
             timedOut = false;
             this._cancelRetry();
@@ -1074,7 +1106,7 @@ class VideoPlayer {
     _disposeInformation(restoreFocus = false) {
         const state = this._information;
         if (!state) return;
-        this.cancelPendingRetry();
+        if (!state.closing) this.cancelPendingRetry();
         clearInterval(state.timer);
         state.unregister?.();
         this._information = null;

@@ -4,7 +4,7 @@ import Settings from '../../config/settings.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import LiveService from '../../api/LiveService.js';
-import { capturePlaybackReference, isMediaId } from '../../services/PlaybackReference.js';
+import { capturePlaybackReference } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
@@ -176,14 +176,20 @@ class PlayerPage {
     onBackground() {
         if (this._isDestroyed) return;
         this._cancelResume();
-        this._player.closeStreamInformation();
+        this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
+        this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
+        this._player.closeStreamInformation();
         this._saveCurrentProgress(true);
     }
 
     onForeground() {
         if (this._isDestroyed) return;
-        if (this._resumeLive) {
+        if (this._suspendedLiveTune) {
+            const { info, autoOnce } = this._suspendedLiveTune;
+            this._suspendedLiveTune = null;
+            this._prepareLivePlayback(info, autoOnce);
+        } else if (this._resumeLive) {
             this._resumeLive = false;
             this._player.resume();
         } else if (this._historyEntry && this._historyEntry.contentType !== 'live') {
@@ -235,37 +241,40 @@ class PlayerPage {
 
     // ─── Resume Alert ─────────────────────────────────────────
 
-    async _prepareLivePlayback(info) {
+    async _prepareLivePlayback(info, autoOnce = false) {
         if (!this.isAccountCurrent()) return;
-        let channel;
-        const id = info.contentId;
         const session = this._liveSession();
-        if (session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0) {
-            try {
-                channel = (await LiveService.getPlaybackStreams()).find(stream => String(stream?.stream_id) === String(id));
-            } catch { /* An unavailable catalogue cannot authorize a new tune. */ }
-        }
-        if (!this.isAccountCurrent() || this._liveSession() !== session) return;
-        this._tuneLive(info, channel, session);
-    }
-
-    _tuneLive(info, channel, session, autoOnce = false) {
+        const request = this._pendingLiveTune = { info, autoOnce };
+        const current = () => this._pendingLiveTune === request &&
+            this.isAccountCurrent() && this._liveSession() === session;
+        const channel = await LiveService.getPlaybackChannel(info.contentId, { session, current });
+        if (!current()) return;
         const snapshot = this._reader.getSnapshot();
         const output = LiveService.resolvePlayback(channel, {
-            session: this._liveSession(),
-            current: () => this.isAccountCurrent() && snapshot.ready && session === this._liveSession(),
+            session, current: () => current() && snapshot.ready,
             output: snapshot.saved?.['live.output'], autoOnce,
         });
-        if (!this.isAccountCurrent()) return;
+        this._pendingLiveTune = null;
         this._clearLiveStatus();
         if (!output.url) {
-            this._showLiveBlocked(output, () => this._tuneLive(info, channel, session, true));
+            let offered = true;
+            this._showLiveBlocked(output, () => {
+                if (!offered || !this.isAccountCurrent() || this._liveSession() !== session) return;
+                offered = false;
+                this._clearLiveStatus();
+                this._showLiveBlocked({ reason: 'channel-loading' });
+                return this._prepareLivePlayback(info, true);
+            });
             return;
         }
         this._resumeLive = document.hidden;
         this._preparePlayback({
             ...info, url: output.url, observedTransport: undefined,
             liveOutput: { format: output.format, reason: output.reason },
+            authorizeReopen: current => LiveService.checkReopen(info.contentId, {
+                session, output: output.format,
+                current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
+            }),
         }, false, true);
     }
 
@@ -329,6 +338,7 @@ class PlayerPage {
             startTime: info.startTime,
             observedTransport: info.observedTransport,
             liveOutput: info.liveOutput,
+            authorizeReopen: info.authorizeReopen,
         });
         if (this._reader && !info.startPaused && ['movie', 'episode'].includes(info.contentType)) {
             this._prepareResume();
@@ -490,8 +500,12 @@ class PlayerPage {
     // ─── Navigation ─────────────────────────────────────────
 
     _goBack(event) {
-        if (this._unwatchBack) this._navigation.requestBack(event);
-        else window.history.back();
+        if (this._unwatchBack) {
+            this._pendingLiveTune = null;
+            this._suspendedLiveTune = null;
+            this._player.cancelPendingRetry();
+            this._navigation.requestBack(event);
+        } else window.history.back();
     }
 }
 

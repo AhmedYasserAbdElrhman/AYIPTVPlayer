@@ -12,7 +12,7 @@ const channels = [
 const verified = { userInfo: { allowedOutputFormats: ['.M3U8', 'ts'] } };
 const session = () => verified;
 
-test('remote channel activation opens fullscreen once and CH changes the source in place', t => {
+test('remote channel activation opens fullscreen once and CH changes the source in place', async t => {
     globalThis.document = { hidden: false };
     t.after(() => { delete globalThis.document; });
     const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.openMode': 'fullscreen' } }) };
@@ -20,12 +20,13 @@ test('remote channel activation opens fullscreen once and CH changes the source 
     const el = { classList: { add() {} } };
     page._el = { infoName: {}, playerPanel: el, chList: { querySelectorAll: () => [] } };
     page._viewStreams = channels;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => channels);
     page._region = 4;
     const load = t.mock.method(page._player, 'load', () => {});
     const enter = t.mock.method(page, '_goFullscreen', () => { page._isFS = true; });
     const history = t.mock.method(WatchHistoryService, 'add', () => {});
-    page._enter();
-    page._switchChannel(1);
+    await page._enter();
+    await page._switchChannel(1);
     assert.equal(enter.mock.callCount(), 1);
     assert.equal(history.mock.callCount(), 2);
     assert.deepEqual(load.mock.calls.map(call => [call.arguments[0].mode, call.arguments[0].liveOutput.format]),
@@ -81,35 +82,37 @@ test('an explicit conflict requires Auto consent and keeps the original preferen
     assert.equal(play.mock.callCount(), 0);
     const [decision, consent] = blocked.mock.calls[0].arguments;
     assert.deepEqual(decision, { reason: 'ts-unverified', autoAvailable: true });
-    consent();
+    await consent();
     assert.equal(play.mock.calls[0].arguments[0].liveOutput.reason, 'auto-once');
     assert.equal(saved['live.output'], 'ts');
 });
 
-test('activating a denied channel repeatedly never consents to Auto', t => {
+test('activating a denied channel repeatedly never consents to Auto', async t => {
     globalThis.document = { hidden: false };
     t.after(() => { delete globalThis.document; });
     const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.output': 'ts' } }) };
     const page = new LiveTVPage(undefined, reader, session);
     page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
     page._viewStreams = channels;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => channels);
     t.mock.method(page, '_focusTo', () => {});
     t.mock.method(WatchHistoryService, 'add', () => {});
     const load = t.mock.method(page._player, 'load', () => {});
-    page._activateChannel(channels[0]);
-    page._activateChannel(channels[0]);
+    await page._activateChannel(channels[0]);
+    await page._activateChannel(channels[0]);
     assert.equal(load.mock.callCount(), 0);
-    page._useAutoOnce();
+    await page._useAutoOnce();
     assert.equal(load.mock.callCount(), 1);
 });
 
-test('Auto consent on blocked CH preserves fullscreen from the original tune intent', t => {
+test('Auto consent on blocked CH preserves fullscreen from the original tune intent', async t => {
     globalThis.document = { hidden: false };
     t.after(() => { delete globalThis.document; });
     const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.output': 'ts', 'live.openMode': 'mini' } }) };
     const page = new LiveTVPage(undefined, reader, session);
     page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
     page._viewStreams = channels;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => channels);
     page._playingId = 10;
     page._isFS = true;
     t.mock.method(page, '_focusTo', () => {});
@@ -117,9 +120,9 @@ test('Auto consent on blocked CH preserves fullscreen from the original tune int
     t.mock.method(page, '_goBack', () => { page._isFS = false; });
     const fullscreen = t.mock.method(page, '_goFullscreen', () => {});
     const load = t.mock.method(page._player, 'load', () => {});
-    page._switchChannel(1);
+    await page._switchChannel(1);
     assert.equal(load.mock.callCount(), 0);
-    page._useAutoOnce();
+    await page._useAutoOnce();
     assert.equal(load.mock.callCount(), 1);
     assert.equal(fullscreen.mock.callCount(), 1);
 });
@@ -138,4 +141,61 @@ test('playback catalogue bypasses warm Home data and reuses an active fetch', as
     assert.deepEqual(await first, await second);
     assert.equal((await first)[0].is_locked, 1);
     assert.equal(request.mock.callCount(), 2);
+});
+
+test('standalone Auto rechecks access after the provider locks the channel while consent is pending', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.output': 'ts' } }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    let catalogue = channels;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => catalogue);
+    const blocked = t.mock.method(page, '_showLiveBlocked', () => {});
+    const load = t.mock.method(page, '_preparePlayback', () => {});
+    await page._prepareLivePlayback({ contentType: 'live', contentId: 10 });
+    catalogue = [{ ...channels[0], is_locked: 1 }];
+    await blocked.mock.calls[0].arguments[1]();
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(blocked.mock.calls.at(-1).arguments[0].reason, 'channel-unavailable');
+});
+
+test('embedded CH rechecks the currently listed channel after removal', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: {} }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    page._viewStreams = channels;
+    page._playingId = 10;
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => [channels[0]]);
+    const status = t.mock.method(page, '_setOutputInfo', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    t.mock.method(WatchHistoryService, 'add', () => {});
+    await page._switchChannel(1);
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(status.mock.calls.at(-1).arguments[0].reason, 'channel-unavailable');
+});
+
+test('a superseded embedded lookup cannot retune after the latest selection', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: {} }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    page._viewStreams = channels;
+    let release;
+    t.mock.method(LiveService, 'getPlaybackStreams', () => new Promise(resolve => { release ??= resolve; })
+        .then(() => channels));
+    // Feed both simultaneous provider checks with the same in-flight promise.
+    const shared = LiveService.getPlaybackStreams();
+    LiveService.getPlaybackStreams.mock.mockImplementation(() => shared);
+    const load = t.mock.method(page._player, 'load', () => {});
+    const record = t.mock.method(WatchHistoryService, 'add', () => {});
+    const first = page._activateChannel(channels[0]);
+    const second = page._activateChannel(channels[1]);
+    release();
+    await Promise.all([first, second]);
+    assert.equal(page._playingId, 20);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(record.mock.callCount(), 1);
 });

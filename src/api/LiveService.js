@@ -73,17 +73,40 @@ class LiveService {
      * Check the active source and selected channel before constructing an Xtream Live URL.
      * The caller checks the current owner again after any asynchronous lookup.
      */
-    resolvePlayback(stream, { session, current, output, autoOnce = false }) {
-        if (!current() || !session || session.userInfo?.isExpired?.() ||
-            !isMediaId(stream?.stream_id) || Number(stream.stream_id) <= 0 ||
+    resolvePlayback(stream, options) {
+        const decision = this._playbackDecision(stream, options);
+        return decision.format ? { ...decision, url: this.getStreamUrl(stream.stream_id, decision.extension) } : decision;
+    }
+
+    async getPlaybackChannel(id, { session, current }) {
+        if (!this._canAdmit(id, session, current)) return null;
+        try {
+            const channels = await this.getPlaybackStreams();
+            if (this._canAdmit(id, session, current)) {
+                return channels.find(stream => String(stream?.stream_id) === String(id)) ?? null;
+            }
+        } catch { /* An unavailable catalogue cannot authorize playback. */ }
+        return null;
+    }
+
+    async checkReopen(id, options) {
+        const stream = await this.getPlaybackChannel(id, options);
+        return this._playbackDecision(stream, options);
+    }
+
+    _canAdmit(id, session, current) {
+        return current() && !!session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0;
+    }
+
+    _playbackDecision(stream, { session, current, output, autoOnce = false }) {
+        if (!this._canAdmit(stream?.stream_id, session, current) ||
             Number(stream.locked) === 1 || Number(stream.is_locked) === 1) {
             return { reason: 'channel-unavailable' };
         }
-        const decision = selectLiveOutput({
+        return selectLiveOutput({
             output, declared: stream.container_extension,
             allowed: session.userInfo?.allowedOutputFormats, autoOnce,
         });
-        return decision.format ? { ...decision, url: this.getStreamUrl(stream.stream_id, decision.extension) } : decision;
     }
 
     /**

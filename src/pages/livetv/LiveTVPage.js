@@ -171,8 +171,9 @@ class LiveTVPage {
     }
 
     onBackground() {
-        this._player.closeStreamInformation();
+        this._tuneRequest = null;
         if (this._player.pause()) this._resumeLive = true;
+        this._player.closeStreamInformation();
     }
 
     onForeground() {
@@ -284,6 +285,7 @@ class LiveTVPage {
             if (e.detail?.retryable) return; // Keep the existing OK prompt and channel selection.
             if (this._isFS) this._goBack();
             this._stop();
+            if (e.detail?.outputFailure) this._setOutputInfo({ reason: e.detail.outputFailure }, null);
         });
 
         // Channel switching from fullscreen player
@@ -654,13 +656,14 @@ class LiveTVPage {
         return !!url && url === this._streamUrl(stream);
     }
 
-    _activateChannel(stream) {
+    async _activateChannel(stream) {
         if (!stream) return;
         if (String(stream.stream_id) === String(this._playingId)) {
+            this._tuneRequest = null;
             this._goFullscreen();
         } else {
             const fullscreen = this._liveSession && this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen';
-            if (this._play(stream, true, false, fullscreen) && fullscreen) this._goFullscreen();
+            if (await this._requestTune(stream, true, false, fullscreen) && fullscreen) this._goFullscreen();
         }
     }
 
@@ -676,21 +679,36 @@ class LiveTVPage {
         outputStatus.hidden = !decision;
     }
 
-    _useAutoOnce() {
+    async _useAutoOnce() {
         const candidate = this._autoCandidate;
         if (!candidate) return;
-        const loaded = this._play(candidate.stream, candidate.record, true);
         if (this._region === 7) this._focusTo(4, this._chIdx);
+        const loaded = await this._requestTune(candidate.stream, candidate.record, true, candidate.fullscreen);
         if (loaded && candidate.fullscreen) this._goFullscreen();
+    }
+
+    async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
+        if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
+        const session = this._liveSession();
+        const request = this._tuneRequest = {};
+        const current = () => this._tuneRequest === request && this.isAccountCurrent() && this._liveSession() === session;
+        this._player.cancelPendingRetry();
+        this._setOutputInfo({ reason: 'channel-loading' }, null);
+        const latest = await LiveService.getPlaybackChannel(stream.stream_id, { session, current });
+        if (!current()) return false;
+        this._tuneRequest = null;
+        return this._play(latest, record, autoOnce, fullscreen);
     }
 
     _play(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
         if (!this.isAccountCurrent()) return false;
         let output;
+        let session;
         if (this._liveSession) {
             const snapshot = this._reader.getSnapshot();
+            session = this._liveSession();
             output = LiveService.resolvePlayback(stream, {
-                session: this._liveSession(), current: () => this.isAccountCurrent() && snapshot.ready,
+                session, current: () => this.isAccountCurrent() && snapshot.ready,
                 output: snapshot.saved?.['live.output'], autoOnce,
             });
             if (!output.url) {
@@ -720,7 +738,13 @@ class LiveTVPage {
             subtitle: 'Live',
             mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
             live: true,
-            ...(output && { liveOutput: { format: output.format, reason: output.reason } }),
+            ...(output && {
+                liveOutput: { format: output.format, reason: output.reason },
+                authorizeReopen: current => LiveService.checkReopen(sid, {
+                    session, output: output.format,
+                    current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
+                }),
+            }),
         });
 
         if (document.hidden) this._resumeLive = true;
@@ -739,7 +763,7 @@ class LiveTVPage {
         return true;
     }
 
-    _switchChannel(direction) {
+    async _switchChannel(direction) {
         if (!this._viewStreams.length) return;
         const playingIndex = this._liveSession
             ? this._viewStreams.findIndex(stream => String(stream.stream_id) === String(this._playingId)) : -1;
@@ -749,10 +773,11 @@ class LiveTVPage {
         const stream = this._viewStreams[newIdx];
         if (!stream) return;
         // Stay in fullscreen — _play loads in mini, then we re-enter fullscreen
-        if (this._play(stream) && !this._liveSession) this._player.enterFullscreen();
+        if (await this._requestTune(stream) && !this._liveSession) this._player.enterFullscreen();
     }
 
     _stop() {
+        this._tuneRequest = null;
         this._resumeLive = false;
         this._player.stop();
         this._setOutputInfo(null, null);
@@ -789,6 +814,7 @@ class LiveTVPage {
         if (!this._liveSession) return;
         this._unwatchBack?.();
         this._unwatchBack = WebOSBackHandler.watchPage(() => {
+            this._tuneRequest = null;
             if (this._isFS) return false;
             if (this._inputActive) {
                 this._closeInput(this._region === 1);
@@ -996,8 +1022,7 @@ class LiveTVPage {
                 this._inputActive = true;
                 break;
             case 4: {
-                this._activateChannel(this._viewStreams[this._chIdx]);
-                break;
+                return this._activateChannel(this._viewStreams[this._chIdx]);
             }
             case 5:
                 if (this._player.isActive()) this._goFullscreen();
@@ -1102,6 +1127,7 @@ class LiveTVPage {
     }
 
     _goBack(event) {
+        this._tuneRequest = null;
         if (this._liveSession) WebOSBackHandler.requestBack(event);
         else window.history.back();
     }

@@ -1082,3 +1082,52 @@ test('decoder failure reported while hidden remains terminal after foreground an
     node('play-btn').send('click');
     assert.equal(play.mock.callCount(), 1);
 });
+
+for (const presentation of ['standalone', 'embedded']) {
+    test(presentation + ' Live foreground restores intent after Info and a queued retry', async t => {
+        const { page, video, pop, timers, play } = await mount(t, {
+            stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler,
+        });
+        let view = page;
+        if (presentation === 'embedded') {
+            const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+            view = new LiveTVPage();
+            view._player = page._player;
+        }
+        assert.equal(page._player.openStreamInformation(), true);
+        video.error = { code: 2 };
+        video.send('error');
+        const queued = [...timers.entries()].find(([, delay]) => delay === 2000)?.[0];
+        assert.ok(queued);
+        document.hidden = true;
+        view.onBackground();
+        pop();
+        assert.equal(timers.has(queued), false);
+        queued();
+        assert.equal(play.mock.callCount(), 1);
+        document.hidden = false;
+        view.onForeground();
+        view.onForeground();
+        assert.equal(play.mock.callCount(), 2);
+    });
+}
+
+test('a late Info pop leaves a foreground Live access check in progress', async t => {
+    const { page, video, pop, play } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler,
+    });
+    let admit;
+    page._player._currentInfo.authorizeReopen = () => new Promise(resolve => { admit = resolve; });
+    assert.equal(page._player.openStreamInformation(), true);
+    video.error = { code: 2 };
+    video.send('error');
+    document.hidden = true;
+    page.onBackground();
+    document.hidden = false;
+    page.onForeground();
+    assert.equal(typeof admit, 'function');
+    pop();
+    admit({ format: 'hls' });
+    await Promise.resolve();
+    assert.equal(play.mock.callCount(), 2);
+});

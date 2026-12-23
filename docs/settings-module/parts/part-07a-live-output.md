@@ -59,3 +59,13 @@ Independent review of `684ad0ad2d225e89854f9cd5e094f3667b4ab345` found issues in
 | Warm Home data and recorded extensions could enter Live admission | Scoped Live list entry and standalone opening refresh the catalogue and share any in-flight list fetch. Current catalogue data drives admission. Scoped history and recovery carry validated identities without rebuilding their recorded Live URLs. |
 
 The last checkpoint is green `node --test` verification. The focused suites above passed 126/126 and the full suite passed 297/297, with zero skips or cancellations. The whitespace and sensitive-pattern checks passed. The next action is re-review of the reported correction SHA, followed by both isolated package builds. Physical LG and direct MPEG-TS evidence remain pending.
+
+### Second independent review correction checkpoint
+
+Re-review of `da7033e428726adbac572be0c09340bc92113f70` found lost Live intent when suspending Info with an eligible retry and stale access across tunes or reconnects. Seven focused tests reproduced the findings.
+
+- Both pages pause before closing Info so the pending retry contributes to foreground intent. Background invalidates pending work. An Info pop belonging to a close that started in the background preserves the newer foreground check.
+- Scoped explicit list and CH activation and Auto consent check the current provider catalogue before constructing a URL or recording history. Initial Live recovery consumes the fresh list from that mount. Concurrent requests share in-flight catalogue work. Last intent wins, and background, Back, destruction and owner changes retire old results. Focus movement leaves playback and catalogue requests alone.
+- A scoped foreground, automatic or manual reconnect checks the same live channel, selected output, current account generation, source and actual provider session expiry before opening the existing URL. A removed channel, explicit lock, unavailable catalogue, expiry or format restriction ends the attempt with the relevant reason. A pending check cannot reopen after Back, hide or source replacement.
+
+Final focused Node suites passed 136/136 and the full suite passed 307/307 with zero skips or cancellations. Whitespace and added-line sensitive-pattern checks passed. The next action is re-review of the exact correction SHA, then both isolated package builds. Physical LG and direct MPEG-TS remain unverified.
