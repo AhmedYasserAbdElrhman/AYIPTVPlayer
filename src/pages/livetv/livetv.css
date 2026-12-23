@@ -19,9 +19,10 @@
     height: 1080px;
     display: flex;
     flex-direction: column;
-    padding: 32px 48px 28px;
-    opacity: 0;
-    animation: homeIn 250ms 40ms ease-out forwards;
+    padding: calc(32px + var(--safe-area-extra-y))
+        calc(48px + var(--safe-area-extra-x)) calc(28px + var(--safe-area-extra-y));
+    opacity: var(--decorative-entry-opacity, 0);
+    animation: var(--decorative-animation, homeIn 250ms 40ms ease-out forwards);
 }
 
 /* ─── Top Bar ─── */
@@ -142,10 +143,10 @@
     color: var(--text-placeholder);
 }
 
-/* ─── Sidebar — 340px ─── */
+/* Narrow both lists by the added margin to keep the preview width. */
 
 .livetv-sidebar {
-    width: 340px;
+    width: calc(340px - var(--safe-area-extra-x));
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -229,7 +230,7 @@
 /* ─── Channel List — 480px ─── */
 
 .livetv-channels {
-    width: 480px;
+    width: calc(480px - var(--safe-area-extra-x));
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -419,7 +420,7 @@
     height: 10px;
     border-radius: 50%;
     background: #ff4466;
-    animation: livePulse 1.5s ease-in-out infinite;
+    animation: var(--decorative-animation, livePulse 1.5s ease-in-out infinite);
 }
 
 @keyframes livePulse {

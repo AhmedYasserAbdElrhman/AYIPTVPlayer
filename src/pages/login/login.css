@@ -71,8 +71,8 @@
     box-shadow:
         0 0 0 1px rgba(108, 92, 231, 0.08),
         0 24px 80px rgba(0, 0, 0, 0.6);
-    opacity: 0;
-    animation: cardIn 400ms 100ms ease-out forwards;
+    opacity: var(--decorative-entry-opacity, 0);
+    animation: var(--decorative-animation, cardIn 400ms 100ms ease-out forwards);
 }
 
 @keyframes cardIn {
@@ -340,7 +340,7 @@
 
 .login-btn--loading .login-btn__spinner {
     opacity: 1;
-    animation: spin 700ms linear infinite;
+    animation: var(--decorative-animation, spin 700ms linear infinite);
 }
 
 @keyframes spin {

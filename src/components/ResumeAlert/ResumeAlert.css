@@ -9,6 +9,7 @@
     align-items: center;
     justify-content: center;
     pointer-events: auto;
+    padding: var(--safe-area-extra-y) var(--safe-area-extra-x);
 }
 
 .resume-alert {
@@ -19,7 +20,7 @@
     max-width: min(calc(720px * var(--text-scale, 1)), 86vw);
     border: 2px solid rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.3);
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.8);
-    animation: resumeSlideIn 0.3s ease-out;
+    animation: var(--decorative-animation, resumeSlideIn 0.3s ease-out);
 }
 
 @keyframes resumeSlideIn {

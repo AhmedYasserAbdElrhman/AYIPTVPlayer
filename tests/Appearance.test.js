@@ -10,7 +10,7 @@ function luminance(hex) {
 
 const contrast = (light, dark) => (luminance(light) + 0.05) / (luminance(dark) + 0.05);
 
-test('the catalogue describes the seven visual controls and system fallback as appearance-owned', () => {
+test('the catalogue describes the visual controls and system fallback as appearance-owned', () => {
     const byId = new Map(createCatalog().definitions.map(item => [item.id, item]));
     const defaults = {
         'appearance.highContrast': false,
@@ -21,6 +21,9 @@ test('the catalogue describes the seven visual controls and system fallback as a
         'text.family': 'system',
         'text.size': 100,
         'text.weight': 'default',
+        'access.motion': 'system',
+        'appearance.safeArea': 'existing',
+        'browse.density': 6,
     };
     for (const [id, value] of Object.entries(defaults)) {
         assert.equal(byId.get(id)?.owner, 'appearance', id);
@@ -71,6 +74,9 @@ test('the scoped appearance follows preview, cancel, commit, relaunch and logout
         'appearance.highContrast': true,
         'text.size': 130,
         'text.weight': 'stronger',
+        'access.motion': 'reduced',
+        'appearance.safeArea': 'wider',
+        'browse.density': 5,
     };
     const request = { scope: 'appearance', expectedRevision: bridge.reader.getSnapshot().revisions.appearance, values };
     assert.equal(bridge.writer.preview(request).ok, true);
@@ -79,6 +85,9 @@ test('the scoped appearance follows preview, cancel, commit, relaunch and logout
     assert.equal(attributes.get('data-appearance-accent'), 'teal');
     assert.equal(attributes.get('data-appearance-focus'), 'white');
     assert.equal(css.get('--focus-width'), '5px');
+    assert.equal(attributes.get('data-appearance-motion'), 'reduced');
+    assert.equal(css.get('--safe-area-x'), '96px');
+    assert.equal(css.get('--safe-area-y'), '54px');
     assert.equal(adapter.metrics().gridColumns, 4);
     assert.ok(classes.has('high-contrast'));
     assert.equal(bridge.writer.cancelPreview().ok, true);
@@ -87,6 +96,9 @@ test('the scoped appearance follows preview, cancel, commit, relaunch and logout
     assert.equal(attributes.get('data-appearance-accent'), 'purple');
     assert.equal(adapter.metrics().gridColumns, 6);
     assert.equal(bridge.reader.getSnapshot().saved['text.size'], undefined);
+    assert.equal(attributes.get('data-appearance-motion'), 'system');
+    assert.equal(css.get('--safe-area-x'), '60px');
+    assert.equal(css.get('--safe-area-y'), '30px');
     assert.equal((await bridge.writer.commit(request)).ok, true);
     assert.equal(adapter.metrics().gridColumns, 4);
     assert.equal(attributes.get('data-appearance-weight'), 'stronger');

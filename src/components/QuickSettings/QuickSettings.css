@@ -4,14 +4,14 @@
     z-index: 11;
     display: grid;
     align-items: end;
-    padding: 30px 60px;
+    padding: var(--safe-area-y) var(--safe-area-x);
     color: var(--text-primary, #fff);
     background: #0007;
 }
 
 .quick-settings__card {
     width: min(100%, 1300px);
-    max-height: calc(100vh - 60px);
+    max-height: calc(100vh - 2 * var(--safe-area-y));
     overflow: auto;
     padding: 28px 32px;
     border: 2px solid var(--appearance-outline, #83859c);

@@ -72,6 +72,29 @@
     /* TV Safe Area */
     --safe-area-x: 60px;
     --safe-area-y: 30px;
+    --safe-area-extra-x: calc(var(--safe-area-x) - 60px);
+    --safe-area-extra-y: calc(var(--safe-area-y) - 30px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --decorative-animation: none;
+        --decorative-transition: none;
+        --decorative-entry-opacity: 1;
+        --splash-icon-scale: 1;
+    }
+}
+
+:root[data-appearance-motion="reduced"] {
+    --decorative-animation: none;
+    --decorative-transition: none;
+    --decorative-entry-opacity: 1;
+}
+
+:root[data-appearance-motion="normal"] {
+    --decorative-animation: initial;
+    --decorative-transition: initial;
+    --decorative-entry-opacity: initial;
 }
 
 :root.high-contrast {
@@ -220,19 +243,19 @@ body {
 }
 
 .fade-in {
-    animation: fadeIn var(--transition-slow) forwards;
+    animation: var(--decorative-animation, fadeIn var(--transition-slow) forwards);
 }
 
 .fade-in-up {
-    animation: fadeInUp 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, fadeInUp 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
 }
 
 .fade-in-down {
-    animation: fadeInDown 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, fadeInDown 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
 }
 
 .scale-in {
-    animation: scaleIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, scaleIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
 }
 /* Account appearance overrides are removed before the unauthenticated view. */
 :root[data-scoped-appearance],

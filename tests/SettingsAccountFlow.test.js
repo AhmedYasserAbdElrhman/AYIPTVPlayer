@@ -551,3 +551,38 @@ test('the font family reset choice and review use the active language', async t 
         page.destroy();
     }
 });
+
+test('motion, margins and density copy as visual IDs and reset only the recipient', async () => {
+    const { appearanceCapabilities } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const f = setup({ capabilities: appearanceCapabilities });
+    const donorIdentity = identity('visual-options');
+    const donor = await f.bind(donorIdentity);
+    const visual = { 'access.motion': 'reduced', 'appearance.safeArea': 'wider', 'browse.density': 4 };
+    assert.equal((await commit(donor, 'appearance', visual)).ok, true);
+    assert.equal((await commit(donor, 'account', { 'player.fit': 'fill' })).ok, true);
+    assert.equal(f.retention.begin(donorIdentity).ok, true);
+    f.retention.recover();
+
+    const recipient = await f.bind(identity('visual-recipient'));
+    const [style] = recipient.appearanceLibrary.list();
+    const preview = recipient.appearanceLibrary.preview(style.id);
+    for (const [id, value] of Object.entries(visual)) assert.equal(preview.values[id], value);
+    assert.equal(Object.hasOwn(preview.values, 'player.fit'), false);
+    assert.equal(recipient.reader.getSnapshot().effective['browse.density'], 6);
+    assert.equal((await recipient.appearanceLibrary.copy()).ok, true);
+    for (const [id, value] of Object.entries(visual)) assert.equal(recipient.reader.getSnapshot().saved[id], value);
+
+    const resetIds = recipient.account.resetItems('all').map(item => item.id);
+    for (const id of Object.keys(visual)) assert.ok(resetIds.includes(id));
+    assert.equal(resetIds.includes('player.fit'), false);
+    const reset = await recipient.writer.resetPreferences({
+        scope: 'appearance', expectedRevision: recipient.reader.getSnapshot().revisions.appearance,
+    });
+    assert.equal(reset.ok, true);
+    const restored = recipient.reader.getSnapshot().effective;
+    assert.equal(restored['access.motion'], 'system');
+    assert.equal(restored['appearance.safeArea'], 'existing');
+    assert.equal(restored['browse.density'], 6);
+    const returned = await f.bind(identity('visual-options', 2));
+    for (const [id, value] of Object.entries(visual)) assert.equal(returned.reader.getSnapshot().saved[id], value);
+});

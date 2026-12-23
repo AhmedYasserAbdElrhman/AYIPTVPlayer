@@ -15,3 +15,13 @@ test('large text reduces poster columns and grows poster, Home and Live rows', a
     assert.equal(large.homeCard, 338);
     assert.deepEqual(layoutMetrics(999), standard);
 });
+
+test('poster density respects text caps and retains the selected choice when text returns to standard', async () => {
+    const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
+    assert.equal(layoutMetrics(100, 5).gridColumns, 5);
+    assert.equal(layoutMetrics(100, 4).gridColumns, 4);
+    assert.equal(layoutMetrics(115, 6).gridColumns, 5);
+    assert.equal(layoutMetrics(130, 5).gridColumns, 4);
+    assert.equal(layoutMetrics(100, 5).gridColumns, 5);
+    assert.equal(layoutMetrics(100, 1).gridColumns, 6);
+});

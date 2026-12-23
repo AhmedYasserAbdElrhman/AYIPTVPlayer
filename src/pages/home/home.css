@@ -65,9 +65,10 @@
     height: 1080px;
     display: flex;
     flex-direction: column;
-    padding: 44px 72px 40px;
-    opacity: 0;
-    animation: homeIn 350ms 80ms ease-out forwards;
+    padding: calc(44px + var(--safe-area-extra-y))
+        calc(72px + var(--safe-area-extra-x)) calc(40px + var(--safe-area-extra-y));
+    opacity: var(--decorative-entry-opacity, 0);
+    animation: var(--decorative-animation, homeIn 350ms 80ms ease-out forwards);
 }
 
 @keyframes homeIn {

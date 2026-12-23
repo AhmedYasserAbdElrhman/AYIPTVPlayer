@@ -117,7 +117,7 @@
     inset: 0;
     z-index: 120;
     gap: 24px;
-    padding: 30px;
+    padding: var(--safe-area-y) max(30px, calc(var(--safe-area-x) - 30px));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -136,7 +136,7 @@
     min-width: 0;
     width: min(1000px, 88vw);
     overflow-wrap: anywhere;
-    max-height: 90vh;
+    max-height: min(90vh, 100%);
     padding: 38px;
     overflow-y: auto;
     background: #151827;
@@ -171,7 +171,7 @@
 
 .settings-appearance-sample {
     width: min(440px, 32vw);
-    max-height: 90vh;
+    max-height: min(90vh, 100%);
     overflow: auto;
     display: grid;
     gap: 18px;
@@ -184,6 +184,74 @@
     font-size: calc(24px * var(--text-scale, 1));
     line-height: 1.35;
     overflow-wrap: anywhere;
+}
+
+.settings-appearance-sample--motion .settings-appearance-sample__heading::after {
+    content: '';
+    display: inline-block;
+    margin-inline-start: 16px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--border-focus);
+    animation: var(--decorative-animation, settings-motion-preview 1.8s ease-in-out infinite);
+}
+
+@keyframes settings-motion-preview {
+    50% { transform: translateY(-6px); }
+}
+
+.settings-safe-area-sample {
+    text-align: center;
+}
+
+.settings-safe-area-sample__screen {
+    position: relative;
+    padding-top: 56.25%;
+    border: 2px solid var(--appearance-outline, var(--border));
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+}
+
+.settings-safe-area-sample__bounds {
+    position: absolute;
+    inset: calc(var(--safe-area-y) / 5) calc(var(--safe-area-x) / 5);
+    border: 1px dashed var(--border-focus);
+}
+
+.settings-safe-area-sample__bounds span {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    border: 3px solid var(--border-focus);
+}
+
+.settings-safe-area-sample__bounds span:nth-child(1) {
+    top: 0;
+    left: 0;
+    border-bottom: 0;
+    border-right: 0;
+}
+
+.settings-safe-area-sample__bounds span:nth-child(2) {
+    top: 0;
+    right: 0;
+    border-bottom: 0;
+    border-left: 0;
+}
+
+.settings-safe-area-sample__bounds span:nth-child(3) {
+    bottom: 0;
+    left: 0;
+    border-top: 0;
+    border-right: 0;
+}
+
+.settings-safe-area-sample__bounds span:nth-child(4) {
+    bottom: 0;
+    right: 0;
+    border-top: 0;
+    border-left: 0;
 }
 
 .settings-appearance-sample__heading {

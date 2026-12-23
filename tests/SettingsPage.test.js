@@ -454,3 +454,56 @@ test('successful untimed re-preview clears an expired or failed copy message', a
     assert.equal(picker.status.textContent, '');
     picker.destroy();
 });
+
+test('Arabic wider margins preview all four corners and Back restores scoped geometry', async t => {
+    const { doc, element, key, pop } = fixture(t);
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const { appearanceCapabilities } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    doc.documentElement.lang = 'ar';
+    const stored = new Map();
+    const bridge = createSettingsBridge({
+        session: { ownerId: 'margin-test-owner', styleId: 'margin-test-style', generation: 1 },
+        isCurrent: () => true, storage: {
+            getItem: name => stored.get(name) ?? null,
+            setItem: (name, value) => stored.set(name, value),
+        },
+        capabilities: appearanceCapabilities,
+    });
+    assert.equal((await bridge.initialize()).ok, true);
+    const large = await bridge.writer.commit({
+        scope: 'appearance', expectedRevision: bridge.reader.getSnapshot().revisions.appearance,
+        values: { 'text.size': 130 },
+    });
+    assert.equal(large.ok, true);
+    const page = new SettingsPage(bridge);
+    await page.mount(element());
+    const margins = page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'هوامش الشاشة');
+    assert.ok(margins);
+    margins.focus();
+    margins.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.root.dir, 'rtl');
+    assert.equal(page.picker.options.sample.children[0].children[0].children.length, 4);
+    page.picker.choices[1].button.click();
+    assert.equal(bridge.reader.getSnapshot().effective['appearance.safeArea'], 'wider');
+    assert.equal(bridge.reader.getSnapshot().saved['appearance.safeArea'], undefined);
+    key('Escape');
+    pop();
+    assert.equal(bridge.reader.getSnapshot().effective['appearance.safeArea'], 'existing');
+    assert.equal(doc.activeElement, page.rowButtons[page.rowIndex]);
+    assert.match(doc.activeElement.children[0].children[0].textContent, /هوامش الشاشة/);
+    const density = page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'حجم البطاقات');
+    density.focus();
+    density.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.choices[1].button.textContent, '٥ أعمدة');
+    page.picker.choices[1].button.click();
+    assert.equal(bridge.reader.getSnapshot().effective['browse.density'], 6);
+    page.picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    pop();
+    assert.equal(bridge.reader.getSnapshot().saved['browse.density'], 5);
+    assert.equal(bridge.reader.getSnapshot().effective['text.size'], 130);
+    page.destroy();
+    bridge.dispose();
+});

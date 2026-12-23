@@ -433,7 +433,8 @@ test('large-text rows preserve the final short row and reject out-of-row cells',
 for (const Page of [MoviesPage, SeriesPage]) {
     test(Page.PAGE_ID + ' restores by ID from a six-column state into a four-column final row', async t => {
         const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
-        const page = gridFixture(t, Page, layoutMetrics(130));
+        const metrics = layoutMetrics(130, 5);
+        const page = gridFixture(t, Page, metrics);
         page._restoreState = {
             activeCatId: '2', gridRow: 1, gridCol: 4, focusedId: '620',
             searchQ: 'Part 61', region: 3, scrollTop: 0,
@@ -445,6 +446,14 @@ for (const Page of [MoviesPage, SeriesPage]) {
         assert.equal(page.getState().gridCol, 1);
         assert.match(page._prev.className, /focused/);
         assert.equal(String(page._prev.dataset.id), '620');
-        assert.equal(page._vlist._itemHeight, layoutMetrics(130).gridRow);
+        assert.equal(page._vlist._itemHeight, metrics.gridRow);
+
+        const reopened = gridFixture(t, Page, layoutMetrics(100, 5));
+        reopened._restoreState = page.getState();
+        reopened._applyRestoredState();
+        assert.equal(reopened._vlist._columns, 5);
+        assert.equal(reopened.getState().focusedId, '620');
+        assert.equal(reopened.getState().gridRow, 1);
+        assert.equal(reopened.getState().gridCol, 0);
     });
 }

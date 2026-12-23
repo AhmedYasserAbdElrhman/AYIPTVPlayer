@@ -85,7 +85,23 @@ const TEXT = {
     'settings.text.weight.help': ['Make text heavier while keeping headings distinct.', 'اجعل النص أكثر سُمكًا مع إبقاء العناوين مميّزة.'],
     'settings.text.weight.value.default': ['Role default', 'السُمك الافتراضي'],
     'settings.text.weight.value.stronger': ['Stronger', 'أكثر سُمكًا'],
+    'settings.access.motion.name': ['Motion', 'الحركة'],
+    'settings.access.motion.help': ['Reduce movement and blinking while keeping focus and loading indicators visible.', 'قلّل الحركة والوميض مع إبقاء مؤشرات التركيز والتحميل ظاهرة.'],
+    'settings.access.motion.value.system': ['Follow system', 'اتباع النظام'],
+    'settings.access.motion.value.reduced': ['Reduced', 'حركة أقل'],
+    'settings.access.motion.value.normal': ['Normal', 'عادية'],
+    'settings.appearance.safeArea.name': ['Screen margins', 'هوامش الشاشة'],
+    'settings.appearance.safeArea.help': ['Use wider margins if your TV cuts off the edges. Fullscreen video keeps its size.', 'وسّع الهوامش إذا كان التلفزيون يقتطع أطراف الشاشة. يبقى حجم الفيديو في وضع ملء الشاشة كما هو.'],
+    'settings.appearance.safeArea.value.existing': ['Existing margins', 'الهوامش الحالية'],
+    'settings.appearance.safeArea.value.wider': ['Wider margins', 'هوامش أوسع'],
+    'settings.browse.density.name': ['Card size', 'حجم البطاقات'],
+    'settings.browse.density.help': ['Applies the next time you open Movies or Series. Larger text limits rows to five or four cards.', 'يُطبّق عند فتح الأفلام أو المسلسلات في المرة التالية. يحدّ النص الأكبر الصفوف بخمس أو أربع بطاقات.'],
+    'settings.browse.density.value.6': ['6 columns', '٦ أعمدة'],
+    'settings.browse.density.value.5': ['5 columns', '٥ أعمدة'],
+    'settings.browse.density.value.4': ['4 columns', '٤ أعمدة'],
+    safeAreaSample: ['All four screen corners', 'زوايا الشاشة الأربع'],
     sampleHeading: ['Appearance preview', 'معاينة المظهر'],
+    motionSample: ['Motion preview', 'معاينة الحركة'],
     sampleCard: ['Channel 123 · Evening news on TV', 'القناة ١٢٣ · نشرة الأخبار المسائية على TV'],
     sampleField: ['Search channels', 'البحث عن القنوات'],
     samplePrompt: ['Continue watching?', 'هل تريد متابعة المشاهدة؟'],
@@ -392,10 +408,10 @@ export default class SettingsPage {
         let base = snapshot;
         await this.openPicker({
             title, detail: help, invoker: button,
-            sample: item.owner === 'appearance' ? this._appearanceSample() : undefined,
+            sample: this._choiceSample(item),
             items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
             value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
-            preview: item.effectiveAt === 'now' ? value => {
+            preview: item.effectiveAt === 'now' && item.id !== 'browse.density' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
@@ -410,6 +426,33 @@ export default class SettingsPage {
                 return result;
             },
         });
+    }
+
+    _choiceSample(item) {
+        if (item.id === 'browse.density' || item.owner !== 'appearance') return undefined;
+        if (item.id === 'appearance.safeArea') return this._safeAreaSample();
+        const sample = this._appearanceSample();
+        if (item.id === 'access.motion') {
+            sample.classList.add('settings-appearance-sample--motion');
+            sample.children[0].textContent = this.t('motionSample');
+        }
+        return sample;
+    }
+
+    _safeAreaSample() {
+        const sample = document.createElement('figure');
+        sample.className = 'settings-appearance-sample settings-safe-area-sample';
+        const screen = document.createElement('div');
+        screen.className = 'settings-safe-area-sample__screen';
+        screen.setAttribute('aria-hidden', 'true');
+        const bounds = document.createElement('div');
+        bounds.className = 'settings-safe-area-sample__bounds';
+        for (let corner = 0; corner < 4; corner += 1) bounds.append(document.createElement('span'));
+        screen.append(bounds);
+        const caption = document.createElement('figcaption');
+        caption.textContent = this.t('safeAreaSample');
+        sample.append(screen, caption);
+        return sample;
     }
 
     _appearanceSample() {

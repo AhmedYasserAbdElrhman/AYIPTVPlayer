@@ -50,6 +50,7 @@ test('anonymous preview copies only allowlisted supported choices and supports r
     assert.deepEqual(preview.values, {
         'appearance.theme': 'light', 'appearance.accent': 'purple', 'appearance.highContrast': true,
         'appearance.focus': 'theme', 'appearance.focusWidth': 'normal',
+        'access.motion': 'system', 'appearance.safeArea': 'existing', 'browse.density': 6,
         'text.family': 'system', 'text.size': 100, 'text.weight': 'default',
     });
     assert.deepEqual(f.recipient().values, { 'appearance.theme': 'black' });
@@ -85,6 +86,7 @@ test('a shipped donor style copies all supported visual choices and filters gate
     const { createCapabilities } = await import('../src/integrations/settings/Capabilities.js');
     const expected = {
         'appearance.accent': 'amber', 'appearance.highContrast': true, 'appearance.focus': 'cyan',
+        'access.motion': 'reduced', 'appearance.safeArea': 'wider', 'browse.density': 5,
         'appearance.focusWidth': 'thick', 'text.family': 'system', 'text.size': 130, 'text.weight': 'stronger',
     };
     let donorAvailable = true;
