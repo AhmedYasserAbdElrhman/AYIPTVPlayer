@@ -24,7 +24,7 @@ function defaults() {
         { ...choice('access.motion', 'appearance', 6, 'system', ['system', 'reduced', 'normal'], 'motion'),
             section: 'appearance' },
         choice('appearance.safeArea', 'appearance', 7, 'existing', ['existing', 'wider'], 'safe-area'),
-        { ...choice('browse.density', 'appearance', 8, 6, [6, 5, 4], 'poster-grid'),
+        { ...choice('browse.density', 'appearance', 8, 6, [6, 5, 4], 'poster-grid', undefined, 'next'),
             section: 'appearance' },
         choice('text.family', 'appearance', 1, 'system', ['system'], 'typography'),
         choice('text.size', 'appearance', 2, 100, [100, 115, 130], 'typography'),

@@ -18,7 +18,7 @@ function flush(queue) {
 
 class Element extends EventTarget {
     children = [];
-    style = {};
+    style = { setProperty(name, value) { this[name] = value; } };
     dataset = {};
     className = '';
     classList = {
@@ -441,6 +441,10 @@ for (const Page of [MoviesPage, SeriesPage]) {
         };
         page._applyRestoredState();
         assert.equal(page._vlist._columns, 4);
+        const css = page._els.contentGrid.style;
+        assert.equal(css['--grid-columns'], '4');
+        assert.equal(css['--grid-poster-height'], metrics.gridPoster + 'px');
+        assert.equal(css['--text-scale'], '1.3');
         assert.equal(page.getState().focusedId, '620');
         assert.equal(page.getState().gridRow, 1);
         assert.equal(page.getState().gridCol, 1);

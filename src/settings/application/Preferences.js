@@ -120,7 +120,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
             if (result.ok) records[kind] = result;
             else errors[kind] = result.error;
         }
-        applyConfirmed(true);
+        applyConfirmed(() => true);
         if (!current()) return failed('stale-session');
         ready = true;
         return Object.freeze({ ok: !Object.keys(errors).length, errors: Object.freeze(errors), effectStatus });
@@ -166,17 +166,18 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         }
     }
 
-    function applyConfirmed(activate = false, changedKeys) {
+    function applyConfirmed(activate, changedKeys) {
         const values = resolve();
         const delayed = [];
         for (const d of definitions) {
             // Unrelated commits must not retry a rejected effect or undo a successful preview.
-            const unrelated = changedKeys ? !changedKeys.includes(d.id) : activate && d.effectiveAt !== 'next';
+            const activates = d.effectiveAt === 'next' && activate?.(d);
+            const unrelated = changedKeys ? !changedKeys.includes(d.id) : activate && !activates;
             if (unrelated && failedEffects.has(d.id)) {
                 values[d.id] = confirmed[d.id];
                 continue;
             }
-            if (d.effectiveAt === 'next' && !activate && values[d.id] !== confirmed[d.id]) {
+            if (d.effectiveAt === 'next' && !activates && values[d.id] !== confirmed[d.id]) {
                 delayed.push(d.id);
                 values[d.id] = confirmed[d.id];
                 continue;
@@ -281,7 +282,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         return Object.freeze({ ok: true });
     }
 
-    function retryEffects(activate = false) {
+    function retryEffects(activate) {
         if (!current()) return failed('stale-session');
         if (!ready) return failed('not-ready');
         if (writing || temporary !== empty) return failed('busy');
@@ -349,7 +350,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         const event = Object.freeze({ scope, revision: result.revision, changedKeys: Object.freeze(changed) });
         if (changed.length) {
             records[scope] = result;
-            applyConfirmed(false, changed);
+            applyConfirmed(undefined, changed);
             if (!current()) return failed('stale-session');
             publish(event);
         } else cancelPreview();
@@ -388,7 +389,8 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     return Object.freeze({
         initialize, getSnapshot, listSections, preview, cancelPreview, subscribe, dispose,
         retryEffects: () => retryEffects(),
-        activatePending: () => retryEffects(true),
+        activatePending: id => retryEffects(definition =>
+            id === undefined ? definition.owner === 'account' : definition.id === id),
         resetPreference: request => enqueue(request, 'field'),
         commit: request => enqueue(request, 'commit'),
         replaceAppearance: (expectedRevision, values, guard) =>

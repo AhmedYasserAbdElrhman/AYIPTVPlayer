@@ -229,9 +229,18 @@ export class App {
         await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
 
+    _posterGridMetrics() {
+        const bridge = accountScope()?.bridge;
+        if (bridge?.reader.getSnapshot().pending?.includes('browse.density')) {
+            bridge.activatePending('browse.density');
+            this._appearance?.sync(bridge.reader);
+        }
+        return this._appearance?.metrics();
+    }
+
     async _showMovies(skipPush, restoreState) {
         this._destroyCurrent();
-        const page = this._currentPage = new MoviesPage(this._appearance?.metrics());
+        const page = this._currentPage = new MoviesPage(this._posterGridMetrics());
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, restoreState);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
@@ -239,7 +248,7 @@ export class App {
 
     async _showSeries(skipPush, restoreState) {
         this._destroyCurrent();
-        const page = this._currentPage = new SeriesPage(this._appearance?.metrics());
+        const page = this._currentPage = new SeriesPage(this._posterGridMetrics());
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, restoreState);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);

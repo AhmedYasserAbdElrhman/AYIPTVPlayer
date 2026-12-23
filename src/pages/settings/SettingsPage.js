@@ -411,7 +411,7 @@ export default class SettingsPage {
             sample: this._choiceSample(item),
             items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
             value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
-            preview: item.effectiveAt === 'now' && item.id !== 'browse.density' ? value => {
+            preview: item.effectiveAt === 'now' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
@@ -442,6 +442,14 @@ export default class SettingsPage {
     _safeAreaSample() {
         const sample = document.createElement('figure');
         sample.className = 'settings-appearance-sample settings-safe-area-sample';
+        const screen = this._previewScreen();
+        const caption = document.createElement('figcaption');
+        caption.textContent = this.t('safeAreaSample');
+        sample.append(screen, caption);
+        return sample;
+    }
+
+    _previewScreen() {
         const screen = document.createElement('div');
         screen.className = 'settings-safe-area-sample__screen';
         screen.setAttribute('aria-hidden', 'true');
@@ -449,10 +457,7 @@ export default class SettingsPage {
         bounds.className = 'settings-safe-area-sample__bounds';
         for (let corner = 0; corner < 4; corner += 1) bounds.append(document.createElement('span'));
         screen.append(bounds);
-        const caption = document.createElement('figcaption');
-        caption.textContent = this.t('safeAreaSample');
-        sample.append(screen, caption);
-        return sample;
+        return screen;
     }
 
     _appearanceSample() {

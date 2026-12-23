@@ -13,3 +13,10 @@ export function layoutMetrics(size = 100, density = 6) {
         homeCard: Math.round(260 * scale),
     });
 }
+
+/** Keep card CSS on the same mounted snapshot as row heights and pointer indices. */
+export function applyPosterGridMetrics(grid, metrics) {
+    grid.style.setProperty('--grid-columns', String(metrics.gridColumns));
+    grid.style.setProperty('--grid-poster-height', metrics.gridPoster + 'px');
+    grid.style.setProperty('--text-scale', String(metrics.scale));
+}

@@ -1,4 +1,4 @@
-import { layoutMetrics } from '../../utils/LayoutMetrics.js';
+import { applyPosterGridMetrics, layoutMetrics } from '../../utils/LayoutMetrics.js';
 import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -324,6 +324,7 @@ class SeriesPage {
         this._els.gridEmpty.style.display = 'none';
         this._updateCount();
 
+        if (this._scopedLayout) applyPosterGridMetrics(this._els.contentGrid, this._metrics);
         this._vlist = new VirtualList({
             container: this._els.contentGrid,
             itemHeight: this._metrics.gridRow,

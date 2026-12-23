@@ -44,3 +44,14 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The latest verified author checkpoint is the focused and full Node suites plus source whitespace verification. The exact candidate SHA is reported after commit. Independently review its diff against `581762931c4eecd7cef9a841582a115c3f167e8a` and run both isolated package builds. Exercise 1920 × 1080 at Arabic 130% with Wider margins, check mouse targets in lists and dialogs, and compare the inline Live and fullscreen video dimensions before and after the change. Emulate the OS motion query and check Follow system, Reduced and Normal plus splash and picker completion. Record browser timing and any physical LG evidence through the Orchestrator.
+
+### Independent review correction
+
+The Orchestrator exercised the original candidate `1a1e456` at 1920 × 1080. It recorded a working first Settings OK input, five columns with English standard type, and four columns with Arabic 130% type and Wider margins. This evidence is for the original candidate.
+
+Review found two remaining issues. Saved appearance samples needed their own motion and geometry. Density needed a deferred effective value and geometry scoped to each mounted catalogue. Four targeted red failures reproduced the missing sample, the accepted density preview, and the missing local grid properties in Movies and Series.
+
+- [AccountControls](../../../src/pages/settings/AccountControls.js) now shows the selected style's moving or static marker, all four corners, and effective poster columns. The detached sample applies its own validated motion, system preference, safe area, and type cap. Back, expiry, and failed copy clear the sample while the recipient keeps their confirmed style.
+- [Preferences](../../../src/settings/application/Preferences.js) rejects density preview and keeps writes and resets pending. Opening Movies or Series activates only the density ID. Existing media entry points activate account-owned deferred values. The mounted grid uses one snapshot for CSS column count, poster size and type scale, VirtualList geometry, and pointer indices. The real App scenario verifies both list opens and an unrelated queued playback retry.
+
+The correction was verified on Node v20.12.2 with 112/112 focused and 341/341 full tests, zero cancellations or skips, and a clean whitespace check. The next exact action is independent re-review of the correction commit, followed by isolated builds and browser checks of donor versus recipient motion, corner and column previews, and pending density versus already-mounted grid geometry. Physical LG verification remains pending.

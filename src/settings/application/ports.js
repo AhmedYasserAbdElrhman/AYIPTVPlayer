@@ -55,7 +55,7 @@ export function validSession(session) {
  * @property {(request:Target & {section:string}) => Promise<WriteResult>} resetSection
  * @property {(request:Target) => Promise<WriteResult>} resetPreferences
  * @property {() => Outcome} retryEffects Retry immediate effects without writing.
- * @property {() => Outcome} activatePending Apply deferred values only at the next explicit load boundary.
+ * @property {(id?: string) => Outcome} activatePending Apply one deferred definition by ID, or account-owned values at the next media load.
  * @property {(listener:(event:Committed) => void) => () => void} subscribe Returns a disposer.
  * @property {() => void} dispose Cancel the preview before retiring this generation.
  */

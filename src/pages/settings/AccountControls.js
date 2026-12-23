@@ -87,6 +87,12 @@ export default class AccountControls {
             return;
         }
         const sample = page._appearanceSample();
+        sample.classList.add('settings-appearance-sample--motion');
+        const screen = page._previewScreen();
+        const posters = document.createElement('div');
+        posters.className = 'settings-safe-area-sample__posters';
+        screen.append(posters);
+        sample.append(screen);
         sample.hidden = true;
         const appearance = createAppearanceAdapter(sample, layoutMetrics);
         let selecting = false;
@@ -94,6 +100,7 @@ export default class AccountControls {
         const clear = () => {
             sample.hidden = true;
             appearance.sync(null);
+            posters.textContent = '';
         };
         const unsubscribe = library.onPreviewClosed(() => {
             clear();
@@ -119,6 +126,10 @@ export default class AccountControls {
                     return { ...result, unavailable: result.error === 'source-unavailable', message: t('copyExpired') };
                 }
                 appearance.sync({ getSnapshot: () => ({ ready: true, effective: result.values }) });
+                posters.textContent = '';
+                for (let column = 0; column < appearance.metrics().gridColumns; column += 1) {
+                    posters.append(document.createElement('span'));
+                }
                 sample.hidden = false;
                 return result;
             },

@@ -76,7 +76,6 @@ test('the scoped appearance follows preview, cancel, commit, relaunch and logout
         'text.weight': 'stronger',
         'access.motion': 'reduced',
         'appearance.safeArea': 'wider',
-        'browse.density': 5,
     };
     const request = { scope: 'appearance', expectedRevision: bridge.reader.getSnapshot().revisions.appearance, values };
     assert.equal(bridge.writer.preview(request).ok, true);

@@ -503,6 +503,8 @@ test('Arabic wider margins preview all four corners and Back restores scoped geo
     await new Promise(resolve => setImmediate(resolve));
     pop();
     assert.equal(bridge.reader.getSnapshot().saved['browse.density'], 5);
+    assert.equal(bridge.reader.getSnapshot().effective['browse.density'], 6);
+    assert.deepEqual(bridge.reader.getSnapshot().pending, ['browse.density']);
     assert.equal(bridge.reader.getSnapshot().effective['text.size'], 130);
     page.destroy();
     bridge.dispose();

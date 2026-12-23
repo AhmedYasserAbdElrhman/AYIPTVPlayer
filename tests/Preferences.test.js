@@ -569,3 +569,32 @@ test('successful cancellation after a failed rollback preserves only unresolved 
         assert.equal(core.getSnapshot().effective[controls], 4);
     }
 });
+
+test('density waits for catalogue open and activation leaves queued playback unchanged', async () => {
+    const core = create();
+    await core.initialize();
+    const density = 'browse.density';
+    const retry = 'player.retry';
+    const request = { scope: 'appearance', expectedRevision: 0, values: { [density]: 5 } };
+    assert.equal(core.preview(request).error, 'delayed');
+    assert.equal((await core.commit(request)).ok, true);
+    assert.equal((await core.commit({
+        scope: 'account', expectedRevision: 0, values: { [retry]: 'manual' },
+    })).ok, true);
+    assert.equal(core.getSnapshot().effective[density], 6);
+    assert.equal(core.getSnapshot().saved[density], 5);
+    assert.deepEqual(core.getSnapshot().pending, [density, retry]);
+    assert.equal(core.activatePending(density).ok, true);
+    assert.equal(core.getSnapshot().effective[density], 5);
+    assert.equal(core.getSnapshot().effective[retry], 'current');
+    assert.deepEqual(core.getSnapshot().pending, [retry]);
+    assert.equal((await core.resetPreference({
+        scope: 'appearance', expectedRevision: 1, id: density,
+    })).ok, true);
+    assert.equal(core.activatePending().ok, true);
+    assert.equal(core.getSnapshot().effective[retry], 'manual');
+    assert.equal(core.getSnapshot().effective[density], 5);
+    assert.deepEqual(core.getSnapshot().pending, [density]);
+    assert.equal(core.activatePending(density).ok, true);
+    assert.equal(core.getSnapshot().effective[density], 6);
+});

@@ -148,6 +148,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
         keys: { get: async () => key, provision: async value => key ??= value },
         settingsOptions: { capabilities: {
             'appearance.highContrast': true, 'appearance.accent': true, 'player.fit': true,
+            'access.motion': true, 'appearance.safeArea': true, 'browse.density': true, 'player.retry': true,
         } },
     });
     t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-envelope');
@@ -219,7 +220,8 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     };
 
     const a = await login('fixture-a');
-    await commit(a, 'appearance', { 'appearance.accent': 'blue' });
+    const options = { 'access.motion': 'normal', 'appearance.safeArea': 'wider', 'browse.density': 5 };
+    assert.equal((await commit(a, 'appearance', { 'appearance.accent': 'blue', ...options })).ok, true);
     await commit(a, 'account', { 'player.fit': 'fill' });
     let page = await openSettings();
     assert.equal(page.section, 'appearance');
@@ -295,6 +297,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
 
     const b = await login('fixture-b');
     doc.documentElement.lang = 'ar';
+    assert.equal((await commit(b, 'appearance', { 'access.motion': 'reduced' })).ok, true);
     page = await openSettings();
     assert.equal(doc.activeElement.textContent, 'لاحقًا');
     page.picker.cancel.click();
@@ -325,7 +328,14 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     assert.equal(page.picker.choices[0].button.textContent, 'المظهر ١');
     assert.equal(page.picker.keep.getAttribute('aria-disabled'), 'true');
     page.picker.choices[0].button.click();
-    assert.equal(page.picker.options.sample.getAttribute('data-appearance-accent'), 'blue');
+    const sample = page.picker.options.sample;
+    assert.equal(sample.getAttribute('data-appearance-accent'), 'blue');
+    assert.equal(sample.getAttribute('data-appearance-motion'), 'normal');
+    assert.equal(doc.documentElement.getAttribute('data-appearance-motion'), 'reduced');
+    assert.ok(sample.classList.contains('settings-appearance-sample--motion'));
+    const screen = sample.children.find(child => child.className === 'settings-safe-area-sample__screen');
+    assert.equal(screen.children[0].children.length, 4);
+    assert.equal(screen.children[1].children.length, 5);
     assert.equal(b.reader.getSnapshot().effective['appearance.accent'], 'purple');
 
     deny = name => name.startsWith('iptv_appearance.');
@@ -346,7 +356,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     page._selectSection('account');
     page.rowButtons[1].click();
     await finish();
-    assert.match(page.picker.detail.textContent, /٣/);
+    assert.match(page.picker.detail.textContent, /٦/);
     page.picker.cancel.click();
     pop();
     page.done.click();
@@ -375,6 +385,26 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     const returnedB = await login('fixture-b');
     assert.equal(returnedB.reader.getSnapshot().effective['appearance.accent'], 'blue');
     assert.equal(returnedB.reader.getSnapshot().effective['player.fit'], 'cover');
+    assert.equal(returnedB.reader.getSnapshot().effective['browse.density'], 5);
+
+    const { default: MoviesPage } = await import('../src/pages/movies/MoviesPage.js');
+    const { default: SeriesPage } = await import('../src/pages/series/SeriesPage.js');
+    t.mock.method(MoviesPage.prototype, 'mount', async () => {});
+    t.mock.method(SeriesPage.prototype, 'mount', async () => {});
+    assert.equal((await commit(returnedB, 'account', { 'player.retry': 'manual' })).ok, true);
+    assert.equal((await commit(returnedB, 'appearance', { 'browse.density': 4 })).ok, true);
+    assert.equal(returnedB.reader.getSnapshot().effective['browse.density'], 5);
+    await app._showMovies(true);
+    const movies = current();
+    assert.equal(movies._metrics.gridColumns, 4);
+    assert.equal(returnedB.reader.getSnapshot().effective['player.retry'], 'current');
+
+    assert.equal((await commit(returnedB, 'appearance', { 'browse.density': 6 })).ok, true);
+    assert.equal(movies._metrics.gridColumns, 4);
+    assert.equal(returnedB.reader.getSnapshot().effective['browse.density'], 4);
+    await app._showSeries(true);
+    assert.equal(current()._metrics.gridColumns, 6);
+    assert.equal(returnedB.reader.getSnapshot().effective['player.retry'], 'current');
 });
 
 test('an expired open sample clears, and field and section resets affect only the reviewed values', async t => {
@@ -571,6 +601,9 @@ test('motion, margins and density copy as visual IDs and reset only the recipien
     assert.equal(recipient.reader.getSnapshot().effective['browse.density'], 6);
     assert.equal((await recipient.appearanceLibrary.copy()).ok, true);
     for (const [id, value] of Object.entries(visual)) assert.equal(recipient.reader.getSnapshot().saved[id], value);
+    assert.equal(recipient.reader.getSnapshot().effective['browse.density'], 6);
+    assert.equal(recipient.activatePending('browse.density').ok, true);
+    assert.equal(recipient.reader.getSnapshot().effective['browse.density'], 4);
 
     const resetIds = recipient.account.resetItems('all').map(item => item.id);
     for (const id of Object.keys(visual)) assert.ok(resetIds.includes(id));
@@ -579,6 +612,8 @@ test('motion, margins and density copy as visual IDs and reset only the recipien
         scope: 'appearance', expectedRevision: recipient.reader.getSnapshot().revisions.appearance,
     });
     assert.equal(reset.ok, true);
+    assert.equal(recipient.reader.getSnapshot().effective['browse.density'], 4);
+    assert.equal(recipient.activatePending('browse.density').ok, true);
     const restored = recipient.reader.getSnapshot().effective;
     assert.equal(restored['access.motion'], 'system');
     assert.equal(restored['appearance.safeArea'], 'existing');

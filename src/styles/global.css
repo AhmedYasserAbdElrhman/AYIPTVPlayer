@@ -76,8 +76,16 @@
     --safe-area-extra-y: calc(var(--safe-area-y) - 30px);
 }
 
+/* A saved sample starts from its own system or explicit choice. */
+.settings-appearance-sample[data-scoped-appearance] {
+    --decorative-animation: initial;
+    --decorative-transition: initial;
+    --decorative-entry-opacity: initial;
+}
+
 @media (prefers-reduced-motion: reduce) {
-    :root {
+    :root,
+    .settings-appearance-sample[data-appearance-motion="system"] {
         --decorative-animation: none;
         --decorative-transition: none;
         --decorative-entry-opacity: 1;
@@ -85,7 +93,8 @@
     }
 }
 
-:root[data-appearance-motion="reduced"] {
+:root[data-appearance-motion="reduced"],
+.settings-appearance-sample[data-appearance-motion="reduced"] {
     --decorative-animation: none;
     --decorative-transition: none;
     --decorative-entry-opacity: 1;
