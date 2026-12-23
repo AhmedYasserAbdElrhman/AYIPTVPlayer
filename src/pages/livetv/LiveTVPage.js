@@ -106,7 +106,7 @@ class LiveTVPage {
         this._player = new VideoPlayer({
             reader, saveFit, navigation: reader ? WebOSBackHandler : undefined,
             canOpenPlaybackLayer: () => !this._tuneRequest,
-            onSleep: () => this._clearPlaybackState(),
+            onSleep: () => this._clearPlaybackState(true),
         });
         this._vlist = null;   // VirtualList instance
         this._imgObs = null;   // IntersectionObserver for lazy images
@@ -812,10 +812,14 @@ class LiveTVPage {
         this._clearPlaybackState();
     }
 
-    _clearPlaybackState() {
+    _clearPlaybackState(slept = false) {
         this._tuneRequest = null;
         this._resumeLive = false;
         this._setOutputInfo(null, null);
+        if (slept && !this._isFS && this._el.outputStatus) {
+            this._el.outputStatus.textContent = t('sleepStopped');
+            this._el.outputStatus.hidden = false;
+        }
         this._playingId = null;
         if (!this._isFS) this._el.playerPanel.classList.remove('info-panel--active');
         this._el.infoName.textContent = t('noSelectedChannel');

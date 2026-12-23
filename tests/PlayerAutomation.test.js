@@ -49,3 +49,15 @@ test('end-of-item uses VOD end and is unavailable on Live', () => {
     assert.equal(timer.check(true), true);
     assert.equal(expired, 1);
 });
+
+test('restore reports expiry when the deadline passes during validation and normalizes untimed checkpoints', () => {
+    let calls = 0;
+    let expired = 0;
+    const timer = new SleepTimer({ now: () => ++calls < 2 ? 49 : 50, change: () => {}, expire: () => ++expired });
+    assert.equal(timer.restore({ value: 15, deadline: 50 }, false), false);
+    assert.equal(expired, 1);
+    assert.equal(timer.restore({ value: 'end' }, false), true);
+    assert.deepEqual(timer.checkpoint(), { value: 'end', deadline: null });
+    assert.equal(expired, 1);
+    timer.destroy();
+});

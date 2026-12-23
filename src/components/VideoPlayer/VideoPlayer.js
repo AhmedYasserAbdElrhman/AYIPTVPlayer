@@ -1,6 +1,6 @@
 import { formatters, isolate } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
-import SleepTimer, { validSleepCheckpoint } from '../../services/SleepTimer.js';
+import SleepTimer from '../../services/SleepTimer.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 /**
  * VideoPlayer — reusable, TV-optimised video player component.
@@ -145,6 +145,10 @@ class VideoPlayer {
                 return;
             }
             if (this._els.video.error) return;
+            if (!this._els.video.ended && this._hasCurrentMediaSource() && this._endedInfo === this._currentInfo) {
+                this._endedInfo = null;
+                this.invalidateNextEpisode();
+            }
             this._cancelRetry();
             this._showLoading(false);
         };
@@ -258,18 +262,21 @@ class VideoPlayer {
         const sleepSupported = values?.['player.sleep'] !== undefined &&
             this._reader.listSections?.().some(section => section.items.some(item => item.id === 'player.sleep')) !== false;
         if (!this._sleep && sleepSupported) {
-            this._sleep = new SleepTimer({
+            const sleep = this._sleep = new SleepTimer({
                 change: status => this._renderSleep(status),
-                expire: () => this._expireSleep(),
+                expire: () => {
+                    if (!this._currentInfo) this._isFullscreen = info.mode === 'fullscreen';
+                    this._expireSleep();
+                },
             });
             if (info.sleepCheckpoint) {
-                if (!validSleepCheckpoint(info.sleepCheckpoint, Date.now(), info.live) ||
-                    !this._sleep.restore(info.sleepCheckpoint, info.live)) {
-                    this._expireSleep();
+                if (!sleep.restore(info.sleepCheckpoint, info.live)) {
+                    if (this._sleep === sleep) this.stopExpiredRecovery(info.mode === 'fullscreen');
                     return;
                 }
-            } else if (!this._sleep.start(values['player.sleep'], info.live)) {
-                this._sleep.start('off', info.live);
+            } else if (!sleep.start(values['player.sleep'], info.live)) {
+                if (this._sleep !== sleep) return;
+                sleep.start('off', info.live);
             }
         }
         this._sleepExpired = false;
@@ -1032,10 +1039,10 @@ class VideoPlayer {
     _handleNextAction(action, event) {
         const state = this._nextPrompt;
         if (!state) return false;
+        if (action === RemoteActions.BACK) return this._closeNextEpisode(false, event);
         if (state.closing) return true;
         const { nextCancel, nextPlay } = this._els;
-        if (action === RemoteActions.BACK) this._closeNextEpisode(false, event);
-        else if (action === RemoteActions.OK) {
+        if (action === RemoteActions.OK) {
             (document.activeElement === nextPlay || document.activeElement === nextCancel
                 ? document.activeElement : state.selected).click();
         } else if (event.key === 'Tab') {
@@ -1493,6 +1500,8 @@ class VideoPlayer {
         if (this._information) this._information.afterClose = null;
         this._quickAfterClose = null;
     }
+
+    afterPlaybackLayersClose(complete) { this._afterInformationCloses(complete); }
 
     _afterInformationCloses(complete) {
         if (this._quick?.active) {

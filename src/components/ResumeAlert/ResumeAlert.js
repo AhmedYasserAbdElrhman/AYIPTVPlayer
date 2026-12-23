@@ -33,7 +33,7 @@ class ResumeAlert {
      */
     show(container, savedTime, seconds = 8) {
         this.destroy();
-        const result = new Promise(resolve => { this._resolve = resolve; });
+        const result = this._result = new Promise(resolve => { this._resolve = resolve; });
         const overlay = document.createElement('div');
         overlay.className = 'resume-alert-overlay';
         this._overlay = overlay;
@@ -100,6 +100,8 @@ class ResumeAlert {
 
     isOpen() { return !!this._overlay; }
 
+    whenClosed() { return this._result; }
+
     dismiss(resume = false, event) {
         if (!this._overlay) return false;
         if (this._closing) return true;
@@ -126,6 +128,7 @@ class ResumeAlert {
         if (this._resolve) {
             this._resolve(resume);
             this._resolve = null;
+            this._result = null;
         }
 
         this._overlay = null;

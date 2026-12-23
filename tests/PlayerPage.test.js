@@ -1663,3 +1663,129 @@ for (const suspend of [false, true]) {
         assert.equal(load.mock.callCount(), suspend ? 1 : 2);
     });
 }
+
+test('Back cancels Play now even after it requests its layer traversal', async t => {
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/next.mp4');
+    const { node, key, back, pop, video } = await mount(t, {
+        stream: automationEpisode, values: { 'player.nextEpisode': 'ask' }, navigation: WebOSBackHandler,
+    });
+    video.ended = true;
+    video.send('ended');
+    node('next-play').click();
+    key('Back');
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    await Promise.resolve();
+    assert.equal(url.mock.callCount(), 0);
+});
+
+test('episode end during Resume dismissal waits for the parent History entry', async t => {
+    const { node, root, back, pop, history, video } = await mount(t, {
+        stream: automationEpisode, savedTime: 62, values: { 'player.nextEpisode': 'ask' }, navigation: WebOSBackHandler,
+    });
+    const resume = history.state.layerId;
+    assert.ok(resume);
+    root.child.querySelector('#resume-no').click();
+    video.ended = true;
+    video.send('ended');
+    assert.equal(history.state.layerId, resume);
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.notEqual(history.state.layerId, resume);
+    assert.ok(history.state.layerId);
+    assert.equal(node('next-prompt').hidden, false);
+    pop();
+    assert.equal(history.state.page, 'player');
+    assert.equal(history.state.layerId, undefined);
+});
+
+test('a genuine replay end fires a newly armed end-of-video timer without loading the source twice', async t => {
+    const { page, root, video, load } = await mount(t, {
+        stream: movie, values: { 'player.sleep': 'off' },
+    });
+    video.ended = true;
+    video.send('ended');
+    video.ended = false;
+    video.send('playing');
+    const sleep = page._player._quickRows('en', () => true).find(row => row.id === 'sleep');
+    assert.equal(sleep.confirm('end').ok, true);
+    video.ended = true;
+    video.send('ended');
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(page._player.isActive(), false);
+    assert.equal(root.querySelector('.vplayer__sleep-text').textContent, 'Playback stopped by sleep timer');
+});
+
+test('a miniature Live expiry announces the stop outside the discarded preview', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const { page, root } = await mount(t, { values: { 'player.sleep': 15 } });
+    page.destroy();
+    const live = new LiveTVPage(undefined, page._reader, () => ({}));
+    live._container = new Element();
+    live._cache();
+    live._el.playerMount = root;
+    live._el.chList.querySelectorAll = () => [];
+    live._playingId = 7;
+    live._region = 4;
+    try {
+        await live._player.mount(root);
+        live._el.playerPanel.classList.add('info-panel--active');
+        live._player.load({ ...movie, mode: 'mini', live: true });
+        now = live.getSleepCheckpoint().deadline;
+        live.onForeground();
+        assert.equal(live._playingId, null);
+        assert.equal(live._el.playerPanel.classList.contains('info-panel--active'), false);
+        assert.equal(live._el.outputStatus.hidden, false);
+        assert.equal(live._el.outputStatus.textContent, 'Playback stopped by sleep timer');
+    } finally {
+        live._player.destroy();
+    }
+});
+
+test('a cold sleep deadline crossed during restore stops once before opening a source', async t => {
+    const { default: SleepTimer } = await import('../src/services/SleepTimer.js');
+    const restore = SleepTimer.prototype.restore;
+    const now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(SleepTimer.prototype, 'restore', function (checkpoint, live) {
+        let reads = 0;
+        this.now = () => ++reads === 1 ? now : checkpoint.deadline;
+        return restore.call(this, checkpoint, live);
+    });
+    const { page, play, load, root, video } = await mount(t, {
+        ready: false, values: { 'player.sleep': 15 },
+        stream: { ...movie, sleepCheckpoint: { value: 15, deadline: now + 1 } },
+    });
+    assert.equal(play.mock.callCount(), 0);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(video.src, undefined);
+    assert.equal(page._player.isActive(), false);
+    assert.equal(root.querySelector('.vplayer__sleep-text').textContent, 'Playback stopped by sleep timer');
+});
+
+test('an end waiting on Resume allows native Back repair before opening Next', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const { key, node, history, pop, runTimer, back, video } = await mount(t, {
+        stream: automationEpisode, savedTime: 62, values: { 'player.nextEpisode': 'ask' }, navigation: WebOSBackHandler,
+    });
+    assert.ok(history.state.layerId);
+    key('Back');
+    video.ended = true;
+    video.send('ended');
+    runTimer(100);
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    await Promise.resolve();
+    assert.equal(history.state.layerId, undefined);
+    now += 401;
+    runTimer(401);
+    assert.ok(history.state.layerId);
+    assert.equal(node('next-prompt').hidden, false);
+    pop();
+    assert.equal(history.state.layerId, undefined);
+});

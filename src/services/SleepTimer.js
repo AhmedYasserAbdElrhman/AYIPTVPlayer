@@ -29,9 +29,8 @@ export default class SleepTimer {
     restore(checkpoint, live) {
         if (!validSleepCheckpoint(checkpoint, this.now(), live)) return false;
         this.value = checkpoint.value;
-        this.deadline = checkpoint.deadline;
-        this.check();
-        return true;
+        this.deadline = checkpoint.deadline ?? null;
+        return this.check();
     }
 
     checkpoint() { return { value: this.value, deadline: this.deadline }; }

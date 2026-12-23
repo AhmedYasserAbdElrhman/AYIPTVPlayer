@@ -35,3 +35,15 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified checkpoint is the green focused and full Node suites and clean source whitespace check. Review the separately reported candidate SHA against `75863b49b2fa96bc0df8ca366e5f9a1fc576b977`, focusing first on sleep expiry while the nested Quick Settings picker or Next is returning through Back. Run both isolated package builds after review and collect physical acceptance separately.
+
+### Independent review correction checkpoint
+
+Review of `6b3ee7cbd33706e24670123c62809dc0c31b96cb` found five playback and navigation gaps. Back now withdraws an advance even after a Play now or automatic dismissal has requested History traversal. End waits for the Resume layer to close and for native Back repair before mounting Next. Genuine playback of an ended item re-arms its ended handler for replay. Restoring sleep normalizes untimed checkpoints and propagates expiry, including a deadline crossed during restoration. Mini Live announces expiry on its visible details panel after the preview is released.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** The first focused run reproduced all five findings. The corrected focused suite passed 144/144 and the full suite passed 376/376, with zero failures, skips or cancellations. Additional cases verify the native Back fallback delay and count one release and zero source opens when a cold deadline crosses during restore. The checkpoint is green Node suites and source whitespace. Next action is independent re-review of the correction SHA and both isolated package builds.
+
+```sh
+node --test tests/{PlayerAutomation,PlayerPage,LiveTVRecovery,VideoPlayer,QuickSettings,PlaybackRecovery}.test.js
+node --test tests/*.test.js
+git --no-optional-locks diff --check
+```

@@ -75,11 +75,26 @@ class PlayerPage {
             if (this._resumeAlert.isOpen()) this._cancelResume();
         };
         this._terminalHandler = event => {
+            const resumeClose = this._resumeAlert.whenClosed();
             this._cancelResume();
             this._player.closeStreamInformation();
             this._player.closeQuickSettings();
-            if (event.type === 'player:ended' && event.detail?.actual) this._offerNextEpisode();
-            else this._cancelNext();
+            if (event.type !== 'player:ended' || !event.detail?.actual) {
+                this._cancelNext();
+                return;
+            }
+            if (!resumeClose) {
+                this._offerNextEpisode();
+                return;
+            }
+            const epoch = this._automationEpoch;
+            const current = () => this.isAccountCurrent() && this._automationEpoch === epoch && !document.hidden;
+            resumeClose.then(() => {
+                if (!current()) return;
+                this._player.afterPlaybackLayersClose(() => {
+                    if (current()) this._offerNextEpisode();
+                });
+            });
         };
 
         // Episode navigation state
