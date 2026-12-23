@@ -178,6 +178,7 @@
     padding: 24px;
     color: var(--text-primary);
     background: var(--bg-primary);
+    font-family: var(--font-family);
     border: 2px solid var(--appearance-outline, var(--border));
     border-radius: var(--radius-lg);
     font-size: calc(24px * var(--text-scale, 1));
@@ -220,4 +221,12 @@
     background: var(--accent-gradient);
     border-radius: var(--radius-sm);
     font-weight: var(--weight-600, 600);
+}
+
+.setting-picker #setting-picker-detail {
+    white-space: pre-line;
+}
+
+.settings-appearance-sample[hidden] {
+    display: none;
 }

@@ -1,4 +1,4 @@
-import { createAppearanceLibrary, createCatalog, createSettings } from '../../settings/index.js';
+import { createAppearanceLibrary, createCatalog, createSettings, HIDE_APPEARANCE_OFFER } from '../../settings/index.js';
 import { createCapabilities } from './Capabilities.js';
 import { createPreferencesStorage } from './PreferencesStorage.js';
 
@@ -10,7 +10,8 @@ export function createSettingsBridge({
     session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention,
 }) {
     const repository = createPreferencesStorage(storage, catalog);
-    const supports = createCapabilities(capabilities);
+    const supports = createCapabilities(retention
+        ? { ...capabilities, [HIDE_APPEARANCE_OFFER]: true } : capabilities);
     const core = createSettings({
         session, isCurrent, catalog, apply,
         supports, repository,
@@ -40,6 +41,24 @@ export function createSettingsBridge({
         },
         replaceRecipient: core.replaceAppearance,
     });
+    const account = retention && Object.freeze({
+        shouldOfferAppearance() {
+            const snapshot = reader.getSnapshot();
+            return snapshot.ready && session.suppressAppearanceOffer !== true && !snapshot.errors.account &&
+                !snapshot.saved[HIDE_APPEARANCE_OFFER];
+        },
+        dismissAppearanceOffer() {
+            return writer.commit({
+                scope: 'account', expectedRevision: reader.getSnapshot().revisions.account,
+                values: { [HIDE_APPEARANCE_OFFER]: true },
+            });
+        },
+        resetItems(section, { saved } = reader.getSnapshot(), changedOnly = true) {
+            return catalog.definitions.filter(item => item.reset === 'default' &&
+                (section === 'all' || item.section === section) &&
+                supports(item, item.defaultValue) && (!changedOnly || saved[item.id] !== undefined));
+        },
+    });
     async function runAction(id) {
         if (!current()) return { ok: false, error: 'stale-session' };
         const command = commands.get(id);
@@ -54,7 +73,7 @@ export function createSettingsBridge({
         return succeeded === true ? { ok: true } : { ok: false, error: 'action-failed' };
     }
     return Object.freeze({
-        initialize: core.initialize, reader, writer, runAction, appearanceLibrary,
+        initialize: core.initialize, reader, writer, runAction, appearanceLibrary, account,
         activatePending: core.activatePending,
         dispose() {
             appearanceLibrary?.dispose();

@@ -1,4 +1,4 @@
-import { retentionDeadline } from '../../settings/index.js';
+import { accountText, signOutReview } from '../settings/AccountText.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -76,6 +76,8 @@ class HomePage {
         this._container.style.outline = 'none';
 
         this._cacheDom();
+        this._els.btnLogout.querySelector('.action-btn__text').textContent =
+            accountText('signOut', document.documentElement.lang || 'en');
         this._buildFocusGrid();
         this._bindEvents();
         this._startClock();
@@ -702,76 +704,95 @@ class HomePage {
     showLogoutFailure() {
         const button = this._els.btnLogout;
         if (!button) return;
-        button.querySelector('.action-btn__text').textContent = 'Logout failed';
-        button.setAttribute('aria-label', 'Logout failed. Check device storage and try again.');
+        const language = document.documentElement?.lang || 'en';
+        const message = accountText('signOutFailed', language);
+        button.querySelector('.action-btn__text').textContent = message;
+        button.setAttribute('aria-label', message);
+        button.focus();
     }
 
-    _logoutWarning() {
-        const scope = accountScope();
-        if (!scope?.retention) return 'Sign out and remove this account’s local app data from this TV?';
-        const deadline = retentionDeadline(scope.clock());
-        if (deadline === null) return null;
-        const display = new Date(deadline).toLocaleString([], {
-            year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-        });
-        return 'Your login details will be removed now. Sign back in before ' + display +
-            ' to restore your appearance, favorites, history and progress. After 14 days the app deletes your local data when it is running. ' +
-            'Other users can copy your appearance during this period. Their completed copies remain theirs.';
+    _logoutReview() {
+        return signOutReview(accountScope(), document.documentElement?.lang || 'en');
+    }
+
+    _logoutWarning(review = this._logoutReview()) {
+        return review?.message;
     }
 
     _handleLogout() {
         if (this._logoutPrompt || !this._accountCurrent()) return;
-        const warning = this._logoutWarning();
+        let review = this._logoutReview();
+        const warning = this._logoutWarning(review);
+        const language = document.documentElement?.lang || 'en';
         if (!warning) return this.showLogoutFailure();
         const overlay = document.createElement('div');
         overlay.className = 'resume-alert-overlay';
         const panel = document.createElement('div');
-        panel.className = 'resume-alert';
+        panel.className = 'resume-alert home-signout';
+        if (language.startsWith('ar')) panel.dir = 'rtl';
         panel.setAttribute('role', 'alertdialog');
         panel.setAttribute('aria-modal', 'true');
-        panel.setAttribute('aria-labelledby', 'logout-warning');
+        panel.setAttribute('aria-labelledby', 'logout-title');
+        panel.setAttribute('aria-describedby', 'logout-warning');
+        const title = document.createElement('h2');
+        title.id = 'logout-title';
+        title.className = 'resume-alert__title';
+        title.textContent = accountText('signOut', language);
         const text = document.createElement('p');
         text.id = 'logout-warning';
         text.className = 'resume-alert__text';
         text.textContent = warning;
         const cancel = document.createElement('button');
         cancel.type = 'button';
-        cancel.textContent = 'Cancel';
+        cancel.textContent = accountText('cancel', language);
         cancel.className = 'resume-alert__btn';
         const confirm = document.createElement('button');
         confirm.type = 'button';
-        confirm.textContent = 'Sign out';
+        confirm.textContent = accountText('signOut', language);
         confirm.className = 'resume-alert__btn';
         cancel.addEventListener('click', () => this.closeLogoutConfirmation());
         confirm.addEventListener('click', () => {
             if (this._logoutPrompt?.confirm !== confirm) return;
             if (!this._accountCurrent()) return this.closeLogoutConfirmation();
-            const updated = this._logoutWarning();
+            const latest = this._logoutReview();
+            const updated = this._logoutWarning(latest);
             if (!updated) {
                 this.closeLogoutConfirmation();
                 return this.showLogoutFailure();
             }
-            if (updated !== text.textContent) {
+            if (updated !== text.textContent || latest?.minute !== review?.minute) {
+                review = latest;
                 text.textContent = updated;
                 this._focusLogoutButton(cancel);
                 return;
             }
             this.closeLogoutConfirmation(false);
-            this._container.dispatchEvent(new CustomEvent(EVENTS.HOME_LOGOUT, { bubbles: true }));
+            this._container.dispatchEvent(new CustomEvent(EVENTS.HOME_LOGOUT, {
+                detail: { expectedDeadlineMinute: latest?.minute }, bubbles: true,
+            }));
         });
         const actions = document.createElement('div');
         actions.className = 'resume-alert__buttons';
         actions.append(cancel, confirm);
-        panel.append(text, actions);
+        panel.append(title, text, actions);
         overlay.append(panel);
-        this._logoutPrompt = { overlay, cancel, confirm };
+        const background = this._container.querySelector?.('.home-page');
+        if (background) background.inert = true;
+        const containFocus = event => {
+            if (!panel.contains(event.target)) this._focusLogoutButton(cancel);
+        };
+        this._logoutPrompt = { overlay, cancel, confirm, background, containFocus };
         this._container.append(overlay);
+        document.addEventListener?.('focusin', containFocus);
         this._focusLogoutButton(cancel);
     }
 
     closeLogoutConfirmation(restoreFocus = true) {
         if (!this._logoutPrompt) return false;
-        this._logoutPrompt.overlay.remove();
+        const { overlay, background, containFocus } = this._logoutPrompt;
+        document.removeEventListener?.('focusin', containFocus);
+        overlay.remove();
+        if (background) background.inert = false;
         this._logoutPrompt = null;
         if (restoreFocus) this._els.btnLogout?.focus();
         return true;
@@ -789,8 +810,10 @@ class HomePage {
         event.preventDefault();
         event.stopPropagation();
         if (action === RemoteActions.BACK) this.closeLogoutConfirmation();
-        else if (action === RemoteActions.LEFT) this._focusLogoutButton(cancel);
-        else if (action === RemoteActions.RIGHT) this._focusLogoutButton(confirm);
+        else if (action === RemoteActions.LEFT || action === RemoteActions.RIGHT) {
+            const rtl = document.documentElement?.lang?.startsWith('ar');
+            this._focusLogoutButton((action === RemoteActions.RIGHT) !== !!rtl ? confirm : cancel);
+        }
         else if (event.key === 'Tab') this._focusLogoutButton(document.activeElement === cancel ? confirm : cancel);
         else if (action === RemoteActions.OK && !event.repeat) {
             (document.activeElement === confirm ? confirm : cancel).click();

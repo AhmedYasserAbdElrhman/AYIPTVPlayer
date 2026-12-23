@@ -2,6 +2,7 @@ import { createCatalog } from './domain/definitions.js';
 import { createPreferences } from './application/Preferences.js';
 
 export { createCatalog };
+export { HIDE_APPEARANCE_OFFER } from './domain/definitions.js';
 export { validSession } from './application/ports.js';
 
 /**

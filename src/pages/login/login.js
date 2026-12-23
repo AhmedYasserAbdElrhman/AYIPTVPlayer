@@ -355,7 +355,7 @@ class LoginPage {
     }
 
     _getErrorMessage(error) {
-        return getAuthErrorMessage(error);
+        return getAuthErrorMessage(error, globalThis.document?.documentElement?.lang);
     }
 
     // ─── Saved Credentials ─────────────────────────────────────

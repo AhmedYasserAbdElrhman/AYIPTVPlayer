@@ -134,6 +134,10 @@ class XtreamAuth {
             requireEligible();
             // Only a verified match to the previous saved context can claim legacy data.
             const legacyVerified = (restoring && !!state && !saved) || !!legacyContext;
+            if (scope.retention && (admission?.returning || legacyVerified ||
+                (restoring && saved?.suppressAppearanceOffer === true))) {
+                binding = Object.freeze({ ...binding, suppressAppearanceOffer: true });
+            }
             bindLegacy = legacyVerified && !!scope.retention;
             if (legacyVerified) legacy = scope.legacyPreferences?.(binding, legacyContext ? legacyContext.ui : Settings.ui);
             await scope.migration.run({
@@ -302,7 +306,7 @@ class XtreamAuth {
         } catch { return false; }
     }
 
-    logout({ clearCredentials = false } = {}) {
+    logout({ clearCredentials = false, expectedDeadlineMinute } = {}) {
         ++this._request;
         const scope = accountScope();
         if (clearCredentials && scope?.retention) {
@@ -311,7 +315,7 @@ class XtreamAuth {
             try {
                 if (hasUnretiredLegacyAccountData(scope.storage)) return false;
             } catch { return false; }
-            const started = scope.retention.begin(session);
+            const started = scope.retention.begin(session, expectedDeadlineMinute);
             if (!started.ok && scope.isCurrent(session)) return false;
             // Once the intent is durable, all old guards fail, even on credential-removal denial.
             Settings.forgetConnection();

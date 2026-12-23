@@ -76,10 +76,14 @@ export function createAppearanceLibrary({
             const result = await replaceRecipient(before.revision, { ...before.values, ...preview.values }, guard);
             if (!result.ok) return result;
             const { undo, ...outcome } = result;
-            undoCopy = undo;
+            undoCopy = { undo, revision: result.revision };
             return Object.freeze(outcome);
         } catch { return failure('copy-failed'); }
         finally { cancel(); busy = false; }
+    }
+
+    function canUndo() {
+        return !!undoCopy && isCurrent() && readRecipient()?.revision === undoCopy.revision;
     }
 
     async function undo() {
@@ -87,7 +91,7 @@ export function createAppearanceLibrary({
         if (!undoCopy || !isCurrent()) return failure('undo-unavailable');
         busy = true;
         try {
-            const result = await undoCopy();
+            const result = await undoCopy.undo();
             if (result.ok) undoCopy = null;
             return result;
         } catch { return failure('undo-failed'); }
@@ -101,5 +105,5 @@ export function createAppearanceLibrary({
         listeners.clear();
     }
 
-    return Object.freeze({ list, preview, currentPreview, onPreviewClosed, cancel, copy, undo, dispose });
+    return Object.freeze({ list, preview, currentPreview, onPreviewClosed, cancel, copy, canUndo, undo, dispose });
 }

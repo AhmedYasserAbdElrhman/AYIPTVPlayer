@@ -12,6 +12,8 @@ function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom, 
     };
 }
 
+export const HIDE_APPEARANCE_OFFER = 'account.hideAppearanceOffer';
+
 function defaults() {
     const appearance = [
         choice('appearance.theme', 'appearance', 1, 'dark', ['dark', 'black', 'light'], 'palette'),
@@ -39,7 +41,9 @@ function defaults() {
         choice('live.output', 'account', 1, 'auto', ['auto', 'hls', 'ts'], 'live-output', undefined, 'next'),
         choice('live.openMode', 'account', 2, 'mini', ['mini', 'fullscreen'], 'live-open', undefined, 'next'),
     ];
-    return [...appearance, ...locale, ...player, ...live];
+    const offer = { ...choice(HIDE_APPEARANCE_OFFER, 'account', 1, false, [false, true], 'appearance-library'),
+        reset: 'preserve' };
+    return [...appearance, ...locale, ...player, ...live, offer];
 }
 
 function scalar(value) {
@@ -57,7 +61,7 @@ function describe(input) {
         key => typeof key === 'string' && /^[a-zA-Z][\w.-]*$/.test(key)) ||
         !id.includes('.') || !Number.isSafeInteger(order) || order < 0 ||
         !['appearance', 'account'].includes(owner) || !['toggle', 'choice'].includes(control) ||
-        !['now', 'next'].includes(effectiveAt) || reset !== 'default' || rollback !== 'previous' ||
+        !['now', 'next'].includes(effectiveAt) || !['default', 'preserve'].includes(reset) || rollback !== 'previous' ||
         !Array.isArray(allowed) || new Set(allowed).size !== allowed.length ||
         ![...allowed].every(scalar) || !allowed.includes(defaultValue) ||
         (control === 'toggle' && (allowed.length !== 2 || !allowed.includes(true) || !allowed.includes(false)))) {
@@ -84,7 +88,7 @@ function describe(input) {
  * @property {string} helpKey
  * @property {string} unavailableKey
  * @property {'now'|'next'} effectiveAt
- * @property {'default'} reset
+ * @property {'default'|'preserve'} reset
  * @property {'previous'} rollback
  */
 

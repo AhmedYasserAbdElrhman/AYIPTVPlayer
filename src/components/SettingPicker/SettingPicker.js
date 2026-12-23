@@ -48,20 +48,28 @@ export default class SettingPicker {
         this.root.lang = options.background?.lang || document.documentElement.lang;
         const query = selector => this.root.querySelector(selector);
         query('#setting-picker-title').textContent = options.title;
-        query('#setting-picker-detail').textContent = options.detail || '';
+        this.detail = query('#setting-picker-detail');
+        this.detail.textContent = options.detail || '';
         this.status = query('.setting-picker__status');
         this.choices = (options.items || []).map(({ label, value }) => {
-            const button = this._button(label, () => this._select(value));
+            const button = this._button(label, () => {
+                if (this._select(value) && options.actionChoices) this._confirm();
+            });
             button.setAttribute('aria-pressed', String(value === this.value));
             query('.setting-picker__options').append(button);
             return { button, value };
         });
         const actions = query('.setting-picker__actions');
-        this.cancel = this._button(this.t(options.preview ? 'restore' : 'cancel'), () => this.close());
+        this.cancel = this._button(options.cancelLabel || this.t(options.preview ? 'restore' : 'cancel'), () => this.close());
         this.keep = this._button(options.confirmLabel || this.t(this.hasChoice ? 'keep' : 'confirm'), () => this._confirm());
-        this.buttons = [...this.choices.map(choice => choice.button), this.cancel, this.keep];
-        actions.append(this.cancel, this.keep);
-        if (options.preview) {
+        this.buttons = [...this.choices.map(choice => choice.button), this.cancel];
+        actions.append(this.cancel);
+        if (!options.actionChoices) {
+            this.buttons.push(this.keep);
+            actions.append(this.keep);
+        }
+        if (options.requirePreview) this.keep.setAttribute('aria-disabled', 'true');
+        if (options.preview && !options.noPreviewTimer) {
             const extend = this._button(this.t('extraTime'), () => this._startTimer(true));
             const noTimeout = this._button(this.t('noTimeout'), () => {
                 this.noTimeout = true;
@@ -108,10 +116,11 @@ export default class SettingPicker {
         if (this.options.preview && value !== this.value) {
             const result = this.options.preview(value);
             if (!result?.ok) {
-                this.status.textContent = this.t('previewFailed');
+                this.status.textContent = result?.message || this.t('previewFailed');
                 return false;
             }
             this.previewing = true;
+            this.keep.removeAttribute('aria-disabled');
             this._startTimer();
         }
         this.value = value;
@@ -125,12 +134,14 @@ export default class SettingPicker {
         clearTimeout(this.timer);
         if (extend && !this.noTimeout) this.duration = 30_000;
         if (!this.previewing) return;
+        if (this.options.noPreviewTimer) return;
         if (!this.noTimeout) this.timer = setTimeout(() => this.close(), this.duration || PREVIEW_TIME);
         this.status.textContent = this.t(this.noTimeout ? 'previewUnlimited' : this.duration ? 'previewExtended' : 'previewTimed');
     }
 
     async _confirm() {
-        if (this.busy || this.committed) return;
+        if (this.busy || this.committed ||
+            (this.options.requirePreview && !this.previewing)) return;
         this.busy = true;
         this.keep.setAttribute('aria-disabled', 'true');
         clearTimeout(this.timer);
@@ -144,7 +155,7 @@ export default class SettingPicker {
         }
         if (this.root !== root || this.closing) return;
         this.busy = false;
-        this.keep.removeAttribute('aria-disabled');
+        if (!this.options.requirePreview) this.keep.removeAttribute('aria-disabled');
         if (result?.ok) {
             this.committed = true;
             this.close();
@@ -152,8 +163,14 @@ export default class SettingPicker {
         }
         this.options.cancelPreview?.();
         this.previewing = false;
-        this.keep.textContent = this.t('retry');
-        this.status.textContent = this.t(result?.error === 'conflict' ? 'conflict' : 'saveFailed');
+        if (this.options.requirePreview) this.invalidatePreview();
+        if (result?.reviewDetail) {
+            this.detail.textContent = result.reviewDetail;
+            this.status.textContent = '';
+        } else {
+            this.keep.textContent = this.options.confirmLabel || this.t('retry');
+            this.status.textContent = result?.message || this.t(result?.error === 'conflict' ? 'conflict' : 'saveFailed');
+        }
         this._focus(this.cancel);
     }
 
@@ -178,7 +195,7 @@ export default class SettingPicker {
             if (event.repeat) return;
             const choice = this.choices.find(item => item.button === this.focused);
             if (choice) {
-                if (this._select(choice.value)) this._confirm();
+                if (this._select(choice.value) && this.options.confirmOnChoice !== false) this._confirm();
             } else this.focused?.click();
             return;
         }
@@ -212,6 +229,15 @@ export default class SettingPicker {
         clearTimeout(this.timer);
         if (this.previewing && !this.committed) this.options.cancelPreview?.();
         this.previewing = false;
+    }
+
+    invalidatePreview(message) {
+        if (!this.root || this.closing) return;
+        this.previewing = false;
+        this.value = undefined;
+        if (this.options.requirePreview) this.keep.setAttribute('aria-disabled', 'true');
+        for (const choice of this.choices) choice.button.setAttribute('aria-pressed', 'false');
+        if (message) this.status.textContent = message;
     }
 
     onBackground() {

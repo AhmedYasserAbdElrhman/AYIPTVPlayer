@@ -1,3 +1,5 @@
+import AccountControls from './AccountControls.js';
+import { accountText } from './AccountText.js';
 import { PAGES } from '../../config/AppConstants.js';
 import { videoFitText } from '../../services/PlaybackPolicy.js';
 import SettingPicker, { dismissEditing } from '../../components/SettingPicker/SettingPicker.js';
@@ -107,13 +109,14 @@ const TEXT = {
 };
 
 function defaultTranslate(key, language) {
-    return TEXT[key]?.[language.startsWith('ar') ? 1 : 0];
+    return TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? accountText(key, language);
 }
 
 export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
-    constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler }) {
+    constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
+        account, library, reviewSignOut, signOut }) {
         this.reader = reader;
         this.writer = writer;
         this.applyAppearance = applyAppearance;
@@ -121,7 +124,8 @@ export default class SettingsPage {
         this.navigation = navigation;
         this.rowMemory = new Map();
         this.keydown = event => this._onKey(event);
-        this.t = (key, fallback = key) => this.translate(key, this.language) ?? fallback;
+        this.t = (key, fallback = key) => this.translate(key, this.language || 'en') ?? fallback;
+        if (reviewSignOut) this.accountControls = new AccountControls(this, { account, library, reviewSignOut, signOut });
     }
 
     async mount(container) {
@@ -150,6 +154,7 @@ export default class SettingsPage {
         });
         this.refresh();
         document.addEventListener('keydown', this.keydown, true);
+        await this.accountControls?.offer();
     }
 
     refresh() {
@@ -161,6 +166,9 @@ export default class SettingsPage {
         const snapshot = this.reader?.getSnapshot();
         this.snapshot = snapshot;
         const sections = [...(this.reader?.listSections() || [])];
+        if (this.accountControls && !sections.some(section => section.id === 'account')) {
+            sections.push({ id: 'account', items: [] });
+        }
         const order = id => {
             const index = SECTION_ORDER.indexOf(id);
             return index < 0 ? SECTION_ORDER.length : index;
@@ -201,12 +209,17 @@ export default class SettingsPage {
         this._focus(this.sectionButtons[next]);
     }
 
+    _accountItems(section) {
+        return this.accountControls?.items(section) ?? [];
+    }
+
     _renderRows() {
         const available = this.sections.find(section => section.id === this.section)?.items || [];
         const paired = available.find(item => item.id === 'player.fastSeekSeconds');
         const items = available.filter(item =>
             (item.id !== paired?.id || !available.some(choice => choice.id === paired.minimumFrom)) &&
             (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask'));
+        items.push(...this._accountItems(this.section));
         const remembered = this.rowMemory.get(this.section);
         const target = remembered?.id ?? (!remembered ? CONTRAST : undefined);
         const match = items.findIndex(item => item.id === target);
@@ -217,7 +230,12 @@ export default class SettingsPage {
             const title = this.t(item.nameKey, item.id);
             const help = this.t(item.helpKey, '');
             const partner = paired?.minimumFrom === item.id ? paired : null;
-            const button = this._button('', () => this._activate(item, button, title, help, partner));
+            const button = this._button('', () => {
+                if (!item.run) return this._activate(item, button, title, help, partner);
+                if (!this.backRequested && !this.busy && !this.picker.root && !this.picker.opening) {
+                    item.run(button);
+                }
+            });
             button.classList.add('settings-page__row');
             button.addEventListener('focus', () => {
                 this.rowIndex = index;
@@ -232,12 +250,13 @@ export default class SettingsPage {
             copy.append(label, description);
             const state = document.createElement('span');
             state.className = 'settings-page__value';
-            state.textContent = partner ? this._seekLabel(value, this.snapshot.effective[partner.id]) : this._value(item, value);
+            if (!item.run) state.textContent = partner ? this._seekLabel(value, this.snapshot.effective[partner.id]) : this._value(item, value);
             if (this.snapshot.pending?.includes(item.id)) {
                 state.textContent += ' · ' + this.t('next') + ' · ' + this._value(item, this.snapshot.saved[item.id] ?? item.defaultValue);
             }
             if (item.control === 'toggle') button.setAttribute('aria-pressed', String(value));
-            button.append(copy, state);
+            button.append(copy);
+            if (!item.run) button.append(state);
             this.rows.append(button);
             return button;
         });
@@ -454,13 +473,18 @@ export default class SettingsPage {
     }
 
     onBackground() {
-        this.picker?.onBackground();
+        if (this.accountControls?.closeLibrary) {
+            if (this.picker.opening) this.picker.destroy();
+            else this.picker.close();
+            this.accountControls.closeLibrary?.();
+        } else this.picker?.onBackground();
     }
 
     destroy() {
         document.removeEventListener('keydown', this.keydown, true);
         this.unsubscribe?.();
         this.unwatchPage?.();
+        this.accountControls?.closeLibrary?.();
         this.picker?.destroy();
         if (this.container) this.container.innerHTML = '';
         this.container = null;

@@ -33,12 +33,14 @@ export function createAccountRetention({ clock, port }) {
         } catch { return false; }
     }
 
-    function begin(session) {
+    function begin(session, expectedDeadlineMinute) {
         try {
             const logoutAt = clock();
             const deadline = retentionDeadline(logoutAt);
             const records = port.read();
-            if (deadline === null || get(records, session) || records.some(record => record.state === 'signing-out')) {
+            if (deadline === null ||
+                (expectedDeadlineMinute !== undefined && Math.floor(deadline / 60_000) !== expectedDeadlineMinute) ||
+                get(records, session) || records.some(record => record.state === 'signing-out')) {
                 return unavailable;
             }
             const { ownerId, styleId, sourceId, activationId, generation } = session;
@@ -125,7 +127,7 @@ export function createAccountRetention({ clock, port }) {
             return !!expected && (observedExpiry.has(expected.activationId) ||
                 (retentionDeadline(time) !== null && time >= expected.deadline));
         }
-        return Object.freeze({ current, activate, expired });
+        return Object.freeze({ current, activate, expired, returning: !!expected && valid });
     }
 
     function canRestore(identity) {

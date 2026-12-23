@@ -64,7 +64,7 @@ export function createAppearanceAdapter(root, layoutMetrics) {
             if (nextReader !== reader) {
                 unsubscribe?.();
                 reader = nextReader;
-                unsubscribe = reader?.subscribe(render);
+                unsubscribe = reader?.subscribe?.(render);
             }
             render();
         },

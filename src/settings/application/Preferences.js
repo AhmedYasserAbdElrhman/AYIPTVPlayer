@@ -10,7 +10,7 @@ function availableSections(definitions, supports) {
     const sections = new Map();
     for (const d of definitions) {
         const allowed = d.allowed.filter(value => supports(d, value));
-        if (allowed.length < 2) continue;
+        if (allowed.length < 2 || d.reset === 'preserve') continue;
         if (!sections.has(d.section)) sections.set(d.section, []);
         sections.get(d.section).push(Object.freeze({ ...d, allowed: Object.freeze(allowed) }));
     }
@@ -330,7 +330,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
                 changed.push(d.id);
             }
         } else {
-            const targets = definitions.filter(d => d.owner === scope &&
+            const targets = definitions.filter(d => d.owner === scope && d.reset === 'default' &&
                 (operation === 'reset' || (operation === 'field' ? d.id === request.id : d.section === section)));
             if (!targets.length) return failed('invalid-section');
             for (const d of targets) {

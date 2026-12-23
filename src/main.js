@@ -16,6 +16,7 @@ import './components/ResumeAlert/ResumeAlert.css';
 import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
+import { signOutReview } from './pages/settings/AccountText.js';
 import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import { isMediaId } from './services/PlaybackReference.js';
@@ -206,6 +207,9 @@ class App {
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
+            account: bridge?.account, library: bridge?.appearanceLibrary,
+            reviewSignOut: language => signOutReview(scope, language),
+            signOut: minute => this._currentPage === page && this._signOut(minute),
         });
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.SETTINGS);
         page.mount(this._container).catch(() => {
@@ -258,19 +262,20 @@ class App {
         await this._currentPage.mount(this._container, streamInfo);
     }
 
-    async _signOut() {
-        if (!XtreamAuth.isAuthenticated()) return;
+    async _signOut(expectedDeadlineMinute) {
+        if (!XtreamAuth.isAuthenticated()) return false;
         this._currentPage?.onBackground?.();
-        const complete = XtreamAuth.logout({ clearCredentials: true });
+        const complete = XtreamAuth.logout({ clearCredentials: true, expectedDeadlineMinute });
         if (!complete && XtreamAuth.isAuthenticated()) {
             this._currentPage?.showLogoutFailure?.();
-            return;
+            return false;
         }
         this._retentionMaintenance?.run();
         this._applyAppearance();
         history.replaceState({ page: PAGES.LOGIN }, '');
         await this._showLogin(true);
         if (!complete) this._currentPage?.showCleanupPending?.();
+        return complete;
     }
 
     // ─── Global events ───────────────────────────────────────────
@@ -284,7 +289,7 @@ class App {
             await this._showHome(session);
         });
 
-        this._container.addEventListener(EVENTS.HOME_LOGOUT, () => this._signOut());
+        this._container.addEventListener(EVENTS.HOME_LOGOUT, event => this._signOut(event.detail?.expectedDeadlineMinute));
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;

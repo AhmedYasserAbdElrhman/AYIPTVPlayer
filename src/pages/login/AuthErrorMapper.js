@@ -1,3 +1,5 @@
+import { accountText } from '../settings/AccountText.js';
+
 /**
  * Maps low-level auth / network errors to user-facing messages.
  * Pure function, no DOM or logging.
@@ -7,9 +9,10 @@
  * Returns a user-friendly error message for login failures.
  *
  * @param {Error & { statusCode?: number }} error
+ * @param {string} [language]
  * @returns {string}
  */
-export function getAuthErrorMessage(error) {
+export function getAuthErrorMessage(error, language) {
     const msg = error?.message || '';
 
     if (msg.includes('timed out') || msg.includes('abort')) {
@@ -29,7 +32,7 @@ export function getAuthErrorMessage(error) {
     }
 
     if (msg === 'Pending sign-out cleanup') {
-        return 'Sign-out cleanup is pending. Check device storage and try again.';
+        return accountText('cleanupPending', language);
     }
 
     if (['Unresolved local account data', 'Cannot load account preferences', 'Account activation unavailable',
