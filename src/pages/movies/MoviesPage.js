@@ -1,3 +1,4 @@
+import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -31,8 +32,6 @@ import ImageCache from '../../utils/ImageCache.js';
  *  4 = Detail modal actions
  */
 
-const GRID_COLUMNS = 6;
-const GRID_ROW_HEIGHT = 410;  // card height + gap
 const GRID_BUFFER = 2;
 const ALL_CATEGORIES_ID = '__all__';
 const SEARCH_DELAY = 200;
@@ -40,7 +39,9 @@ const SEARCH_DELAY = 200;
 class MoviesPage {
     static PAGE_ID = 'movies';
 
-    constructor() {
+    constructor(metrics) {
+        this._metrics = metrics ?? layoutMetrics();
+        this._scopedLayout = Boolean(metrics);
         this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
@@ -99,6 +100,7 @@ class MoviesPage {
         this._container.style.outline = 'none';
 
         this._cacheDom();
+        this._rtl = this._scopedLayout && getComputedStyle(this._els.contentGrid).direction === 'rtl';
         this._bindEvents();
         this._startClock();
         this._setupImgObserver();
@@ -124,7 +126,9 @@ class MoviesPage {
     }
 
     getState() {
+        const focused = this._scopedLayout && this._vlist?.getItemAtGrid(this._gridRow, this._gridCol);
         return {
+            ...(focused ? { focusedId: String(focused.stream_id) } : {}),
             activeCatId: this._activeCatId,
             sidebarIdx: this._sidebarIdx,
             gridRow: this._gridRow,
@@ -151,12 +155,12 @@ class MoviesPage {
         this._gridRow = s.gridRow || 0;
         this._gridCol = s.gridCol || 0;
         // After a cold launch the provider may have inserted titles before this card.
-        const savedIndex = this._gridRow * GRID_COLUMNS + this._gridCol;
-        if (s.focusedId != null && String(this._viewItems[savedIndex]?.stream_id) !== s.focusedId) {
+        const restored = this._vlist?.getItemAtGrid(this._gridRow, this._gridCol);
+        if (s.focusedId != null && String(restored?.stream_id) !== s.focusedId) {
             const index = this._viewItems.findIndex(item => String(item.stream_id) === s.focusedId);
             if (index >= 0) {
-                this._gridRow = Math.floor(index / GRID_COLUMNS);
-                this._gridCol = index % GRID_COLUMNS;
+                this._gridRow = Math.floor(index / this._metrics.gridColumns);
+                this._gridCol = index % this._metrics.gridColumns;
             }
         }
         this._setFocus(s.region ?? 2, this._sidebarIdx);
@@ -341,8 +345,8 @@ class MoviesPage {
 
         this._vlist = new VirtualList({
             container: this._els.contentGrid,
-            itemHeight: GRID_ROW_HEIGHT,
-            columns: GRID_COLUMNS,
+            itemHeight: this._metrics.gridRow,
+            columns: this._metrics.gridColumns,
             scrollTop,
             items: items,
             buffer: GRID_BUFFER,
@@ -361,8 +365,8 @@ class MoviesPage {
         }
 
         el.addEventListener('click', () => {
-            this._gridRow = Math.floor(index / GRID_COLUMNS);
-            this._gridCol = index % GRID_COLUMNS;
+            this._gridRow = Math.floor(index / this._metrics.gridColumns);
+            this._gridCol = index % this._metrics.gridColumns;
             this._setFocus(3);
             this._showDetail(item);
         });
@@ -478,8 +482,8 @@ class MoviesPage {
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
-            case RemoteActions.LEFT: this._left(); break;
-            case RemoteActions.RIGHT: this._right(); break;
+            case RemoteActions.LEFT: this._rtl ? this._right() : this._left(); break;
+            case RemoteActions.RIGHT: this._rtl ? this._left() : this._right(); break;
         }
     }
 
@@ -552,7 +556,7 @@ class MoviesPage {
             const el = this._visCatEls[this._sidebarIdx];
             if (el) this._selectCategory(el.dataset.catId);
         } else if (this._region === 3) {
-            const idx = this._gridRow * GRID_COLUMNS + this._gridCol;
+            const idx = this._gridRow * this._metrics.gridColumns + this._gridCol;
             const item = this._viewItems[idx];
             if (item) this._showDetail(item);
         }

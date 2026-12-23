@@ -7,7 +7,7 @@
     display: flex;
     position: relative;
     overflow: hidden;
-    background: #0b0b12;
+    background: var(--appearance-surface, #0b0b12);
     contain: strict;
 }
 
@@ -40,24 +40,24 @@
 }
 
 .media-topbar__title {
-    font-size: 34px;
-    font-weight: 700;
-    background: linear-gradient(135deg, #a855f7, #6c5ce7);
+    font-size: calc(34px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
+    background: var(--appearance-progress, linear-gradient(135deg, #a855f7, #6c5ce7));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
 }
 
 .media-topbar__count {
-    font-size: 22px;
+    font-size: calc(22px * var(--text-scale, 1));
     color: var(--text-secondary);
 }
 
 .media-topbar__selection {
     min-width: 0;
     margin: 0 32px;
-    font-size: 26px;
-    font-weight: 600;
+    font-size: calc(26px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     overflow: hidden;
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -113,9 +113,9 @@
     border: none;
     outline: none;
     font-family: inherit;
-    font-size: 23px;
+    font-size: calc(23px * var(--text-scale, 1));
     color: #c8c8d8;
-    caret-color: #6c5ce7;
+    caret-color: var(--appearance-accent-ink, #6c5ce7);
     min-width: 0;
     padding: 0;
 }
@@ -174,7 +174,7 @@
     justify-content: center;
     gap: 20px;
     color: var(--text-secondary);
-    font-size: 24px;
+    font-size: calc(24px * var(--text-scale, 1));
     background: rgba(11, 11, 18, 0.8);
     z-index: 5;
 }
@@ -182,8 +182,8 @@
 .media-loading__spinner {
     width: 40px;
     height: 40px;
-    border: 4px solid rgba(108, 92, 231, 0.2);
-    border-top-color: #6c5ce7;
+    border: 4px solid rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.2);
+    border-top-color: var(--appearance-accent-ink, #6c5ce7);
     border-radius: 50%;
     animation: spin 700ms linear infinite;
 }

@@ -83,7 +83,7 @@
 
 .vplayer__title {
     font-size: var(--font-size-2xl);
-    font-weight: 700;
+    font-weight: var(--weight-700, 700);
     color: var(--text-primary);
     letter-spacing: -0.3px;
     text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
@@ -129,13 +129,13 @@
 
 .vplayer__progress-track:focus {
     outline: none;
-    box-shadow: 0 0 0 3px #171224, 0 0 0 5px var(--player-focus);
+    box-shadow: 0 0 0 3px #171224, 0 0 0 calc(3px + var(--focus-width, 2px)) var(--player-focus);
 }
 
 .vplayer__progress-fill {
     height: 100%;
     width: 0%;
-    background: var(--accent-gradient);
+    background: var(--appearance-progress, var(--accent-gradient));
     border-radius: var(--radius-full);
     will-change: width;
 }
@@ -159,7 +159,7 @@
     background: rgba(255, 255, 255, 0.15);
     border: none;
     color: var(--text-primary);
-    font-size: 18px;
+    font-size: calc(18px * var(--text-scale, 1));
     line-height: 1;
     align-items: center;
     justify-content: center;
@@ -188,9 +188,9 @@
 /* Rounded shadow rings follow the controls on older TV browsers. */
 .vplayer__play-btn:focus,
 .vplayer__nav-btn:focus {
-    background: #604acb;
+    background: var(--appearance-button-start, #604acb);
     outline: none;
-    box-shadow: 0 0 0 3px #171224, 0 0 0 6px var(--player-focus);
+    box-shadow: 0 0 0 3px #171224, 0 0 0 calc(3px + var(--focus-width, 3px)) var(--player-focus);
 }
 
 .vplayer__play-btn:focus .vplayer__play-icon {
@@ -200,7 +200,7 @@
 /* Play/Pause icon — text characters (most reliable on WebOS) */
 .vplayer__play-icon {
     display: block;
-    font-size: 22px;
+    font-size: calc(22px * var(--text-scale, 1));
     line-height: 1;
     color: var(--bg-primary);
     margin-left: 3px;
@@ -224,7 +224,7 @@
 .vplayer__time-sep,
 .vplayer__time-total {
     font-size: var(--font-size-lg);
-    font-weight: 500;
+    font-weight: var(--weight-500, 500);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
@@ -240,7 +240,7 @@
     background: #e50914;
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    font-weight: 700;
+    font-weight: var(--weight-700, 700);
     letter-spacing: 1px;
     text-transform: uppercase;
 }
@@ -289,7 +289,7 @@
     background: rgba(0, 0, 0, 0.88);
     color: var(--text-error);
     font-size: var(--font-size-xl);
-    font-weight: 500;
+    font-weight: var(--weight-500, 500);
     z-index: 10;
 }
 
@@ -298,6 +298,6 @@
 }
 
 .vplayer__error-icon {
-    font-size: 48px;
+    font-size: calc(48px * var(--text-scale, 1));
     line-height: 1;
 }

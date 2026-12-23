@@ -431,3 +431,61 @@ test('Forward skips a retired picker entry without dispatching it to the App', a
     f.forward();
     assert.equal(f.popEvents.at(-1).page, PAGES.SETTINGS);
 });
+
+test('Arabic appearance sample uses mixed-script copy and Back restores the standard size', async t => {
+    const { doc, element, key, pop } = fixture(t);
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const { appearanceCapabilities } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    doc.documentElement.lang = 'ar';
+    const bridge = createSettingsBridge({
+        session: { ownerId: 'sample-test-owner', styleId: 'sample-test-style', generation: 1 },
+        isCurrent: () => true, storage: { getItem: () => null },
+        capabilities: appearanceCapabilities,
+    });
+    await bridge.initialize();
+    const page = new SettingsPage(bridge);
+    await page.mount(element());
+    key('ArrowRight');
+    key('ArrowDown');
+    assert.equal(page.section, 'typography');
+    key('ArrowLeft');
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(page.picker.choices[2].button.textContent, /١٣٠/);
+    assert.equal(page.picker.root.dir, 'rtl');
+    const sample = page.picker.root.children.find(child => child.className === 'settings-appearance-sample');
+    assert.match(sample.children[1].textContent, /١٢٣.*TV/);
+    key('ArrowLeft');
+    key('ArrowLeft');
+    assert.equal(bridge.reader.getSnapshot().effective['text.size'], 130);
+    key('Escape');
+    pop();
+    assert.equal(bridge.reader.getSnapshot().effective['text.size'], 100);
+    assert.equal(doc.activeElement, page.rowButtons[0]);
+    page.destroy();
+    bridge.dispose();
+});
+
+test('a previously saved unavailable background starts the picker on the effective supported choice', async t => {
+    const { element } = fixture(t);
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const { appearanceCapabilities } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const ownerId = 'sample-test-owner';
+    const styleId = 'sample-test-style';
+    const bridge = createSettingsBridge({
+        session: { ownerId, styleId, generation: 1 },
+        isCurrent: () => true, capabilities: appearanceCapabilities,
+        storage: { getItem: key => key === 'iptv_appearance.' + styleId ? JSON.stringify({
+            version: 1, revision: 1, ownerId, styleId, values: { 'appearance.theme': 'light' },
+        }) : null },
+    });
+    assert.ok((await bridge.initialize()).ok);
+    const page = new SettingsPage(bridge);
+    await page.mount(element());
+    page.rowButtons[0].click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.value, 'dark');
+    assert.deepEqual(page.picker.choices.map(choice => choice.value), ['dark', 'black']);
+    page.destroy();
+    bridge.dispose();
+});

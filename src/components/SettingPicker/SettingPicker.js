@@ -28,7 +28,8 @@ export default class SettingPicker {
 
     /**
      * items: [{ value, label }]. With no items, detail describes the action's scope and count.
-     * preview is synchronous and reversible. confirm returns { ok } or an outcome with effectStatus.
+     * preview is synchronous and reversible. An optional sample element sits beside the dialog.
+     * confirm returns { ok } or an outcome with effectStatus.
      * cancelPreview and onClose are called during teardown. The invoker is restored after popstate.
      */
     async open(host, options) {
@@ -75,6 +76,7 @@ export default class SettingPicker {
             options.background.inert = true;
             options.background.setAttribute('aria-hidden', 'true');
         }
+        if (options.sample) this.root.append(options.sample);
         host.append(this.root);
         document.addEventListener('keydown', this.keydown, true);
         document.addEventListener('focusin', this.focusin);

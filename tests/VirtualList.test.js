@@ -136,8 +136,8 @@ function input(el, text) {
     el.dispatchEvent(new Event('input'));
 }
 
-function gridFixture(t, Page) {
-    const page = new Page();
+function gridFixture(t, Page, metrics) {
+    const page = new Page(metrics);
     page._container = new Element();
     page._els = {
         contentGrid: new Element(), gridEmpty: new Element(), itemCount: new Element(),
@@ -417,3 +417,34 @@ test('a second pointer click on the playing channel opens fullscreen and consume
     assert.equal(page.getState().fullscreen, false);
     assert.match(channel.className, /focused/);
 });
+
+test('large-text rows preserve the final short row and reject out-of-row cells', async t => {
+    const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
+    const { gridColumns, gridRow } = layoutMetrics(130);
+    const { list, container } = listFixture(t, 11, gridColumns, gridRow);
+    list.ensureRowVisible(2);
+    assert.equal(container.children[0].style.height, gridRow * 3 + 'px');
+    assert.equal(list.getColumnsInRow(2), 3);
+    assert.equal(list.getCellElement(2, 2).id, 10);
+    assert.equal(list.getItemAtGrid(0, 4), null);
+    assert.equal(list.getItemAtGrid(2, 3), null);
+});
+
+for (const Page of [MoviesPage, SeriesPage]) {
+    test(Page.PAGE_ID + ' restores by ID from a six-column state into a four-column final row', async t => {
+        const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
+        const page = gridFixture(t, Page, layoutMetrics(130));
+        page._restoreState = {
+            activeCatId: '2', gridRow: 1, gridCol: 4, focusedId: '620',
+            searchQ: 'Part 61', region: 3, scrollTop: 0,
+        };
+        page._applyRestoredState();
+        assert.equal(page._vlist._columns, 4);
+        assert.equal(page.getState().focusedId, '620');
+        assert.equal(page.getState().gridRow, 1);
+        assert.equal(page.getState().gridCol, 1);
+        assert.match(page._prev.className, /focused/);
+        assert.equal(String(page._prev.dataset.id), '620');
+        assert.equal(page._vlist._itemHeight, layoutMetrics(130).gridRow);
+    });
+}

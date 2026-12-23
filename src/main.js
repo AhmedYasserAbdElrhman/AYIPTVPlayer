@@ -19,6 +19,7 @@ import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
+import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
@@ -29,6 +30,7 @@ import SeriesPage from './pages/series/SeriesPage.js';
 import MediaDetailsPage from './pages/details/MediaDetailsPage.js';
 import PlayerPage from './pages/player/PlayerPage.js';
 import TemplateEngine from './utils/templateEngine.js';
+import { layoutMetrics } from './utils/LayoutMetrics.js';
 import templates from 'virtual:templates';
 import WebOSBackHandler from './utils/WebOSBackHandler.js';
 import { PAGES, EVENTS, SELECTORS } from './config/AppConstants.js';
@@ -60,6 +62,7 @@ function legacySettings(current) {
 class App {
     constructor(scope = null) {
         this._scope = scope;
+        this._appearance = scope ? createAppearanceAdapter(document.documentElement, layoutMetrics) : null;
         this._container = null;
         this._currentPage = null;
         this._savedPageState = null;
@@ -105,6 +108,7 @@ class App {
             this._homeReturn = null;
             this._playerFromDetails = false;
             if (this._currentPage?.constructor.PAGE_ID !== PAGES.LOGIN) this._destroyCurrent();
+            this._appearance?.sync(null);
         };
         this._bindGlobalEvents();
 
@@ -144,10 +148,11 @@ class App {
     }
 
     _applyAppearance() {
-        const scope = accountScope();
-        const enabled = scope ? !!scope.bridge?.reader.getSnapshot().effective['appearance.highContrast']
-            : !!Settings.ui.highContrast;
-        document.documentElement.classList.toggle('high-contrast', enabled);
+        if (this._appearance) {
+            this._appearance.sync(accountScope()?.bridge?.reader);
+            return;
+        }
+        document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
     }
 
     // ─── Page navigation ─────────────────────────────────────────
@@ -167,6 +172,7 @@ class App {
 
     async _showLogin(skipPush) {
         this._destroyCurrent();
+        this._appearance?.sync(null);
         const page = this._currentPage = new LoginPage();
         await page.mount(this._container);
         if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
@@ -198,14 +204,14 @@ class App {
 
     async _showLiveTV(skipPush, restoreState, recoveryReference) {
         this._destroyCurrent();
-        this._currentPage = new LiveTVPage();
+        this._currentPage = new LiveTVPage(this._appearance?.metrics());
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
 
     async _showMovies(skipPush, restoreState) {
         this._destroyCurrent();
-        const page = this._currentPage = new MoviesPage();
+        const page = this._currentPage = new MoviesPage(this._appearance?.metrics());
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, restoreState);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
@@ -213,7 +219,7 @@ class App {
 
     async _showSeries(skipPush, restoreState) {
         this._destroyCurrent();
-        const page = this._currentPage = new SeriesPage();
+        const page = this._currentPage = new SeriesPage(this._appearance?.metrics());
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, restoreState);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
@@ -487,7 +493,9 @@ class App {
 const RETENTION_ENABLED = false;
 function start() {
     const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
-    const scope = enabled ? createRetainedAccountScope() : null;
+    const scope = enabled ? createRetainedAccountScope({
+        settingsOptions: { capabilities: appearanceCapabilities },
+    }) : null;
     const app = new App(scope);
     app.init();
 }

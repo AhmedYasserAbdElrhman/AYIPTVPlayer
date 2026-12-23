@@ -7,7 +7,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    background: #0a0a12;
+    background: var(--appearance-surface, #0a0a12);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -37,7 +37,7 @@
     left: 0;
     right: 0;
     height: 100%;
-    background: linear-gradient(to top, #0a0a12 0%, #0a0a12 20%, transparent 100%);
+    background: linear-gradient(to top, var(--appearance-surface, #0a0a12) 0%, var(--appearance-surface, #0a0a12) 20%, transparent 100%);
 }
 
 /* ── Top Bar ── */
@@ -69,7 +69,7 @@
 .details-topbar__back.focused {
     border-color: var(--border-focus);
     color: #e8e8f0;
-    background: rgba(108, 92, 231, 0.15);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.15);
 }
 
 .details-topbar__back svg {
@@ -78,8 +78,8 @@
 }
 
 .details-hint {
-    font-size: 22px;
-    font-weight: 600;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: #e8e8f0;
 }
 
@@ -104,7 +104,7 @@
     flex-shrink: 0;
     border-radius: 16px;
     overflow: hidden;
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     align-self: flex-start;
     border: 3px solid rgba(255, 255, 255, 0.06);
 }
@@ -158,8 +158,8 @@
 }
 
 .details-title {
-    font-size: 42px;
-    font-weight: 700;
+    font-size: calc(42px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
     color: #f0f0f8;
     margin: 0;
     line-height: 1.3;
@@ -170,7 +170,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 12px 20px;
-    font-size: 20px;
+    font-size: calc(20px * var(--text-scale, 1));
     color: var(--text-secondary);
 }
 
@@ -183,11 +183,11 @@
 
 .details-rating {
     color: #f5c518 !important;
-    font-weight: 600;
+    font-weight: var(--weight-600, 600);
 }
 
 .details-plot {
-    font-size: 22px;
+    font-size: calc(22px * var(--text-scale, 1));
     line-height: 1.5;
     color: var(--text-secondary);
     margin: 0;
@@ -202,10 +202,10 @@
     gap: 12px;
     padding: 18px 48px;
     font-family: inherit;
-    font-size: 22px;
-    font-weight: 700;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
     color: #fff;
-    background: linear-gradient(135deg, #6c5ce7, #a55eea);
+    background: linear-gradient(135deg, var(--appearance-button-start, #6c5ce7), var(--appearance-button-end, #a55eea));
     border: 3px solid transparent;
     border-radius: 14px;
     cursor: pointer;
@@ -250,10 +250,10 @@
     white-space: nowrap;
     padding: 12px 24px;
     font-family: inherit;
-    font-size: 20px;
-    font-weight: 600;
+    font-size: calc(20px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: var(--text-secondary);
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     cursor: pointer;
@@ -266,7 +266,7 @@
 
 .details-season-btn--active {
     color: white;
-    background: #493b9f;
+    background: var(--appearance-button-start, #493b9f);
     border-color: #9082ef;
 }
 
@@ -278,7 +278,7 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     color: var(--text-secondary);
-    font-size: 22px;
+    font-size: calc(22px * var(--text-scale, 1));
     scrollbar-width: none;
     -ms-overflow-style: none;
     -webkit-overflow-scrolling: touch;
@@ -299,9 +299,9 @@
     width: 100%;
     padding: 16px 20px;
     font-family: inherit;
-    font-size: 20px;
+    font-size: calc(20px * var(--text-scale, 1));
     color: var(--text-secondary);
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     cursor: pointer;
@@ -315,8 +315,8 @@
 }
 
 .details-ep__num {
-    font-size: 20px;
-    font-weight: 700;
+    font-size: calc(20px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
     color: var(--text-secondary);
     min-width: 44px;
     text-align: center;
@@ -334,7 +334,7 @@
 
 .details-ep__title {
     text-align: start;
-    font-weight: 600;
+    font-weight: var(--weight-600, 600);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -350,7 +350,7 @@
 }
 
 .details-ep__duration {
-    font-size: 19px;
+    font-size: calc(19px * var(--text-scale, 1));
     color: var(--text-secondary);
     margin-top: 2px;
 }
@@ -386,10 +386,10 @@
     gap: 10px;
     padding: 18px 36px;
     font-family: inherit;
-    font-size: 22px;
-    font-weight: 600;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: var(--text-secondary);
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     border: 3px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
     cursor: pointer;
@@ -431,10 +431,10 @@
     gap: 10px;
     padding: 18px 36px;
     font-family: inherit;
-    font-size: 22px;
-    font-weight: 600;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: #e11d48;
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     border: 3px solid rgba(225, 29, 72, 0.35);
     border-radius: 14px;
     cursor: pointer;
@@ -463,10 +463,10 @@
     gap: 10px;
     padding: 18px 36px;
     font-family: inherit;
-    font-size: 22px;
-    font-weight: 600;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: var(--text-secondary);
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     border: 3px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
     cursor: pointer;
@@ -515,14 +515,14 @@
     gap: 16px;
     padding: 48px;
     color: var(--text-secondary);
-    font-size: 20px;
+    font-size: calc(20px * var(--text-scale, 1));
 }
 
 .details-loading__spinner {
     width: 40px;
     height: 40px;
-    border: 3px solid rgba(108, 92, 231, 0.2);
-    border-top-color: #6c5ce7;
+    border: 3px solid rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.2);
+    border-top-color: var(--appearance-accent-ink, #6c5ce7);
     border-radius: 50%;
     animation: details-spin 0.8s linear infinite;
 }

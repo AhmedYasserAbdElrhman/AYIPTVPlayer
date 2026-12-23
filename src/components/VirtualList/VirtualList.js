@@ -94,8 +94,8 @@ class VirtualList {
     }
 
     getItemAtGrid(row, col) {
-        const index = row * this._columns + col;
-        return index < this._items.length ? this._items[index] : null;
+        if (row < 0 || col < 0 || col >= this.getColumnsInRow(row)) return null;
+        return this._items[row * this._columns + col];
     }
 
     getColumnsInRow(row) {

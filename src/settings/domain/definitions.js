@@ -1,7 +1,7 @@
 function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom) {
     return {
         id, owner, order, defaultValue, allowed, consumer, minimumFrom,
-        section: id.split('.')[0],
+        section: id.startsWith('text.') ? 'typography' : id.split('.')[0],
         control: typeof defaultValue === 'boolean' ? 'toggle' : 'choice',
         nameKey: 'settings.' + id + '.name',
         helpKey: 'settings.' + id + '.help',
@@ -15,7 +15,13 @@ function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom) 
 function defaults() {
     const appearance = [
         choice('appearance.theme', 'appearance', 1, 'dark', ['dark', 'black', 'light'], 'palette'),
+        choice('appearance.accent', 'appearance', 2, 'purple', ['purple', 'blue', 'teal', 'amber'], 'palette'),
         choice('appearance.highContrast', 'appearance', 3, false, [false, true], 'palette'),
+        choice('appearance.focus', 'appearance', 4, 'theme', ['theme', 'white', 'cyan', 'yellow'], 'palette'),
+        choice('appearance.focusWidth', 'appearance', 5, 'normal', ['normal', 'thick'], 'palette'),
+        choice('text.family', 'appearance', 1, 'system', ['system'], 'typography'),
+        choice('text.size', 'appearance', 2, 100, [100, 115, 130], 'typography'),
+        choice('text.weight', 'appearance', 3, 'default', ['default', 'stronger'], 'typography'),
     ];
     const locale = [
         choice('locale.language', 'account', 1, 'en', ['en', 'ar', 'tv'], 'locale'),

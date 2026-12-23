@@ -13,6 +13,41 @@ const TEXT = {
     sections: ['Settings sections', 'أقسام الإعدادات'],
     done: ['Done', 'تم'],
     'section.appearance': ['Appearance', 'المظهر'],
+    'section.typography': ['Text', 'النص'],
+    'settings.appearance.theme.name': ['Background', 'الخلفية'],
+    'settings.appearance.theme.help': ['Choose the app background.', 'اختر خلفية التطبيق.'],
+    'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
+    'settings.appearance.theme.value.black': ['Black', 'أسود'],
+    'settings.appearance.accent.name': ['Accent color', 'اللون المميّز'],
+    'settings.appearance.accent.help': ['Changes highlights, buttons and progress bars.', 'يغيّر لون التمييز والأزرار وأشرطة التقدّم.'],
+    'settings.appearance.accent.value.purple': ['Purple', 'بنفسجي'],
+    'settings.appearance.accent.value.blue': ['Blue', 'أزرق'],
+    'settings.appearance.accent.value.teal': ['Teal', 'أخضر مزرق'],
+    'settings.appearance.accent.value.amber': ['Amber', 'كهرماني'],
+    'settings.appearance.focus.name': ['Focus color', 'لون إطار التركيز'],
+    'settings.appearance.focus.help': ['High contrast uses yellow for focus.', 'يستخدم التباين العالي اللون الأصفر لإطار التركيز.'],
+    'settings.appearance.focus.value.theme': ['Theme', 'لون المظهر'],
+    'settings.appearance.focus.value.white': ['White', 'أبيض'],
+    'settings.appearance.focus.value.cyan': ['Cyan', 'سماوي'],
+    'settings.appearance.focus.value.yellow': ['Yellow', 'أصفر'],
+    'settings.appearance.focusWidth.name': ['Focus width', 'سُمك إطار التركيز'],
+    'settings.appearance.focusWidth.help': ['Make the focus outline easier to see.', 'اجعل إطار التركيز أسهل رؤيةً.'],
+    'settings.appearance.focusWidth.value.normal': ['Normal', 'عادي'],
+    'settings.appearance.focusWidth.value.thick': ['Thick', 'سميك'],
+    'settings.text.size.name': ['Text size', 'حجم النص'],
+    'settings.text.size.help': ['Enlarge text, cards and rows. The app uses system fonts.', 'كبّر النص والبطاقات والصفوف. يستخدم التطبيق خطوط النظام.'],
+    'settings.text.size.value.100': ['Standard', 'قياسي'],
+    'settings.text.size.value.115': ['115%', '١١٥٪'],
+    'settings.text.size.value.130': ['130%', '١٣٠٪'],
+    'settings.text.weight.name': ['Text weight', 'سُمك النص'],
+    'settings.text.weight.help': ['Make text heavier while keeping headings distinct.', 'اجعل النص أكثر سُمكًا مع إبقاء العناوين مميّزة.'],
+    'settings.text.weight.value.default': ['Role default', 'السُمك الافتراضي'],
+    'settings.text.weight.value.stronger': ['Stronger', 'أكثر سُمكًا'],
+    sampleHeading: ['Appearance preview', 'معاينة المظهر'],
+    sampleCard: ['Channel 123 · Evening news on TV', 'القناة ١٢٣ · نشرة الأخبار المسائية على TV'],
+    sampleField: ['Search channels', 'البحث عن القنوات'],
+    samplePrompt: ['Continue watching?', 'هل تريد متابعة المشاهدة؟'],
+    sampleAction: ['Continue', 'متابعة'],
     'settings.appearance.highContrast.name': ['High contrast', 'تباين عالٍ'],
     'settings.appearance.highContrast.help': [
         'Brighter secondary text and stronger focus outlines.',
@@ -260,11 +295,13 @@ export default class SettingsPage {
             if (!result.ok) this.status.textContent = this.t(result.error === 'conflict' ? 'conflict' : 'saveFailed');
             return;
         }
+        const saved = snapshot.saved[item.id];
         let base = snapshot;
         await this.openPicker({
             title, detail: help, invoker: button,
+            sample: item.owner === 'appearance' ? this._appearanceSample() : undefined,
             items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
-            value: snapshot.saved[item.id] ?? item.defaultValue,
+            value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
             preview: item.effectiveAt === 'now' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
@@ -280,6 +317,29 @@ export default class SettingsPage {
                 return result;
             },
         });
+    }
+
+    _appearanceSample() {
+        const sample = document.createElement('aside');
+        sample.className = 'settings-appearance-sample';
+        sample.setAttribute('aria-hidden', 'true');
+        const content = [
+            ['h3', 'heading', 'sampleHeading'],
+            ['div', 'card', 'sampleCard'],
+            ['div', 'field', 'sampleField'],
+            ['div', 'prompt', 'samplePrompt'],
+        ];
+        for (const [tag, role, message] of content) {
+            const element = document.createElement(tag);
+            element.className = 'settings-appearance-sample__' + role;
+            element.textContent = this.t(message);
+            sample.append(element);
+        }
+        const action = document.createElement('span');
+        action.className = 'settings-appearance-sample__action';
+        action.textContent = this.t('sampleAction');
+        sample.children[content.length - 1].append(action);
+        return sample;
     }
 
     async openPicker(options) {

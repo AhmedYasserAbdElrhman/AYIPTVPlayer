@@ -1,3 +1,4 @@
+import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import Settings from '../../config/settings.js';
 import { capturePlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
@@ -43,14 +44,14 @@ const RECENT_CAT_ID = '__recent__';
 const FAV_CAT_ID = '__favourites__';
 const RECENT_DAYS = 7;
 const SEARCH_DELAY = 200;
-const CH_ROW_HEIGHT = 84;   // channel card height + gap
 const CH_COLUMNS = 1;    // single column
 const CH_BUFFER = 3;    // extra rows above/below viewport
 
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor() {
+    constructor(metrics = layoutMetrics()) {
+        this._metrics = metrics;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKey.bind(this);
@@ -497,7 +498,7 @@ class LiveTVPage {
         // Create VirtualList — only renders visible rows
         this._vlist = new VirtualList({
             container: this._el.chList,
-            itemHeight: CH_ROW_HEIGHT,
+            itemHeight: this._metrics.liveRow,
             columns: CH_COLUMNS,
             scrollTop,
             items: streams,

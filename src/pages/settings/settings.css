@@ -6,11 +6,11 @@
     padding: var(--safe-area-y) var(--safe-area-x);
     background: var(--bg-primary);
     color: var(--text-primary);
-    font-size: 26px;
+    font-size: calc(26px * var(--text-scale, 1));
 }
 
 .settings-page__header h1 {
-    font-size: 48px;
+    font-size: calc(48px * var(--text-scale, 1));
     line-height: 1.2;
     padding: 12px 0 22px;
     border-bottom: 2px solid var(--border);
@@ -52,31 +52,33 @@
 }
 
 .settings-page__pane h2 {
-    font-size: 34px;
+    font-size: calc(34px * var(--text-scale, 1));
     margin: 4px 0 22px;
 }
 
 .settings-control {
-    min-height: 80px;
+    min-height: calc(80px * var(--text-scale, 1));
     padding: 12px 22px;
     color: var(--text-primary);
     background: var(--bg-card);
-    border: 3px solid #686881;
+    border: 3px solid var(--appearance-outline, #686881);
     border-radius: var(--radius-md);
-    font: 600 28px var(--font-family);
+    font-family: var(--font-family);
+    font-size: calc(28px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     text-align: start;
     cursor: pointer;
 }
 
 .settings-control:focus {
-    outline: 3px solid var(--border-focus);
+    outline: var(--focus-width, 3px) solid var(--border-focus);
     outline-offset: 3px;
     background: var(--bg-input-focus);
 }
 
 .settings-page__row {
     width: 100%;
-    min-height: 92px;
+    min-height: calc(92px * var(--text-scale, 1));
     margin-bottom: 14px;
     display: flex;
     align-items: center;
@@ -96,8 +98,8 @@
 .setting-picker__status,
 #setting-picker-detail {
     color: var(--text-secondary);
-    font-size: 22px;
-    font-weight: 400;
+    font-size: calc(22px * var(--text-scale, 1));
+    font-weight: var(--weight-400, 400);
     line-height: 1.4;
 }
 
@@ -111,23 +113,29 @@
 }
 
 .setting-picker {
+    position: absolute;
+    inset: 0;
+    z-index: 120;
+    gap: 24px;
+    padding: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 8, 0.88);
+}
+
+.setting-picker__panel {
     --text-primary: #fff;
     --text-secondary: #e6e6f2;
     --bg-card: #222538;
     --bg-input-focus: #343a55;
     --border-focus: #ffeb75;
-    position: absolute;
-    inset: 0;
-    z-index: 120;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0, 0, 8, 0.88);
+    --appearance-outline: #83859c;
     color: var(--text-primary);
-}
-
-.setting-picker__panel {
+    flex-shrink: 1;
+    min-width: 0;
     width: min(1000px, 88vw);
+    overflow-wrap: anywhere;
     max-height: 90vh;
     padding: 38px;
     overflow-y: auto;
@@ -137,7 +145,7 @@
 }
 
 .setting-picker__panel h2 {
-    font-size: 36px;
+    font-size: calc(36px * var(--text-scale, 1));
     margin-bottom: 12px;
 }
 
@@ -159,4 +167,57 @@
 
 .setting-picker__status {
     margin-top: 14px;
+}
+
+.settings-appearance-sample {
+    width: min(440px, 32vw);
+    max-height: 90vh;
+    overflow: auto;
+    display: grid;
+    gap: 18px;
+    padding: 24px;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 2px solid var(--appearance-outline, var(--border));
+    border-radius: var(--radius-lg);
+    font-size: calc(24px * var(--text-scale, 1));
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.settings-appearance-sample__heading {
+    font-size: 1.1em;
+    font-weight: var(--weight-700, 700);
+}
+
+.settings-appearance-sample__card,
+.settings-appearance-sample__field,
+.settings-appearance-sample__prompt {
+    padding: 14px 16px;
+    border: 2px solid var(--appearance-outline, var(--border));
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    font-weight: var(--weight-400, 400);
+}
+
+.settings-appearance-sample__card {
+    outline: var(--focus-width, 3px) solid var(--border-focus);
+    outline-offset: calc(-1 * var(--focus-width, 3px));
+}
+
+.settings-appearance-sample__field {
+    background: var(--bg-input);
+    color: var(--text-placeholder);
+}
+
+.settings-appearance-sample__action {
+    display: block;
+    width: max-content;
+    max-width: 100%;
+    margin-top: 12px;
+    padding: 6px 20px;
+    color: #fff;
+    background: var(--accent-gradient);
+    border-radius: var(--radius-sm);
+    font-weight: var(--weight-600, 600);
 }
