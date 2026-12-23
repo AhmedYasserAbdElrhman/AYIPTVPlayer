@@ -70,3 +70,14 @@ Re-review of `ab8dbefa0491993601502b707b1140595a8e7f6c` found two remaining case
 | P2 · Recovery beyond the known duration could leave an impossible target blocking future progress. | A definitive shorter duration retires the pending target before a seek. The test verifies unknown duration retains the target, 90 seconds rejects a 120-second target, and subsequent playback can save progress and supply a fresh suspension position. |
 
 **AUTOMATED** — Focused suite 98/98 and full suite 264/264, zero skips or cancellations. The next action is independent re-review and isolated default and opt-in builds on the reported correction SHA. Native hardware delivery remains unverified.
+
+### Third correction checkpoint
+
+Re-review of `dc3218dbced7c1f60b6f522ae3f16c6a15845bb5` identified a terminal Live transition during native Back repair and a recovery target in a persistent gap. Five focused regressions reproduced the failures before the fix.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| P1 · Terminal Live error during Info dismissal could navigate before native Back repair finished and restore a stopped fullscreen view. | One settlement now owns both resume-readiness checks and terminal playback notifications after Info. It waits until the repair window ends. The actual Live error binding and real Back handler are exercised with errors before and after Info pops. New source loads, Stop, destroy and loss of the current owner prevent retired work from acting. The tests also deliver an already-queued callback after retune and after destroy. |
+| P2 · A target inside a persistent seekable gap could block saves even after playback advanced. | Paused recovery keeps the exact target. When confirmed media playback advances with the target still unavailable, its actual position supersedes that target. The test confirms progress and suspension saves use the actual position and a later range expansion does not jump backward or forward to the retired target. |
+
+**AUTOMATED** — Focused suite 103/103, full suite 269/269, zero skips or cancellations. The last checkpoint is green source and test verification. Independent re-review and the Orchestrator's isolated builds are next on the reported correction SHA. Browser and native LG delivery remain unverified.

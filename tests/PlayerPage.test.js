@@ -858,3 +858,109 @@ test('shorter known media retires an impossible recovery target and saves subseq
     assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 21, 90]);
     assert.equal(page.getRecoveryState().currentTime, 21);
 });
+
+for (const timing of ['before', 'after']) {
+    test('terminal fullscreen Live error ' + timing + ' Info pop waits for native Back repair', async t => {
+        let now = 10_000;
+        t.mock.method(Date, 'now', () => now);
+        const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+        const { page, root, video, key, runTimer, back, pop, history } = await mount(t, {
+            stream: { ...movie, contentType: 'live' }, ready: false, values: {}, navigation: WebOSBackHandler,
+        });
+        const live = new LiveTVPage();
+        live._player = page._player;
+        live._player.enterMini();
+        live._container = new Element();
+        live._cache();
+        live._el.playerMount = root;
+        live._el.chList.querySelectorAll = () => [];
+        live._playingId = 7;
+        live._region = 4;
+        t.mock.method(live, '_focusTo', () => {});
+        live._bind();
+        const stop = t.mock.method(live, '_stop');
+        WebOSBackHandler.pushPageState('livetv');
+        live._goFullscreen();
+        document.addEventListener('webos:back', event => {
+            if (event.detail.state?.page === 'livetv') live.onHistoryBack();
+        });
+
+        const fail = () => {
+            video.error = { code: 3 };
+            video.send('error');
+        };
+        assert.equal(live._player.openStreamInformation(), true);
+        key('Back');
+        runTimer(100);
+        if (timing === 'before') fail();
+        pop();
+        if (timing === 'after') fail();
+        assert.equal(back.mock.callCount(), 1);
+        assert.equal(stop.mock.callCount(), 0);
+        assert.equal(history.state.fullscreen, true);
+
+        now += 50;
+        pop();
+        assert.equal(history.state.fullscreen, true);
+        assert.equal(live._isFS, true);
+        now += 351;
+        runTimer(401);
+        assert.equal(back.mock.callCount(), 2);
+        assert.equal(stop.mock.callCount(), 1);
+        pop();
+        assert.equal(history.state.fullscreen, undefined);
+        assert.equal(live._isFS, false);
+        assert.equal(live._player.isActive(), false);
+    });
+}
+
+for (const replacement of ['retune', 'destroy']) {
+    test(replacement + ' discards a terminal notification deferred after Info closes', async t => {
+        t.mock.method(Date, 'now', () => 10_000);
+        const { page, root, video, key, runTimer, pop, timers } = await mount(t, {
+            ready: false, values: {}, navigation: WebOSBackHandler,
+        });
+        const terminal = t.mock.fn();
+        root.addEventListener('player:error', terminal);
+        assert.equal(page._player.openStreamInformation(), true);
+        key('Back');
+        runTimer(100);
+        video.error = { code: 3 };
+        video.send('error');
+        pop();
+        assert.equal(terminal.mock.callCount(), 0);
+        const deferred = [...timers.entries()].find(([, delay]) => delay === 401)?.[0];
+        assert.ok(deferred);
+
+        if (replacement === 'retune') page._player.load({ ...movie, mode: 'fullscreen' });
+        else page.destroy();
+
+        assert.equal(timers.has(deferred), false);
+        deferred(); // Simulate a task already queued despite cancellation.
+        assert.equal(terminal.mock.callCount(), 0);
+    });
+}
+
+test('confirmed playback retires a recovery target that remains inside a seekable gap', async t => {
+    const { page, video, key, save, seek } = await mount(t, {
+        ready: false, values: {}, stream: { ...movie, startPaused: true, startTime: 60 },
+    });
+    video.duration = 90;
+    video.seekable = { length: 2, start: index => [0, 75][index], end: index => [45, 90][index] };
+    video.send('loadedmetadata');
+    video.send('canplay');
+    assert.equal(page._player.getRecoveryTime(), 60);
+    assert.equal(video.currentTime, 0);
+    key('Enter');
+    video.currentTime = 21;
+    video.send('timeupdate');
+    assert.equal(page._player.getCurrentTime(), 21);
+
+    video.seekable = { length: 1, start: () => 0, end: () => 90 };
+    video.send('progress');
+    assert.equal(video.currentTime, 21);
+    assert.equal(seek.mock.calls.filter(call => call.result === true).length, 0);
+    page.onBackground();
+    assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 21, 90]);
+    assert.equal(page.getRecoveryState().currentTime, 21);
+});

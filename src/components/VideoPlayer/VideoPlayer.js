@@ -110,6 +110,12 @@ class VideoPlayer {
         this._onTimeUpdate = () => {
             const video = this._els.video;
             if (this._startupTimer === null || video.paused || video.seeking || video.error) return;
+            if (this._reader && this._pendingRestoreTime > 0 && video.currentTime > this._lastPosition &&
+                video.readyState >= 2 && this._hasCurrentMediaSource()) {
+                // Once media advances while the recovery target is unavailable, keep the new playback position.
+                this._pendingRestoreTime = 0;
+                this._savedTime = 0;
+            }
             // A live-edge timestamp jump can precede the very first decoded frame.
             if (this._isLive && video.currentTime - this._lastPosition > STARTUP_PROGRESS) {
                 this._progressStart = video.currentTime;
@@ -157,8 +163,7 @@ class VideoPlayer {
 
         this._unsubscribePreferences?.();
         this._seekReadyCheck = null;
-        this._cancelSeekReadyDelay();
-        if (this._information) this._information.afterClose = null;
+        this._cancelInformationEffects();
         this._disposeInformation();
         this._removeKeyHandler();
         this._unbindVideoEvents();
@@ -262,6 +267,7 @@ class VideoPlayer {
      */
     stop() {
         if (!this._isMounted) return;
+        this._cancelInformationEffects();
         this.closeStreamInformation();
         this._cancelStartup();
         this._cancelRetry();
@@ -450,6 +456,7 @@ class VideoPlayer {
     // ─── Source Loading ─────────────────────────────────────────
 
     _loadSource(url) {
+        this._cancelInformationEffects();
         const video = this._els.video;
         this._progressStart = 0;
         this._pendingRestoreTime = this._savedTime;
@@ -727,7 +734,7 @@ class VideoPlayer {
         const currentInfo = this._currentInfo;
         const notify = () => {
             if (this._seekReadyCheck !== notify || !this.isActive() || this._currentInfo !== currentInfo ||
-                this._information || this._seekReadyTimer != null || this._isLive || video.error || video.seeking ||
+                this._information || this._informationSettlement || this._isLive || video.error || video.seeking ||
                 !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
                 !this._hasCurrentMediaSource()) return;
             callback(video.duration, video.seekable);
@@ -738,15 +745,10 @@ class VideoPlayer {
         return () => {
             if (this._seekReadyCheck === notify) {
                 this._seekReadyCheck = null;
-                this._cancelSeekReadyDelay();
+                if (!this._informationSettlement?.afterClose) this._cancelInformationSettlement();
             }
             events.forEach(event => video.removeEventListener(event, notify));
         };
-    }
-
-    _cancelSeekReadyDelay() {
-        clearTimeout(this._seekReadyTimer);
-        this._seekReadyTimer = null;
     }
 
     isPlaying() {
@@ -973,7 +975,7 @@ class VideoPlayer {
     openStreamInformation() {
         if (!this._reader?.getSnapshot()?.ready || !this.isActive() || !this._isFullscreen ||
             this._accountCurrent?.() === false || this._selectionActive || this._information ||
-            this._retryOnOK || this._els.video.error) return false;
+            this._informationSettlement || this._retryOnOK || this._els.video.error) return false;
         const { infoPanel, infoClose, infoTitle } = this._els;
         if (!infoPanel) return false;
         const state = this._information = { invoker: document.activeElement };
@@ -1000,17 +1002,43 @@ class VideoPlayer {
         return true;
     }
 
+    _cancelInformationSettlement() {
+        clearTimeout(this._informationSettlement?.timer);
+        this._informationSettlement = null;
+    }
+
+    _cancelInformationEffects() {
+        this._cancelInformationSettlement();
+        if (this._information) this._information.afterClose = null;
+    }
+
     _afterInformationCloses(complete) {
         const state = this._information;
-        if (!state) {
-            complete();
-            return;
+        if (state) {
+            state.afterClose = complete;
+            this.closeStreamInformation();
+        } else if (this._informationSettlement) {
+            this._informationSettlement.afterClose = complete;
+        } else {
+            const delay = this._navigation?.backRepairDelay?.() ?? 0;
+            if (delay > 0) this._settleInformationEffects(complete, delay);
+            else complete();
         }
+    }
+
+    _settleInformationEffects(afterClose, delay = this._navigation?.backRepairDelay?.() ?? 0) {
         const info = this._currentInfo;
-        state.afterClose = () => {
-            if (this._currentInfo === info && this.isActive()) complete();
+        const settlement = this._informationSettlement = { afterClose };
+        const finish = () => {
+            if (this._informationSettlement !== settlement) return;
+            this._informationSettlement = null;
+            if (!this.isActive() || this._currentInfo !== info || this._accountCurrent?.() === false) return;
+            settlement.afterClose?.();
+            if (this._currentInfo === info) this._seekReadyCheck?.();
         };
-        this.closeStreamInformation();
+        // Finish outside the popstate dispatch and leave time for a paired late native Back.
+        if (delay > 0) settlement.timer = setTimeout(finish, delay);
+        else Promise.resolve().then(finish);
     }
 
     _disposeInformation(restoreFocus = false) {
@@ -1030,20 +1058,7 @@ class VideoPlayer {
             } else this.showControls();
         }
         if (this.isActive()) this._showOverlay();
-        state.afterClose?.();
-        // A follow-up prompt must wait for Info dismissal and any paired native Back repair.
-        const check = this._seekReadyCheck;
-        if (!check) return;
-        this._cancelSeekReadyDelay();
-        const delay = this._navigation?.backRepairDelay?.() ?? 0;
-        if (delay > 0) {
-            this._seekReadyTimer = setTimeout(() => {
-                this._seekReadyTimer = null;
-                check();
-            }, delay);
-        } else {
-            Promise.resolve().then(check);
-        }
+        if (state.afterClose || this._seekReadyCheck) this._settleInformationEffects(state.afterClose);
     }
 
     _infoText(english, arabic) {
