@@ -46,6 +46,7 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'appearance.accent': 'purple', 'appearance.focus': 'theme', 'appearance.focusWidth': 'normal',
         'text.family': 'system', 'text.size': 100, 'text.weight': 'default',
         'player.fit': 'contain', 'player.resume': 'ask', 'player.resumePromptSeconds': 8,
+        'player.retry': 'current', 'live.output': 'auto', 'live.openMode': 'mini',
     });
     for (const part of [core, view, view.saved, view.temporary, view.effective, view.revisions,
         core.listSections(), ...core.listSections().flatMap(section => [section, section.items])]) {

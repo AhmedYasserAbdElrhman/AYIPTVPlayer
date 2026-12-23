@@ -12,7 +12,7 @@ function fixture(t, ids) {
         catSearch: {}, chSearch: {}, catList: {}, chList: {}, catEmpty: { style: {} },
     };
     t.mock.method(page, '_renderCh', offset => { page._el.chList.scrollTop = offset; });
-    t.mock.method(page, '_play', stream => { page._playingId = stream.stream_id; });
+    t.mock.method(page, '_play', stream => { page._playingId = stream.stream_id; return true; });
     t.mock.method(page, '_goFullscreen', () => { page._isFS = true; });
     t.mock.method(page, '_focusTo', region => { page._region = region; });
     return page;

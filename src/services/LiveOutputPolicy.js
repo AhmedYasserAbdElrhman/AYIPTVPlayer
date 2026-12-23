@@ -1,0 +1,54 @@
+const EXTENSIONS = Object.freeze({ hls: 'm3u8', ts: 'ts' });
+
+export const liveCapabilities = Object.freeze({
+    'live.output': ['auto', 'hls'],
+    'live.openMode': true,
+    'player.retry': true,
+});
+
+function normalize(value) {
+    if (typeof value !== 'string') return null;
+    const output = value.trim().replace(/^\./, '').toLowerCase();
+    if (output === 'hls' || output === 'm3u8') return 'hls';
+    return output === 'ts' ? 'ts' : null;
+}
+
+/** Resolve an Xtream Live output from the provider and target evidence. */
+export function selectLiveOutput({ output = 'auto', declared, allowed, tsVerified = false, autoOnce = false } = {}) {
+    const restricted = Array.isArray(allowed) && allowed.length > 0;
+    const permitted = new Set(restricted ? allowed.map(normalize) : []);
+    const hls = !restricted || permitted.has('hls');
+    const ts = permitted.has('ts') && tsVerified === true;
+    const automatic = normalize(declared) === 'ts' && ts ? 'ts' : hls ? 'hls' : ts ? 'ts' : null;
+    const selected = autoOnce || output === 'auto' ? automatic : normalize(output);
+    const eligible = selected === 'hls' ? hls : selected === 'ts' && ts;
+    if (!eligible) {
+        const unverified = (selected === 'ts' && (!restricted || permitted.has('ts'))) ||
+            (!selected && permitted.has('ts') && !tsVerified);
+        return Object.freeze({
+            reason: unverified ? 'ts-unverified' : 'provider-restriction',
+            autoAvailable: !!automatic && !autoOnce && output !== 'auto',
+        });
+    }
+    const reason = autoOnce ? 'auto-once' : output !== 'auto' ? 'preferred-output' :
+        selected === normalize(declared) ? 'channel-declaration' : selected === 'hls' ? 'auto-hls' : 'auto-ts';
+    return Object.freeze({ format: selected, extension: EXTENSIONS[selected], reason });
+}
+
+const REASONS = {
+    'auto-hls': ['Auto selected HLS', 'اختار الوضع التلقائي HLS'],
+    'auto-ts': ['Auto selected MPEG-TS', 'اختار الوضع التلقائي MPEG-TS'],
+    'channel-declaration': ['Channel output', 'صيغة القناة'],
+    'preferred-output': ['Saved preference', 'التفضيل المحفوظ'],
+    'auto-once': ['Auto for this tune', 'تلقائي لهذه المرة'],
+    'provider-restriction': ['The provider does not allow the requested Live output.', 'المزوّد لا يسمح بصيغة البث المباشر المطلوبة.'],
+    'ts-unverified': ['Direct MPEG-TS has not been verified on this TV.', 'لم يتم التحقق من بث MPEG-TS المباشر على هذا التلفزيون.'],
+    'channel-loading': ['Checking channel availability…', 'جارٍ التحقق من توفر القناة…'],
+    'channel-unavailable': ['This channel is unavailable.', 'هذه القناة غير متاحة.'],
+};
+
+export function liveOutputLabel(decision, arabic) {
+    const format = decision.format === 'hls' ? 'HLS (.m3u8)' : decision.format === 'ts' ? 'MPEG-TS (.ts)' : '';
+    const reason = REASONS[decision.reason][arabic ? 1 : 0];
+    return format ? format + ' · ' + reason : reason;
+}

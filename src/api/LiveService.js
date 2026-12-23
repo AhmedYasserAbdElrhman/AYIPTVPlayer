@@ -1,3 +1,5 @@
+import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
+import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
@@ -56,6 +58,23 @@ class LiveService {
      */
     getStreamUrl(streamId, extension = 'm3u8') {
         return Router.stream(StreamType.live, streamId, extension);
+    }
+
+    /**
+     * Check the active source and selected channel before constructing an Xtream Live URL.
+     * The caller checks the current owner again after any asynchronous lookup.
+     */
+    resolvePlayback(stream, { session, current, output, autoOnce = false }) {
+        if (!current() || !session || session.userInfo?.isExpired?.() ||
+            !isMediaId(stream?.stream_id) || Number(stream.stream_id) <= 0 ||
+            stream.locked === true || Number(stream.is_locked) === 1) {
+            return { reason: 'channel-unavailable' };
+        }
+        const decision = selectLiveOutput({
+            output, declared: stream.container_extension,
+            allowed: session.userInfo?.allowedOutputFormats, autoOnce,
+        });
+        return decision.format ? { ...decision, url: this.getStreamUrl(stream.stream_id, decision.extension) } : decision;
     }
 
     /**

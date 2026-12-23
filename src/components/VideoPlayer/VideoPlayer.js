@@ -1,3 +1,4 @@
+import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 /**
  * VideoPlayer — reusable, TV-optimised video player component.
  *
@@ -200,6 +201,8 @@ class VideoPlayer {
 
         this.closeStreamInformation();
         this._currentInfo = info;
+        const prefs = this._reader?.getSnapshot();
+        this._retryPolicy = prefs?.ready ? prefs.saved?.['player.retry'] : undefined;
         this._retryCount = 0;
         this._infoRetries = 0;
         if (this._reader) this._syncPlayState(false);
@@ -222,7 +225,9 @@ class VideoPlayer {
 
         // Update overlay text
         this._els.title.textContent = info.title || '';
-        this._els.subtitle.textContent = info.subtitle || '';
+        this._els.subtitle.textContent = info.liveOutput
+            ? liveOutputLabel(info.liveOutput, document.documentElement?.lang?.startsWith('ar'))
+            : info.subtitle || '';
 
         // Set mode
         if (info.mode === 'fullscreen') {
@@ -240,7 +245,7 @@ class VideoPlayer {
     pause() {
         if (!this.isActive() || this._paused) return false;
         const video = this._els.video;
-        const wasActive = !video.ended && (!video.error || this._retryTimer !== null);
+        const wasActive = !video.ended && ((!video.error && !this._retryOnOK) || this._retryTimer !== null);
         this._paused = true;
         this._cancelStartup();
         this._cancelRetry();
@@ -325,7 +330,7 @@ class VideoPlayer {
     }
 
     retryIfFailed() {
-        if (!this.isActive() || !this._retryOnOK || this._retryTimer !== null) return false;
+        if (!this.isActive() || !this._retryOnOK || this._retryTimer !== null || globalThis.document?.hidden) return false;
         this._retryCount = 0;
         this._paused = false;
         this._retrySource();
@@ -551,6 +556,7 @@ class VideoPlayer {
         }
 
         if (action === RemoteActions.BACK) {
+            this.cancelPendingRetry();
             this._dispatchEvent('player:back');
             return;
         }
@@ -561,7 +567,7 @@ class VideoPlayer {
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
         if (!overlayVisible) {
             this.showControls();
-            if (!this._reader || this._isLive ||
+            if (!this._reader ||
                 ![RemoteActions.CHANNEL_UP, RemoteActions.CHANNEL_DOWN].includes(action)) return;
         }
 
@@ -811,9 +817,19 @@ class VideoPlayer {
     _retryLimit(code) {
         // On LG, a failed HTTP request can surface as a source error, even mid-stream.
         if (code === 4 && this._isWebOSHttp()) {
-            if (!this._isLive || /\.m3u8(?:[?#]|$)/i.test(this._currentInfo.url)) return WEBOS_RETRIES;
+            const selected = this._currentInfo.liveOutput?.format;
+            if (!this._isLive || (selected ? selected === 'hls' : /\.m3u8(?:[?#]|$)/i.test(this._currentInfo.url))) {
+                return WEBOS_RETRIES;
+            }
         }
         return !code || code <= 2 ? MAX_RETRIES : 0;
+    }
+
+    cancelPendingRetry() {
+        if (this._retryTimer === null) return;
+        this._cancelRetry();
+        this._retryOnOK = true;
+        this._els.errorText.textContent = this._infoText('Playback paused. Press OK to retry.', 'توقف التشغيل مؤقتًا. اضغط OK لإعادة المحاولة.');
     }
 
     _cancelRetry() {
@@ -837,7 +853,9 @@ class VideoPlayer {
 
         const video = this._els.video;
         const code = video.error?.code;
-        const retryLimit = timedOut ? WEBOS_RETRIES : this._retryLimit(code);
+        const eligible = timedOut ? WEBOS_RETRIES : this._retryLimit(code);
+        const policy = this._retryPolicy ?? this._currentInfo.retry;
+        const retryLimit = policy === 'manual' ? 0 : policy === 'once' ? Math.min(eligible, 1) : eligible;
         let msg = timedOut ? 'Playback timed out' : 'Playback error';
         if (timedOut) {
             this._retryOnOK = true;
@@ -845,9 +863,9 @@ class VideoPlayer {
         }
         if (code === 2) msg = 'Network error';
         if (code === 3) msg = 'Decode error';
-        if (code === 4) msg = retryLimit ? 'Could not load video' : 'Source not supported';
+        if (code === 4) msg = eligible ? 'Could not load video' : 'Source not supported';
 
-        if (retryLimit && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
+        if (eligible && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
             this._savedTime = video.currentTime || this._savedTime;
         }
         if (this._paused) {
@@ -863,15 +881,18 @@ class VideoPlayer {
             this._els.errorText.textContent = `${msg} — Retrying (${this._retryCount}/${retryLimit})…`;
             this._els.errorWrap.classList.add('vplayer__error--active');
 
-            this._retryTimer = setTimeout(() => this._retrySource(), RETRY_DELAY);
+            const timer = setTimeout(() => {
+                if (this._retryTimer === timer) this._retrySource();
+            }, RETRY_DELAY);
+            this._retryTimer = timer;
             if (this._reader) this._dispatchEvent('player:interrupted');
             return;
         }
 
         // Non-recoverable or retries exhausted — show final error
-        this._retryOnOK = retryLimit > 0;
+        this._retryOnOK = eligible > 0;
         console.warn(`[VideoPlayer] Playback failed (code ${code})`);
-        if (retryLimit) msg += '. Press OK to retry.';
+        if (eligible) msg += '. Press OK to retry.';
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');
         this._afterInformationCloses(() =>
@@ -1077,6 +1098,9 @@ class VideoPlayer {
             return;
         }
         const rows = [];
+        if (this._currentInfo.liveOutput) {
+            rows.push(liveOutputLabel(this._currentInfo.liveOutput, document.documentElement?.lang?.startsWith('ar')));
+        }
         if (sample.transport) rows.push(this._infoText('Transport', 'النقل') + ' · ' + sample.transport.toUpperCase());
         if (sample.width) rows.push(this._infoText('Dimensions', 'الأبعاد') + ' · ' + sample.width + ' × ' + sample.height);
         if (sample.buffer !== undefined) rows.push(this._infoText('Buffer', 'المخزون المؤقت') + ' · ' +

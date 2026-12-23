@@ -199,3 +199,40 @@ test('scoped video with unknown duration stays VOD and defers seeking until play
     video.dispatchEvent(new Event('canplay'));
     assert.equal(notify.mock.callCount(), 1);
 });
+
+test('manual Live policy still offers OK for eligible errors without scheduling a retry', t => {
+    const { player, loads, timers, fail } = setup(t);
+    player._isLive = true;
+    player._currentInfo = { url: episode, liveOutput: { format: 'hls', reason: 'auto-hls' }, retry: 'manual' };
+    fail(4);
+    assert.equal(timers.size, 0);
+    assert.match(player._els.errorText.textContent, /OK to retry/);
+    assert.equal(player.retryIfFailed(), true);
+    assert.deepEqual(loads, [episode]);
+    fail(3);
+    assert.equal(player.retryIfFailed(), false);
+});
+
+test('one-retry policy keeps an eligible manual retry after automatic exhaustion', t => {
+    const { player, timers, fail, retry } = setup(t);
+    player._currentInfo.retry = 'once';
+    fail(2);
+    retry();
+    fail(2);
+    assert.equal(timers.size, 0);
+    assert.equal(player.retryIfFailed(), true);
+});
+
+test('Back cancels a scheduled retry, including a callback already queued for delivery', t => {
+    globalThis.document = {};
+    t.after(() => { delete globalThis.document; });
+    const { player, loads, timers, fail } = setup(t);
+    fail(2);
+    const [queued] = timers.keys();
+    player._onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+    assert.equal(timers.size, 0);
+    queued();
+    assert.deepEqual(loads, []);
+    assert.equal(player.retryIfFailed(), true);
+    assert.deepEqual(loads, [episode]);
+});

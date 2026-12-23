@@ -25,7 +25,7 @@ class AuthUserInfo {
         this.createdTimestamp = raw.created_at != null ? Number(raw.created_at) : null; // seconds since epoch
 
         this.allowedOutputFormats = Array.isArray(raw.allowed_output_formats)
-            ? raw.allowed_output_formats
+            ? Object.freeze([...raw.allowed_output_formats])
             : [];
     }
 

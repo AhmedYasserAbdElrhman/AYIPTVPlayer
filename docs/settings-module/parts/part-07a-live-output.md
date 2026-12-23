@@ -1,0 +1,46 @@
+# Part 07a — Live output
+
+## Status and provenance
+
+Candidate for independent review · 23 December 2026. Branch `codex/settings-part-07a-live-output` at approved baseline `808b893242aa44088011c78369e25e361e0196b9`. Dependencies are [Playback controls and resume](part-05a-playback.md) and [Account isolation](part-06-account-isolation.md). Author `live_author` gpt-6.2-sol medium. Reviewer `live_review` gpt-6.2-sol high. Usage unavailable. No model escalation.
+
+## Scope and outcomes
+
+| Case | Effective behavior |
+| --- | --- |
+| L01 | Auto uses the eligible channel declaration or permitted HLS. A provider's nonempty output list is authoritative. HLS can be selected explicitly for the next tune. Direct MPEG-TS remains gated on provider permission and target-device evidence. A conflict shows the reason and offers Use Auto once when eligible, preserving the saved choice. |
+| L04 | Remote OK and pointer share the same activation. Mini then fullscreen is the default. The fullscreen option promotes the same video on the first selection. CH changes the channel in place and Back returns to preview. |
+| L06 | Current policy is the default. One automatic retry and manual reconnect apply from the next load. Manual OK is available after eligible network and timeout failures. Decoder errors are terminal. Back cancels a pending automatic retry. |
+
+L02, L03, L05, L07 and L08 remain assigned to a later part.
+
+## Implementation and contracts
+
+- `LiveOutputPolicy.js` resolves known Xtream Live outputs and localized format and reason labels. `LiveService.resolvePlayback` checks the current owner, verified provider session, expiry, channel ID and explicit channel lock before constructing a selected URL. `AuthResponse.js` preserves the provider list for this decision. Raw channel declarations come directly from the catalogue. The existing router builds the final URL without altering movie, episode or catch-up URLs.
+- `LiveTVPage.js` and its template and styles share activation for list OK and pointer. Embedded CH and restoration go through the same preparation. The current filtered list remains the navigation context. The preview status and fullscreen subtitle and Info expose the selection and reason. The selected format is a source choice. Media observations remain on the separate P09 contract.
+- `main.js` routes scoped Home history and favorites without history through `PlayerPage.js`. Standalone playback resolves the current catalogue against the active source before loading. A blocked selection keeps Back available and shows one-time Auto when eligible. The standalone page keeps its existing fullscreen presentation.
+- `PlaybackReference.js` and `PlaybackRecovery.js` verify matching owner, source and channel separately from the old Live extension. Recovery can tune the same channel with current preferences after an output change. Recovery markers still contain scoped references and safe list state. No URL or output-selection reason is persisted in the marker.
+- `definitions.js`, `SettingsPage.js` and App compose account-scoped `live.output`, `live.openMode` and `player.retry` controls with English and Arabic names, choices, and help. The existing account revision and default reset behavior apply. The playback boundary activates pending settings. Direct TS remains a recognized stored value so an older selection can be explained and recovered without altering the account record.
+- `VideoPlayer.js` snapshots reconnect policy on load. Existing HTTP error-4 eligibility uses the selected Live format where available. Automatic budget and manual retry eligibility are independent. Retry callbacks are guarded by the currently scheduled timer. Existing source replacement, suspension, Stop, destruction and Info layer settlement retain their cancellation behavior.
+
+## Side effects and integration
+
+The default package uses existing unscoped tuning. The opt-in scoped package activates the controls and the provider decision together. No dependencies, migration version, startup probes, parallel format requests, logs with source links, or hardware capability claims were introduced. To roll back the consumer, remove its capability registration and scoped Live session injection together while preserving the account-owned records and the T6 guards.
+
+## Verification and review
+
+**AUTOMATED · Node v20.12.2** — The first focused run reproduced absent resolution and two retry defects. Standalone coverage reproduced the missing guarded preparation. The final focused suite passed 112/112 and the full suite passed 283/283, up from 269/269. No skips or cancellations. Source whitespace check passed.
+
+```sh
+node --test tests/LiveEntryPoints.test.js tests/LiveOutputPolicy.test.js tests/LiveTVRecovery.test.js tests/PlaybackRecovery.test.js tests/VideoPlayer.test.js tests/PlayerPage.test.js tests/SettingsPage.test.js
+node --test tests/*.test.js
+git --no-optional-locks diff --check
+```
+
+**SIMULATED** — Output normalization and restrictions, displaced saved TS, explicit Auto consent, admission before URL construction, old history and favorite input, stale catalogue, list activation and CH mode, recovery extension and source checks, deferred preference activation, zero and one retry, and Back with a queued timer. The existing Info and standalone playback regressions also pass.
+
+**UNVERIFIED** — Independent review, default and opt-in package builds, simulated browser pointer and physical LG remote acceptance, decoder and hardware compatibility, and visible-feedback timing. No provider stream, real account or physical TV was used.
+
+## Next agent
+
+The last verified checkpoint is green focused and full Node suites and a clean whitespace check. The next action is independent review of the reported baseline-to-candidate SHA, especially channel access checks, fullscreen and Info Back interactions, and recovery with changed output. The Orchestrator should then run isolated default and opted-in builds on that SHA. Physical HLS and direct MPEG-TS acceptance remains pending authorized device testing.

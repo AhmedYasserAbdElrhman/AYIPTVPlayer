@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import LiveService from '../src/api/LiveService.js';
+import LiveTVPage from '../src/pages/livetv/LiveTVPage.js';
+import PlayerPage from '../src/pages/player/PlayerPage.js';
+import WatchHistoryService from '../src/services/WatchHistoryService.js';
+
+const channels = [
+    { stream_id: 10, name: 'Ten', container_extension: 'ts' },
+    { stream_id: 20, name: 'Twenty' },
+];
+const verified = { userInfo: { allowedOutputFormats: ['.M3U8', 'ts'] } };
+const session = () => verified;
+
+test('remote channel activation opens fullscreen once and CH changes the source in place', t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: { 'live.openMode': 'fullscreen' } }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    const el = { classList: { add() {} } };
+    page._el = { infoName: {}, playerPanel: el, chList: { querySelectorAll: () => [] } };
+    page._viewStreams = channels;
+    page._region = 4;
+    const load = t.mock.method(page._player, 'load', () => {});
+    const enter = t.mock.method(page, '_goFullscreen', () => { page._isFS = true; });
+    const history = t.mock.method(WatchHistoryService, 'add', () => {});
+    page._enter();
+    page._switchChannel(1);
+    assert.equal(enter.mock.callCount(), 1);
+    assert.equal(history.mock.callCount(), 2);
+    assert.deepEqual(load.mock.calls.map(call => [call.arguments[0].mode, call.arguments[0].liveOutput.format]),
+        [['mini', 'hls'], ['fullscreen', 'hls']]);
+});
+
+test('standalone live resolves current catalogue for a legacy URL or a favorite without history', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, saved: {} }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    t.mock.method(LiveService, 'getStreams', async () => channels);
+    const play = t.mock.method(page, '_preparePlayback', () => {});
+    for (const url of [undefined, 'https://example.invalid/old.ts']) {
+        await page._prepareLivePlayback({ contentType: 'live', contentId: '10', url });
+    }
+    assert.deepEqual(play.mock.calls.map(call => [call.arguments[0].liveOutput, call.arguments[0].url.endsWith('/10.m3u8')]),
+        [[{ format: 'hls', reason: 'auto-hls' }, true], [{ format: 'hls', reason: 'auto-hls' }, true]]);
+});
+
+test('standalone live rejects late catalogue results after the owner changes', async t => {
+    const reader = { getSnapshot: () => ({ ready: true, saved: {} }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    let release;
+    t.mock.method(LiveService, 'getStreams', () => new Promise(resolve => { release = resolve; }));
+    const play = t.mock.method(page, '_preparePlayback', () => {});
+    const opening = page._prepareLivePlayback({ contentType: 'live', contentId: 10 });
+    page._accountCurrent = () => false;
+    release(channels);
+    await opening;
+    assert.equal(play.mock.callCount(), 0);
+});
+
+test('a locked or stale Live entry is rejected before URL construction', t => {
+    const build = t.mock.method(LiveService, 'getStreamUrl', () => 'unexpected');
+    assert.equal(LiveService.resolvePlayback({ stream_id: 10, is_locked: 1 },
+        { current: () => true, session: session() }).reason, 'channel-unavailable');
+    assert.equal(LiveService.resolvePlayback({ stream_id: 10 },
+        { current: () => false, session: session() }).reason, 'channel-unavailable');
+    assert.equal(build.mock.callCount(), 0);
+});
+
+test('an explicit conflict requires Auto consent and keeps the original preference', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const saved = Object.freeze({ 'live.output': 'ts' });
+    const reader = { getSnapshot: () => ({ ready: true, saved }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    t.mock.method(LiveService, 'getStreams', async () => channels);
+    const blocked = t.mock.method(page, '_showLiveBlocked', () => {});
+    const play = t.mock.method(page, '_preparePlayback', () => {});
+    await page._prepareLivePlayback({ contentType: 'live', contentId: 10 });
+    assert.equal(play.mock.callCount(), 0);
+    const [decision, consent] = blocked.mock.calls[0].arguments;
+    assert.deepEqual(decision, { reason: 'ts-unverified', autoAvailable: true });
+    consent();
+    assert.equal(play.mock.calls[0].arguments[0].liveOutput.reason, 'auto-once');
+    assert.equal(saved['live.output'], 'ts');
+});

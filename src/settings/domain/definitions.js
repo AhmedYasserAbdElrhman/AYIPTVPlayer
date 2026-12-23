@@ -1,4 +1,4 @@
-function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom) {
+function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom, effectiveAt = 'now') {
     return {
         id, owner, order, defaultValue, allowed, consumer, minimumFrom,
         section: id.startsWith('text.') ? 'typography' : id.split('.')[0],
@@ -6,7 +6,7 @@ function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom) 
         nameKey: 'settings.' + id + '.name',
         helpKey: 'settings.' + id + '.help',
         unavailableKey: 'settings.' + id + '.unavailable',
-        effectiveAt: 'now',
+        effectiveAt,
         reset: 'default',
         rollback: 'previous',
     };
@@ -30,11 +30,16 @@ function defaults() {
         choice('player.controlsSeconds', 'account', 1, 4, [2, 4, 6, 10, 'always'], 'controls'),
         choice('player.seekSeconds', 'account', 2, 10, [5, 10, 15, 30], 'timeline'),
         choice('player.fastSeekSeconds', 'account', 3, 30, [15, 30, 60, 120], 'timeline', 'player.seekSeconds'),
+        choice('player.retry', 'account', 7, 'current', ['current', 'once', 'manual'], 'retry', undefined, 'next'),
         choice('player.fit', 'account', 4, 'contain', ['contain', 'cover', 'fill'], 'video-fit'),
         choice('player.resume', 'account', 5, 'ask', ['ask', 'auto', 'start-over'], 'resume'),
         choice('player.resumePromptSeconds', 'account', 6, 8, [8, 15, 30, 'until-answered'], 'resume'),
     ];
-    return [...appearance, ...locale, ...player];
+    const live = [
+        choice('live.output', 'account', 1, 'auto', ['auto', 'hls', 'ts'], 'live-output', undefined, 'next'),
+        choice('live.openMode', 'account', 2, 'mini', ['mini', 'fullscreen'], 'live-open', undefined, 'next'),
+    ];
+    return [...appearance, ...locale, ...player, ...live];
 }
 
 function scalar(value) {

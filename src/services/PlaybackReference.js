@@ -31,9 +31,14 @@ export function capturePlaybackReference(item, binding, connection) {
     return reference;
 }
 
-export function resolvePlaybackReference(reference, item, binding, connection) {
-    if (!reference) return null;
+export function matchesPlaybackReference(reference, item, binding) {
+    if (!reference) return false;
     const expected = referenceFor(item, binding, reference.extension);
-    if (!expected || Object.keys(expected).some(key => expected[key] !== reference[key])) return null;
+    return !!expected && Object.keys(expected).every(key => expected[key] === reference[key]);
+}
+
+export function resolvePlaybackReference(reference, item, binding, connection) {
+    if (!matchesPlaybackReference(reference, item, binding)) return null;
+    const expected = reference;
     return Router.stream(TYPES.get(expected.type), expected.mediaId, expected.extension, connection);
 }

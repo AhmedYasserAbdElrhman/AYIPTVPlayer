@@ -1,6 +1,6 @@
 import Settings from '../config/settings.js';
 import { accountScope } from './AccountScope.js';
-import { isMediaId, resolvePlaybackReference } from './PlaybackReference.js';
+import { isMediaId, matchesPlaybackReference, resolvePlaybackReference } from './PlaybackReference.js';
 import { PAGES } from '../config/AppConstants.js';
 import LiveService from '../api/LiveService.js';
 import SeriesService from '../api/SeriesService.js';
@@ -95,7 +95,9 @@ function stagePlayback(page, fromDetails, listPage, listState) {
         const entry = WatchHistoryService.getById(state.historyId);
         const historyUrl = entry?.getPlaybackUrl();
         if (!historyUrl || (!state.replay &&
-            resolvePlaybackReference(actualReference, entry, session, Settings) !== historyUrl)) return false;
+            (entry.contentType === 'live'
+                ? !matchesPlaybackReference(actualReference, entry, session)
+                : resolvePlaybackReference(actualReference, entry, session, Settings) !== historyUrl))) return false;
         state.binding = session;
         state.reference = state.replay ? entry.reference : actualReference;
     }
@@ -131,11 +133,12 @@ export function takePlayback() {
                 : VodService.getStreamUrl(entry.contentId, ext);
         // The stored entry must belong to the current account and the exact episode.
         if (!url || (session
-            ? resolvePlaybackReference(state.reference, entry, session, Settings) !== url
+            ? live ? !matchesPlaybackReference(state.reference, entry, session)
+                : resolvePlaybackReference(state.reference, entry, session, Settings) !== url
             : url !== entry.url)) return null;
         if (state.liveState) {
             if (!live || String(state.liveState.playingId) !== String(entry.contentId)) return null;
-            return session ? { liveState: cleanNavigation(state.liveState), liveReference: entry.reference }
+            return session ? { liveState: cleanNavigation(state.liveState), liveReference: state.reference }
                 : { liveState: state.liveState };
         }
         if (!Number.isFinite(state.currentTime) || state.currentTime < 0) return null;

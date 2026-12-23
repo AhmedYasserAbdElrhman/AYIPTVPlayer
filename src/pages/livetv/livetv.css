@@ -560,3 +560,12 @@
     width: 56px;
     height: 56px;
 }
+
+#live-output-status {
+    margin: 0;
+    color: var(--text-secondary);
+}
+
+#live-output-auto[hidden] {
+    display: none;
+}

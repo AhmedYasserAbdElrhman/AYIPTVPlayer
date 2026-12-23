@@ -1,6 +1,10 @@
+import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
+import { RemoteActions } from '../../input/RemoteActions.js';
 import Settings from '../../config/settings.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
-import { capturePlaybackReference } from '../../services/PlaybackReference.js';
+import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
+import LiveService from '../../api/LiveService.js';
+import { capturePlaybackReference, isMediaId } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
@@ -41,7 +45,9 @@ const PROGRESS_INTERVAL = 10_000; // save progress every 10s
 class PlayerPage {
     static PAGE_ID = 'player';
 
-    constructor({ reader, navigation } = {}) {
+    constructor({ reader, navigation, liveSession, activatePending } = {}) {
+        this._liveSession = liveSession;
+        this._activatePending = activatePending;
         this._reader = reader;
         this._navigation = navigation;
         this._container = null;
@@ -109,7 +115,11 @@ class PlayerPage {
             this._seriesThumbnail = streamInfo.thumbnail || '';
         }
 
-        if (streamInfo) {
+        if (streamInfo?.contentType === 'live' && this._liveSession) {
+            this._showLiveBlocked({ reason: 'channel-loading' });
+            await this._prepareLivePlayback(streamInfo);
+            if (!this.isAccountCurrent()) return;
+        } else if (streamInfo) {
             this._resumeLive = streamInfo.contentType === 'live' && document.hidden;
             this._preparePlayback(streamInfo, !!streamInfo.episodes?.length, true);
         }
@@ -133,6 +143,7 @@ class PlayerPage {
 
     destroy() {
         this._isDestroyed = true;
+        this._clearLiveStatus();
         this._cancelResume(true);
         this._stopProgressTracking();
 
@@ -217,8 +228,87 @@ class PlayerPage {
 
     // ─── Resume Alert ─────────────────────────────────────────
 
+    async _prepareLivePlayback(info) {
+        if (!this.isAccountCurrent()) return;
+        let channel;
+        const id = info.contentId;
+        const session = this._liveSession();
+        if (session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0) {
+            try {
+                channel = (await LiveService.getStreams()).find(stream => String(stream?.stream_id) === String(id));
+            } catch { /* An unavailable catalogue cannot authorize a new tune. */ }
+        }
+        if (!this.isAccountCurrent() || this._liveSession() !== session) return;
+        this._tuneLive(info, channel, session);
+    }
+
+    _tuneLive(info, channel, session, autoOnce = false) {
+        const snapshot = this._reader.getSnapshot();
+        const output = LiveService.resolvePlayback(channel, {
+            session: this._liveSession(),
+            current: () => this.isAccountCurrent() && snapshot.ready && session === this._liveSession(),
+            output: snapshot.saved?.['live.output'], autoOnce,
+        });
+        if (!this.isAccountCurrent()) return;
+        this._clearLiveStatus();
+        if (!output.url) {
+            this._showLiveBlocked(output, () => this._tuneLive(info, channel, session, true));
+            return;
+        }
+        this._resumeLive = document.hidden;
+        this._preparePlayback({
+            ...info, url: output.url, observedTransport: undefined,
+            liveOutput: { format: output.format, reason: output.reason },
+        }, false, true);
+    }
+
+    _showLiveBlocked(output, useAuto) {
+        const arabic = document.documentElement?.lang?.startsWith('ar');
+        const panel = this._liveStatus = document.createElement('section');
+        panel.className = 'player-page__live-status';
+        const message = document.createElement('p');
+        message.setAttribute('role', 'status');
+        message.textContent = liveOutputLabel(output, arabic);
+        const back = document.createElement('button');
+        back.type = 'button';
+        back.textContent = arabic ? 'رجوع' : 'Back';
+        back.addEventListener('click', () => this._goBack());
+        panel.append(message, back);
+        let auto;
+        if (output.autoAvailable) {
+            auto = document.createElement('button');
+            auto.type = 'button';
+            auto.textContent = arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
+            auto.addEventListener('click', useAuto);
+            panel.append(auto);
+        }
+        this._rootEl.append(panel);
+        (auto || back).focus();
+        this._liveStatusKey = event => {
+            const action = mapRemoteEvent(event);
+            if (action === RemoteActions.BACK) {
+                if (this._navigation) this._navigation.requestBack(event);
+                else this._goBack();
+            }
+            else if (action === RemoteActions.OK && !event.repeat) document.activeElement?.click();
+            else if (auto && [RemoteActions.UP, RemoteActions.DOWN, RemoteActions.LEFT, RemoteActions.RIGHT].includes(action)) {
+                (document.activeElement === auto ? back : auto).focus();
+            } else return;
+            event.preventDefault();
+        };
+        document.addEventListener('keydown', this._liveStatusKey);
+    }
+
+    _clearLiveStatus() {
+        if (!this._liveStatus) return;
+        document.removeEventListener('keydown', this._liveStatusKey);
+        this._liveStatus.remove();
+        this._liveStatus = null;
+    }
+
     _preparePlayback(info, episodes, initial = false) {
         this._cancelResume();
+        this._activatePending?.();
         this._recordHistory(info);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
         this._player.load({
@@ -231,6 +321,7 @@ class PlayerPage {
             startPaused: info.startPaused,
             startTime: info.startTime,
             observedTransport: info.observedTransport,
+            liveOutput: info.liveOutput,
         });
         if (this._reader && !info.startPaused && ['movie', 'episode'].includes(info.contentType)) {
             this._prepareResume();

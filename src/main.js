@@ -17,8 +17,10 @@ import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
+import { isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
+import { liveCapabilities } from './services/LiveOutputPolicy.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
@@ -205,7 +207,9 @@ class App {
 
     async _showLiveTV(skipPush, restoreState, recoveryReference) {
         this._destroyCurrent();
-        this._currentPage = new LiveTVPage(this._appearance?.metrics(), accountScope()?.bridge?.reader);
+        const bridge = accountScope()?.bridge;
+        this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
+            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
@@ -236,8 +240,12 @@ class App {
     async _showPlayer(streamInfo) {
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
         this._destroyCurrent();
-        const reader = accountScope()?.bridge?.reader;
-        this._currentPage = new PlayerPage({ reader, navigation: reader ? WebOSBackHandler : undefined });
+        const bridge = accountScope()?.bridge;
+        this._currentPage = new PlayerPage({
+            reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
+            liveSession: bridge ? () => XtreamAuth.getSession() : undefined,
+            activatePending: bridge?.activatePending,
+        });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo);
     }
@@ -415,7 +423,15 @@ class App {
 
     _openHistoryItem(itemId) {
         const entry = WatchHistoryService.getById(itemId);
+        const scopedLive = accountScope()?.bridge?.reader;
         if (entry) {
+            if (scopedLive && entry.contentType === 'live') {
+                if (isMediaId(entry.contentId)) this._showPlayer({
+                    title: entry.name, subtitle: 'Live', contentId: entry.contentId,
+                    contentType: 'live', thumbnail: entry.thumbnail,
+                });
+                return;
+            }
             if (entry.contentType !== 'episode' && !entry.getPlaybackUrl()) return;
             if (entry.contentType === 'live') {
                 this._showPlayer({
@@ -459,7 +475,10 @@ class App {
         const sep = fav.id.indexOf(':');
         const numericId = sep >= 0 ? fav.id.substring(sep + 1) : fav.id;
 
-        if (fav.type === 'series') {
+        if (scopedLive && fav.type === 'live' && isMediaId(numericId)) {
+            this._showPlayer({ title: fav.name, subtitle: 'Live', contentId: numericId,
+                contentType: 'live', thumbnail: fav.thumbnail });
+        } else if (fav.type === 'series') {
             this._showDetails({
                 item: {
                     series_id: numericId,
@@ -497,7 +516,7 @@ const RETENTION_ENABLED = false;
 function start() {
     const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
     const scope = enabled ? createRetainedAccountScope({
-        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities } },
+        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities } },
     }) : null;
     const app = new App(scope);
     app.init();

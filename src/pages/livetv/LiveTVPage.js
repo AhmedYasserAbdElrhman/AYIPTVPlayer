@@ -1,7 +1,8 @@
+import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import Settings from '../../config/settings.js';
-import { capturePlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
+import { capturePlaybackReference, matchesPlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -36,6 +37,7 @@ import FavouritesService from '../../services/FavouritesService.js';
  *  4 = Channel list (VirtualList)
  *  5 = Fullscreen button
  *  6 = Stop button
+ *  7 = Use Auto once
  */
 
 const ALL_CAT_ID = '__all__';
@@ -50,7 +52,10 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending) {
+        this._activatePending = activatePending;
+        this._reader = reader;
+        this._liveSession = liveSession;
         this._metrics = metrics;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
@@ -200,9 +205,9 @@ class LiveTVPage {
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const canTune = stream && (!reference || this._matchesRecoveryStream(reference, stream));
-        if (canTune) this._play(stream, false);
-        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
-        if (canTune && s.fullscreen) this._goFullscreen();
+        const loaded = canTune && this._play(stream, false);
+        this._focusTo(this._autoCandidate ? 7 : s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
+        if (loaded && s.fullscreen) this._goFullscreen();
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -224,6 +229,8 @@ class LiveTVPage {
             infoFs: q('#info-btn-fullscreen'),
             playerMount: q('#player-mount'),
             playerPanel: q('#info-panel'),
+            outputStatus: q('#live-output-status'),
+            outputAuto: q('#live-output-auto'),
         };
     }
 
@@ -261,6 +268,7 @@ class LiveTVPage {
             if (!this._isFS && this._player.isActive()) this._goFullscreen();
         });
 
+        this._el.outputAuto?.addEventListener('click', () => this._useAutoOnce());
         this._el.infoStop.addEventListener('click', () => this._stop());
         this._el.infoFs.addEventListener('click', () => this._goFullscreen());
 
@@ -551,11 +559,7 @@ class LiveTVPage {
         el.addEventListener('click', () => {
             this._chIdx = index;
             this._focusTo(4, index);
-            if (sid === String(this._playingId)) {
-                this._goFullscreen();
-            } else {
-                this._play(stream);
-            }
+            this._activateChannel(stream);
         });
 
         return el;
@@ -644,13 +648,59 @@ class LiveTVPage {
 
     _matchesRecoveryStream(reference, stream) {
         const item = { contentType: 'live', contentId: stream.stream_id };
-        const url = resolvePlaybackReference(reference, item, accountScope()?.capture(), Settings);
+        const binding = accountScope()?.capture();
+        if (this._liveSession) return matchesPlaybackReference(reference, item, binding);
+        const url = resolvePlaybackReference(reference, item, binding, Settings);
         return !!url && url === this._streamUrl(stream);
     }
 
-    _play(stream, record = true) {
-        if (!this.isAccountCurrent()) return;
-        const url = this._streamUrl(stream);
+    _activateChannel(stream) {
+        if (!stream) return;
+        if (this._autoCandidate?.stream === stream) this._useAutoOnce();
+        else if (String(stream.stream_id) === String(this._playingId)) this._goFullscreen();
+        else if (this._play(stream) && this._liveSession &&
+            this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen') this._goFullscreen();
+    }
+
+    _setOutputInfo(decision, candidate) {
+        this._autoCandidate = candidate;
+        const { outputStatus, outputAuto } = this._el;
+        if (!outputStatus || !outputAuto) return;
+        const arabic = document.documentElement?.lang?.startsWith('ar');
+        const autoText = arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
+        outputAuto.textContent = autoText;
+        outputAuto.hidden = !candidate;
+        outputStatus.textContent = decision ? liveOutputLabel(decision, arabic) : '';
+        outputStatus.hidden = !decision;
+    }
+
+    _useAutoOnce() {
+        const candidate = this._autoCandidate;
+        if (!candidate) return;
+        const loaded = this._play(candidate.stream, candidate.record, true);
+        if (this._region === 7) this._focusTo(4, this._chIdx);
+        if (loaded && this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen') this._goFullscreen();
+    }
+
+    _play(stream, record = true, autoOnce = false) {
+        if (!this.isAccountCurrent()) return false;
+        let output;
+        if (this._liveSession) {
+            const snapshot = this._reader.getSnapshot();
+            output = LiveService.resolvePlayback(stream, {
+                session: this._liveSession(), current: () => this.isAccountCurrent() && snapshot.ready,
+                output: snapshot.saved?.['live.output'], autoOnce,
+            });
+            if (!output.url) {
+                this._setOutputInfo(output, output.autoAvailable ? { stream, record } : null);
+                if (this._isFS) this._goBack();
+                else if (this._autoCandidate) this._focusTo(7, 0);
+                return false;
+            }
+            const { format, reason } = output;
+            this._setOutputInfo({ format, reason }, null);
+        }
+        const url = output?.url ?? this._streamUrl(stream);
 
         this._playingId = stream.stream_id;
         this._el.infoName.textContent = stream.name || 'Unknown';
@@ -662,12 +712,14 @@ class LiveTVPage {
             el.classList.toggle('ch-card--playing', el.dataset.sid === sid);
         }
 
+        this._activatePending?.();
         this._player.load({
             url,
             title: stream.name || 'Live TV',
             subtitle: 'Live',
-            mode: 'mini',
+            mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
             live: true,
+            ...(output && { liveOutput: { format: output.format, reason: output.reason } }),
         });
 
         if (document.hidden) this._resumeLive = true;
@@ -683,27 +735,30 @@ class LiveTVPage {
         const scope = accountScope();
         this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
         if (record) WatchHistoryService.add(entry, this._accountCurrent);
+        return true;
     }
 
     _switchChannel(direction) {
         if (!this._viewStreams.length) return;
-        const newIdx = this._chIdx + direction;
+        const playingIndex = this._liveSession
+            ? this._viewStreams.findIndex(stream => String(stream.stream_id) === String(this._playingId)) : -1;
+        const newIdx = (playingIndex >= 0 ? playingIndex : this._chIdx) + direction;
         if (newIdx < 0 || newIdx >= this._viewStreams.length) return;
         this._chIdx = newIdx;
         const stream = this._viewStreams[newIdx];
         if (!stream) return;
         // Stay in fullscreen — _play loads in mini, then we re-enter fullscreen
-        this._play(stream);
-        this._player.enterFullscreen();
+        if (this._play(stream) && !this._liveSession) this._player.enterFullscreen();
     }
 
     _stop() {
         this._resumeLive = false;
         this._player.stop();
+        this._setOutputInfo(null, null);
         this._playingId = null;
         this._el.playerPanel.classList.remove('info-panel--active');
         this._el.infoName.textContent = 'No channel selected';
-        if (this._region === 5 || this._region === 6) this._focusTo(4, this._chIdx);
+        if (this._region >= 5) this._focusTo(4, this._chIdx);
 
         for (const el of this._el.chList.querySelectorAll('.ch-card--playing')) {
             el.classList.toggle('ch-card--playing', false);
@@ -729,9 +784,10 @@ class LiveTVPage {
     }
 
     _exitFullscreen() {
+        this._player.cancelPendingRetry();
         this._isFS = false;
         if (this._player.isActive()) this._player.enterMini();
-        this._focusTo(this._region, this._region === 4 ? this._chIdx : this._catIdx);
+        this._focusTo(this._autoCandidate ? 7 : this._region, this._region === 4 ? this._chIdx : this._catIdx);
         document.addEventListener('keydown', this._keyHandler);
     }
 
@@ -789,7 +845,11 @@ class LiveTVPage {
 
         switch (action) {
             case RemoteActions.BACK:
-                this._player.isActive() ? this._stop() : this._goBack();
+                if (this._autoCandidate && !this._player.isActive()) {
+                    this._setOutputInfo(null, null);
+                    this._focusTo(4, this._chIdx);
+                }
+                else this._player.isActive() ? this._stop() : this._goBack();
                 break;
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.UP: this._up(); break;
@@ -825,7 +885,7 @@ class LiveTVPage {
                 if (this._chIdx > 0) this._focusTo(4, this._chIdx - 1);
                 else this._focusTo(3, 0);
                 break;
-            case 5:
+            case 7: case 5:
                 this._focusTo(4, this._chIdx);
                 break;
             case 6:
@@ -852,6 +912,7 @@ class LiveTVPage {
                 break;
             case 4:
                 if (this._chIdx < this._viewStreams.length - 1) this._focusTo(4, this._chIdx + 1);
+                else if (this._autoCandidate) this._focusTo(7, 0);
                 else if (this._player.isActive()) this._focusTo(5, 0);
                 break;
             case 5:
@@ -864,10 +925,12 @@ class LiveTVPage {
         switch (this._region) {
             case 0: case 1: case 2:
                 if (this._viewStreams.length) this._focusTo(4, this._chIdx);
+                else if (this._autoCandidate) this._focusTo(7, 0);
                 else if (this._player.isActive()) this._focusTo(5, 0);
                 break;
             case 3: case 4:
-                if (this._player.isActive()) this._focusTo(5, 0);
+                if (this._autoCandidate) this._focusTo(7, 0);
+                else if (this._player.isActive()) this._focusTo(5, 0);
                 break;
         }
     }
@@ -877,7 +940,7 @@ class LiveTVPage {
             case 3: case 4:
                 this._focusTo(2, this._catIdx);
                 break;
-            case 5: case 6:
+            case 5: case 6: case 7:
                 this._focusTo(4, this._chIdx);
                 break;
         }
@@ -900,17 +963,14 @@ class LiveTVPage {
                 this._inputActive = true;
                 break;
             case 4: {
-                const s = this._viewStreams[this._chIdx];
-                if (!s) break;
-                if (this._playingId && String(s.stream_id) === String(this._playingId)) {
-                    this._goFullscreen();
-                } else {
-                    this._play(s);
-                }
+                this._activateChannel(this._viewStreams[this._chIdx]);
                 break;
             }
             case 5:
                 if (this._player.isActive()) this._goFullscreen();
+                break;
+            case 7:
+                this._useAutoOnce();
                 break;
             case 6:
                 this._stop();
@@ -933,6 +993,7 @@ class LiveTVPage {
             region = 4;
             index = this._chIdx;
         }
+        if (region === 7 && !this._autoCandidate) { region = 4; index = this._chIdx; }
         if (region === 2 && !this._visCatEls.length) region = 1;
         if (region === 4 && !this._vlist) region = 3;
         this._region = region;
@@ -965,6 +1026,9 @@ class LiveTVPage {
             }
             case 5:
                 target = this._el.infoFs;
+                break;
+            case 7:
+                target = this._el.outputAuto;
                 break;
             case 6:
                 target = this._el.infoStop;

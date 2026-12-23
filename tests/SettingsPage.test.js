@@ -493,7 +493,8 @@ test('a previously saved unavailable background starts the picker on the effecti
 
 test('playback shows one seek-pair picker and commits both allowed values under one revision', async t => {
     const f = fixture(t);
-    const items = createCatalog().definitions.filter(definition => definition.section === 'player');
+    const items = createCatalog().definitions.filter(definition =>
+        definition.section === 'player' && definition.id !== 'player.retry');
     const effective = Object.fromEntries(items.map(item => [item.id, item.defaultValue]));
     const snapshot = { ready: true, effective, saved: {}, revisions: { account: 7 } };
     const reader = {

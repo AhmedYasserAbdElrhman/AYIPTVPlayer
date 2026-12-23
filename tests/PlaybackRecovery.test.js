@@ -305,3 +305,29 @@ test('scoped Live TV keeps a pending reference across repeated suspension and re
     assert.equal(changed.page.getRecoveryReference(), null);
     assert.equal(changed.page.getState().playingId, null);
 });
+
+test('scoped Live recovery accepts a verified channel reference across output changes', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { capturePlaybackReference } = await import('../src/services/PlaybackReference.js');
+    const { entry, store } = fixture(t, 'live');
+    WatchHistoryService.getById.mock.restore();
+    const binding = { ownerId: 'owner', styleId: 'style', sourceId: 'source', generation: 1 };
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind(binding, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    WatchHistoryService.add(entry);
+    let reference = capturePlaybackReference({ ...entry, url: LiveService.getStreamUrl(entry.contentId, 'ts') }, binding, Settings);
+    const page = {
+        constructor: { PAGE_ID: 'livetv' },
+        isAccountCurrent: () => true,
+        getState: () => ({ playingId: entry.contentId, fullscreen: true }),
+        getRecoveryReference: () => reference,
+    };
+    assert.equal(savePlayback(page), true);
+    assert.doesNotMatch(store.get('iptv_suspended_playback.owner'), /https?:|secret|example.invalid/);
+    assert.equal(takePlayback().liveReference.extension, 'ts');
+    reference = { ...reference, sourceId: 'other-source' };
+    assert.equal(savePlayback(page), false);
+    assert.equal(takePlayback(), null);
+});
