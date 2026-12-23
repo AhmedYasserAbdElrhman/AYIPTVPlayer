@@ -73,6 +73,8 @@ function sanitizeHistoryEntry(entry, reference) {
         name: safeText(entry.name), meta: safeText(entry.meta),
         seriesId: reference.seriesId, seriesName: safeText(entry.seriesName), season: reference.season,
         episodeIdx: Number.isSafeInteger(entry.episodeIdx) && entry.episodeIdx >= 0 ? entry.episodeIdx : null,
+        ...(reference.type === 'episode' && Number.isSafeInteger(entry.episodeNumber) && entry.episodeNumber > 0 &&
+            { episodeNumber: entry.episodeNumber }),
         lastWatchedAt: number(entry.lastWatchedAt), addedAt: number(entry.addedAt),
         reference: {
             ownerId: reference.ownerId, sourceId: reference.sourceId, type: reference.type,

@@ -1,4 +1,4 @@
-import { countLabel, translate as t } from '../../i18n/translate.js';
+import { countLabel, daysLeft, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
 import { accountText, signOutPickerOptions, signOutReview } from '../settings/AccountText.js';
@@ -418,7 +418,7 @@ class HomePage {
                 const side = rtl ? 'right' : 'left';
                 position = {
                     id: visible.dataset.itemId, col: start,
-                    offset: visible.getBoundingClientRect()[side] - bounds[side],
+                    offset: (visible.getBoundingClientRect()[side] - bounds[side]) * (rtl ? -1 : 1),
                 };
             }
         }
@@ -435,8 +435,10 @@ class HomePage {
             const card = cards[col];
             const list = card.parentElement;
             if (list?.getBoundingClientRect && Number.isFinite(position.offset)) {
-                const side = getComputedStyle(list).direction === 'rtl' ? 'right' : 'left';
-                list.scrollLeft += card.getBoundingClientRect()[side] - list.getBoundingClientRect()[side] - position.offset;
+                const rtl = getComputedStyle(list).direction === 'rtl';
+                const side = rtl ? 'right' : 'left';
+                const target = position.offset * (rtl ? -1 : 1);
+                list.scrollLeft += card.getBoundingClientRect()[side] - list.getBoundingClientRect()[side] - target;
             } else if (list) this._scrollCard(card, col);
         }
         this._setFocus(4, 0);
@@ -479,7 +481,7 @@ class HomePage {
 
         const locale = formatters();
         this._els.expDate.textContent = locale.date(exp);
-        this._els.expDays.textContent = t(days === 1 ? 'dayLeft' : 'daysLeft', { count: locale.number(days) });
+        this._els.expDays.textContent = daysLeft(days);
 
         // Colour-code urgency
         if (days <= 3) {
@@ -611,9 +613,13 @@ class HomePage {
         const results = raw.filter(r => !this._hasCaughtUp(r));
 
         const same = results.length === this._newEpisodeItems.length &&
-            results.every((r, i) =>
-                r.seriesId === this._newEpisodeItems[i].seriesId &&
-                r.episodeId === this._newEpisodeItems[i].episodeId);
+            results.every((r, i) => {
+                const previous = this._newEpisodeItems[i];
+                return r.seriesId === previous.seriesId && r.episodeId === previous.episodeId &&
+                    r.seriesName === previous.seriesName && r.episodeTitle === previous.episodeTitle &&
+                    r.season === previous.season && r.episodeNum === previous.episodeNum &&
+                    r.episodeIdx === previous.episodeIdx && r.thumbnail === previous.thumbnail;
+            });
         if (same) return;
 
         this._newEpisodeCards.forEach(c => c.remove());
@@ -626,11 +632,13 @@ class HomePage {
         } else {
             section.style.display = 'flex';
             results.forEach((r) => {
+                const locale = formatters();
+                const number = locale.digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : ''));
+                const episode = r.episodeTitle ? isolate(r.episodeTitle) : t('episode', { number }).trim();
                 const card = RecentCard.create({
-                    name: r.seriesName,
-                    meta: t('seasonShort', { number: formatters().digits(r.season) }) + ' · ' +
-                        t('episodeShort', { number: formatters().digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : '')) }) +
-                        (r.episodeTitle ? ' — ' + isolate(r.episodeTitle) : ''),
+                    name: r.seriesName || t('seriesTitle'),
+                    meta: t('seasonShort', { number: locale.digits(r.season) }) + ' · ' +
+                        t('episodeShort', { number }) + ' — ' + episode,
                     type: 'new',
                     thumbnail: r.thumbnail,
                 }, {
@@ -683,10 +691,11 @@ class HomePage {
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
         const locale = formatters();
         const episode = item.type === 'series' && /^S(\d+) · E(\d+)$/.exec(item.meta);
+        const year = item.type === 'movie' && /^\d{4}$/.test(item.meta);
         const meta = episode
             ? t('seasonShort', { number: locale.digits(episode[1]) }) + ' · ' +
                 t('episodeShort', { number: locale.digits(episode[2]) })
-            : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(item.meta || '');
+            : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
         return RecentCard.create(
             { ...item, meta, isFavourite: FavouritesService.has(item.id) },
             {

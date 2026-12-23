@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import HomePage from '../src/pages/home/home.js';
+import RecentCard from '../src/components/RecentCard/RecentCard.js';
+import FavouritesService from '../src/services/FavouritesService.js';
 import LiveService from '../src/api/LiveService.js';
 import VodService from '../src/api/VodService.js';
 import SeriesService from '../src/api/SeriesService.js';
@@ -261,4 +263,51 @@ test('Arabic Home arrows move through stable IDs and reveal the card past the vi
     };
     page._scrollCard(card, 3);
     assert.equal(list.scrollLeft, -300);
+});
+
+test('Settings return mirrors the clipped start edge after switching between English and Arabic', t => {
+    const bounds = { left: 0, right: 500 };
+    const list = { getBoundingClientRect: () => bounds, scrollLeft: 1760 };
+    let rtl = false;
+    const previous = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = () => ({ direction: rtl ? 'rtl' : 'ltr' });
+    t.after(() => { globalThis.getComputedStyle = previous; });
+    const attach = page => {
+        for (const [index, card] of page._favouriteCards.entries()) {
+            card.parentElement = list;
+            card.getBoundingClientRect = () => {
+                const start = index * 280;
+                return rtl ? { left: bounds.right - start - 260 - list.scrollLeft, right: bounds.right - start - list.scrollLeft } :
+                    { left: start - list.scrollLeft, right: start + 260 - list.scrollLeft };
+            };
+        }
+    };
+    const initial = home();
+    attach(initial);
+    const saved = initial.getSettingsReturn();
+    assert.equal(saved.position.id, '6');
+    assert.equal(saved.position.offset, -80);
+    const returned = home();
+    rtl = true;
+    list.scrollLeft = 0;
+    attach(returned);
+    returned.restoreSettingsReturn(saved);
+    assert.equal(returned._favouriteCards[6].getBoundingClientRect().right, bounds.right + 80);
+    assert.equal(returned._prevFocused, returned._els.btnSettings);
+});
+
+test('Arabic recent movies format release years only in the card display', t => {
+    const page = home();
+    const oldDocument = globalThis.document;
+    globalThis.document = { documentElement: { lang: 'ar' } };
+    t.after(() => { globalThis.document = oldDocument; });
+    const create = t.mock.method(RecentCard, 'create', () => ({}));
+    t.mock.method(FavouritesService, 'has', () => false);
+    const item = { id: 'movie:123', name: 'Film 2026', type: 'movie', meta: '2026' };
+    HomePage.prototype._createRecentCard.call(page, item);
+    const [rendered] = create.mock.calls[0].arguments;
+    assert.match(rendered.meta, /٢٠٢٦/);
+    assert.equal(rendered.id, item.id);
+    assert.equal(rendered.name, item.name);
+    assert.equal(item.meta, '2026');
 });

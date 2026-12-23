@@ -18,8 +18,20 @@ export function translateTemplate(html) {
     });
 }
 
+function usesArabicFew(count) {
+    const remainder = count % 100;
+    return documentLanguage() === 'ar' && remainder >= 3 && remainder <= 10;
+}
+
 export function countLabel(unit, count) {
     const number = formatters().number(count);
-    const single = unit + 'CountOne';
-    return translate(count === 1 && en[single] ? single : unit + 'Count', { count: number });
+    const base = unit + 'Count';
+    const single = base + 'One';
+    const key = usesArabicFew(count) ? base + 'Few' : count === 1 && en[single] ? single : base;
+    return translate(key, { count: number });
+}
+
+export function daysLeft(count) {
+    const key = usesArabicFew(count) ? 'daysLeftFew' : count === 1 ? 'dayLeft' : 'daysLeft';
+    return translate(key, { count: formatters().number(count) });
 }

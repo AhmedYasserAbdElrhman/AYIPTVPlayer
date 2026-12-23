@@ -1480,3 +1480,34 @@ for (const interruption of ['error', 'ended']) {
         assert.equal(back.mock.callCount(), 2);
     });
 }
+
+test('Arabic player generates a missing movie name without storing display copy', async t => {
+    const { node, page } = await mount(t, { language: 'ar', stream: { ...movie, startPaused: true } });
+    assert.equal(node('title').textContent, 'فيلم');
+    assert.equal(page._historyEntry.name, '');
+});
+
+test('Arabic player preserves a provider episode title that matches the legacy fallback shape', async t => {
+    const stream = {
+        contentId: '5', contentType: 'episode', seriesId: '1', season: '2', episodeIdx: 4,
+        url: movie.url, title: 'Series', episodeTitle: 'Episode 5', episodeNumber: 5,
+    };
+    t.mock.method(SeriesService, 'getInfo', async () => ({}));
+    const { node } = await mount(t, { language: 'ar', stream });
+    assert.equal(node('title').textContent, 'Series');
+    assert.match(node('subtitle').textContent, /Episode 5/);
+});
+
+test('cold replay displays a provider title when the existing season read returns without reloading video', async t => {
+    let resolve;
+    t.mock.method(SeriesService, 'getInfo', () => new Promise(done => { resolve = done; }));
+    const { node, load } = await mount(t, {
+        language: 'ar',
+        stream: { ...movie, contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 4, startPaused: true },
+    });
+    assert.match(node('subtitle').textContent, /الحلقة ٥/);
+    resolve({ episodes: { 1: [{ id: movie.contentId, title: 'Episode 5' }] } });
+    await Promise.resolve();
+    assert.match(node('subtitle').textContent, /Episode 5/);
+    assert.equal(load.mock.callCount(), 1);
+});

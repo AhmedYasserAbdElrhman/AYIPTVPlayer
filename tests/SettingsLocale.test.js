@@ -47,6 +47,7 @@ test('template translation keeps both catalogs in parity and reloads the same bu
         ['pages/login/login.html', 'Server host is required', 'عنوان الخادم مطلوب'],
         ['pages/splash/splash.html', 'Initializing', 'جارٍ بدء التشغيل'],
         ['components/VideoPlayer/VideoPlayer.html', 'aria-label="Previous"', 'aria-label="السابق"'],
+        ['components/VideoPlayer/VideoPlayer.html', 'aria-label="Seek"', 'aria-label="التقديم والترجيع"'],
         ['components/ResumeAlert/ResumeAlert.html', 'Continue watching?', 'هل تريد متابعة المشاهدة؟'],
     ];
     for (const [path, english, arabic] of surfaces) {
@@ -139,4 +140,37 @@ test('Settings confirms a language once, maintains its picker while selecting an
     adapter.sync(null);
     assert.equal(localeOptions({ 'locale.language': 'tv' }, 'ar-EG').language, 'ar');
     assert.equal(localeOptions({ 'locale.language': 'tv' }, null).language, 'en');
+});
+
+test('Arabic uses plural nouns for counts from three through ten and keeps the chosen digits', t => {
+    const { doc } = fixture(t);
+    doc.documentElement.lang = 'ar';
+    assert.equal(countLabel('channel', 3), '٣ قنوات');
+    assert.equal(countLabel('movie', 10), '١٠ أفلام');
+    assert.equal(countLabel('channel', 11), '١١ قناة');
+    doc.documentElement.setAttribute('data-locale-digits', 'latin');
+    assert.equal(countLabel('series', 5), '5 مسلسلات');
+});
+
+test('a new-episode check stores provider titles and leaves a missing title empty', async t => {
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { default: progress } = await import('../src/services/PlaybackProgressService.js');
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(auth, 'captureSessionGuard', () => () => true);
+    t.mock.method(notifications, 'isEnabled', () => true);
+    t.mock.method(notifications, 'getSubscriptions', () => ['11', '12'].map(seriesId => ({ seriesId, baselineEpisodeIds: [] })));
+    t.mock.method(notifications, 'getNewEpisodes', () => []);
+    const write = t.mock.method(notifications, 'setCheckResults', () => {});
+    t.mock.method(history, 'getById', () => null);
+    t.mock.method(progress, 'getLatestByPrefix', () => null);
+    t.mock.method(client, 'execute', async (_query, { requestId }) => ({
+        episodes: { 1: [{ id: 5, episode_num: 5, ...(requestId === 'epcheck_12' && { title: 'Episode 5' }) }] },
+    }));
+    await task.run();
+    const byId = Object.fromEntries(write.mock.calls[0].arguments[0].map(result => [result.seriesId, result.episodeTitle]));
+    assert.deepEqual(byId, { 11: '', 12: 'Episode 5' });
 });

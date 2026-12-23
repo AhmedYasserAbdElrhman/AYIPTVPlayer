@@ -139,7 +139,7 @@ class MediaDetailsPage {
     _populateInitial() {
         const item = this._item;
         const cover = item.cover || item.stream_icon || '';
-        const name = item.name || t('untitled');
+        const name = item.name || t(this._type === 'movie' ? 'movie' : 'seriesTitle');
 
         const showPlaceholder = () => {
             this._el.poster.innerHTML =
@@ -260,7 +260,7 @@ class MediaDetailsPage {
             new CustomEvent(EVENTS.PLAY_REQUEST, {
                 detail: {
                     url,
-                    title: merged.name || item.name || 'Movie',
+                    title: merged.name || item.name || '',
                     subtitle: merged.year ? String(merged.year) : '',
                     contentId: String(item.stream_id || item.id),
                     contentType: 'movie',
@@ -433,7 +433,7 @@ class MediaDetailsPage {
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
-        const seriesName = this._item?.name || 'Series';
+        const seriesName = this._item?.name || this._info?.info?.name || '';
         const epTitle = episode.title || episode.name;
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
         const detailsFocus = this._region === 'episodes' ? {
@@ -446,9 +446,9 @@ class MediaDetailsPage {
                 detail: {
                     url,
                     title: seriesName,
-                    subtitle: 'S' + this._activeSeason + ' · ' + (epTitle || 'Episode ' + (episode.episode_num || '')),
+                    subtitle: epTitle ? 'S' + this._activeSeason + ' · ' + epTitle : '',
                     episodeTitle: epTitle,
-                    episodeNumber: episode.episode_num,
+                    episodeNumber: episode.episode_num ?? episode.sort,
                     episodes,
                     episodeIdx: this._episodeIdx,
                     season: this._activeSeason,
@@ -500,10 +500,10 @@ class MediaDetailsPage {
         const item = this._item;
         if (this._type === 'movie') {
             const id = item.stream_id || item.id;
-            return { id: 'movie:' + id, name: item.name || 'Movie', type: 'movie', thumbnail: item.stream_icon || item.cover || '', meta: '' };
+            return { id: 'movie:' + id, name: item.name || '', type: 'movie', thumbnail: item.stream_icon || item.cover || '', meta: '' };
         }
         const id = item.series_id || item.id;
-        return { id: 'series:' + id, name: item.name || 'Series', type: 'series', thumbnail: item.cover || '', meta: '' };
+        return { id: 'series:' + id, name: item.name || '', type: 'series', thumbnail: item.cover || '', meta: '' };
     }
 
     _renderFavBtn() {
@@ -644,7 +644,7 @@ class MediaDetailsPage {
             }
             EpisodeNotificationsService.subscribe({
                 id: seriesId,
-                name: this._item?.name || this._info?.info?.name || 'Series',
+                name: this._item?.name || this._info?.info?.name || '',
                 cover: this._item?.cover || this._info?.info?.cover || '',
             }, baselineIds);
         }

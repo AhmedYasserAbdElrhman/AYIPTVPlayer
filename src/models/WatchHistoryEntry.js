@@ -26,6 +26,9 @@ class WatchHistoryEntry {
         this.seriesName = raw.seriesName || null;
         this.season = raw.season || null;
         this.episodeIdx = raw.episodeIdx ?? null;
+        if (this.contentType === 'episode' && Number.isSafeInteger(raw.episodeNumber) && raw.episodeNumber > 0) {
+            this.episodeNumber = raw.episodeNumber;
+        }
 
         // Timestamps
         this.lastWatchedAt = raw.lastWatchedAt || Date.now();
@@ -36,6 +39,8 @@ class WatchHistoryEntry {
      * Creates an entry from an enriched PLAY_REQUEST detail object.
      */
     static fromPlayRequest(detail) {
+        const number = detail.episodeNumber;
+        const episodeNumber = typeof number === 'string' && /^[0-9]+$/.test(number) ? Number(number) : number;
         const entry = new WatchHistoryEntry({
             contentId: detail.contentId || '',
             contentType: detail.contentType || 'movie',
@@ -47,6 +52,7 @@ class WatchHistoryEntry {
             seriesName: detail.seriesName || detail.title || null,
             season: detail.season || null,
             episodeIdx: detail.episodeIdx ?? null,
+            episodeNumber,
         });
 
         entry.id = entry._generateId();

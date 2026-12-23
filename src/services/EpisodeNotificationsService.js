@@ -20,7 +20,7 @@ class EpisodeNotificationsService {
         const seriesId = String(series.id);
         data.subscriptions[seriesId] = {
             seriesId,
-            seriesName: series.name || 'Series',
+            seriesName: series.name || '',
             thumbnail: series.cover || '',
             subscribedAt: Date.now(),
             baselineEpisodeIds: Array.isArray(baselineEpisodeIds) ? baselineEpisodeIds.map(String) : [],

@@ -117,7 +117,7 @@ test('replaying an earlier episode survives a fresh history read without replaci
     t.mock.method(page._player, 'isActive', () => true);
     t.mock.method(page._player, 'getCurrentTime', () => 41.75);
     page._recordHistory({
-        contentId: '5', contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 0,
+        contentId: '5', contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 0, episodeNumber: '5',
         url: SeriesService.getEpisodeUrl('5', 'mkv'), title: 'Test series', subtitle: 'Earlier episode',
     });
     const grid = { activeCatId: '4', gridRow: 6, gridCol: 2, scrollTop: 1240, searchQ: 'test' };
@@ -132,6 +132,14 @@ test('replaying an earlier episode survives a fresh history read without replaci
     assert.equal(restored.streamInfo.startTime, 41.75);
     assert.equal(restored.streamInfo.startPaused, true);
     assert.equal(restored.streamInfo.episodeIdx, 0);
+    assert.equal(restored.streamInfo.subtitle, '');
+    const previous = globalThis.document;
+    globalThis.document = { documentElement: { lang: 'ar' } };
+    try {
+        assert.match(page._displaySubtitle(restored.streamInfo), /الحلقة ٥/);
+    } finally {
+        globalThis.document = previous;
+    }
     assert.equal(restored.itemInfo.detailsFocus.episodeId, '5');
     assert.deepEqual(restored.listState, { ...grid, focusedId: '12' });
     assert.equal(takePlayback(), null);

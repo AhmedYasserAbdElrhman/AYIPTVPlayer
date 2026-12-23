@@ -64,7 +64,7 @@ function _findNextNew(subscription, flatEpisodes, rawEpisodes, watchedId) {
         episodeNum: newEp.episodeNum,
         episodeIdx,
         episodeId: newEp.id,
-        episodeTitle: newEp.title || 'Episode ' + newEp.episodeNum,
+        episodeTitle: newEp.title,
         containerExtension: newEp.containerExtension,
     };
 }

@@ -71,7 +71,7 @@ const RecentCard = {
         card.dataset.itemId = item.id || '';
 
         const cls = _typeClass(item.type);
-        const badge = { live: 'liveBadge', movie: 'movie', series: 'series', new: 'newBadge' }[cls];
+        const badge = { live: 'liveBadge', movie: 'movie', series: 'seriesTitle', new: 'newBadge' }[cls];
 
         card.innerHTML =
             '<div class="recent-card__thumb">' +
@@ -97,7 +97,7 @@ const RecentCard = {
                 '</div>'
                 : '') +
             '<div class="recent-card__info">' +
-            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || t('untitled')) + '</span>' +
+            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || t(cls === 'new' ? 'seriesTitle' : badge)) + '</span>' +
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
 

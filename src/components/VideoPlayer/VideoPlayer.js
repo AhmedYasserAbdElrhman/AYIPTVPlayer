@@ -371,6 +371,10 @@ class VideoPlayer {
         this._dispatchEvent('player:mini');
     }
 
+    setSubtitle(text) {
+        this._els.subtitle.textContent = text;
+    }
+
     setEpisodeNavigation(enabled) {
         // Keep the same button selected when a restored season finishes loading.
         const hadNavigation = this._hasNavButtons();
@@ -1038,7 +1042,10 @@ class VideoPlayer {
         const sec = Math.floor(v.currentTime);
         if (sec !== this._lastTimeSec) {
             this._lastTimeSec = sec;
-            this._els.timeCurrent.textContent = this._formatTime(v.currentTime);
+            const elapsed = this._formatTime(v.currentTime);
+            this._els.timeCurrent.textContent = elapsed;
+            this._els.progressTrack?.setAttribute?.('aria-valuenow', String(Math.max(0, Math.min(100, Math.round(pct)))));
+            this._els.progressTrack?.setAttribute?.('aria-valuetext', elapsed);
         }
     }
 
@@ -1046,6 +1053,8 @@ class VideoPlayer {
         this._lastTimeSec = -1;
         this._els.timeTotal.textContent = '--:--';
         this._els.timeCurrent.textContent = formatters().elapsed(0);
+        this._els.progressTrack?.setAttribute?.('aria-valuenow', '0');
+        this._els.progressTrack?.removeAttribute?.('aria-valuetext');
         this._els.progressFill.style.width = '0%';
     }
 

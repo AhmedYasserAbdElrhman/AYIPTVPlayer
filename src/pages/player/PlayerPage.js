@@ -119,7 +119,7 @@ class PlayerPage {
             this._episodes = streamInfo.episodes || null;
             this._episodeIdx = streamInfo.episodeIdx || 0;
             this._season = streamInfo.season || '';
-            this._seriesName = streamInfo.title || 'Series';
+            this._seriesName = streamInfo.seriesName || streamInfo.title || '';
             this._seriesId = streamInfo.seriesId || '';
             this._seriesThumbnail = streamInfo.thumbnail || '';
         }
@@ -223,7 +223,7 @@ class PlayerPage {
             currentTime: entry.contentType === 'live' ? 0 : this._player.getRecoveryTime(),
             ...(entry.contentType === 'episode' && {
                 episode: {
-                    contentId: entry.contentId, season: entry.season, episodeIdx: entry.episodeIdx,
+                    contentId: entry.contentId, season: entry.season, episodeIdx: entry.episodeIdx, episodeNumber: entry.episodeNumber,
                     ext: entry.url.match(/\.([a-z0-9]+)$/i)?.[1],
                 },
             }),
@@ -346,7 +346,7 @@ class PlayerPage {
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
         this._player.load({
             url: info.url,
-            title: info.title || '',
+            title: info.title || info.seriesName || t(info.contentType === 'episode' ? 'seriesTitle' : info.contentType === 'live' ? 'live' : 'movie'),
             subtitle: this._displaySubtitle(info),
             mode: 'fullscreen',
             live: info.contentType === 'live',
@@ -465,12 +465,19 @@ class PlayerPage {
     async _restoreEpisodeControls(contentId) {
         try {
             const info = await SeriesService.getInfo(this._seriesId);
-            if (this._isDestroyed || !this._accountCurrent()) return;
+            if (!this.isAccountCurrent() || String(this._historyEntry?.contentId) !== String(contentId)) return;
             const episodes = info?.episodes?.[this._season];
             const index = episodes?.findIndex(ep => String(ep.id) === String(contentId)) ?? -1;
             if (index < 0) return;
             this._episodes = episodes;
             this._episodeIdx = index;
+            const episode = episodes[index];
+            const title = episode.title || episode.name;
+            if (title) {
+                this._player.setSubtitle(this._displaySubtitle({
+                    contentType: 'episode', season: this._season, episodeTitle: title,
+                }));
+            }
             this._player.setEpisodeNavigation(true);
         } catch {
             // The current episode can play even when the season is unavailable.
@@ -501,9 +508,9 @@ class PlayerPage {
         this._preparePlayback({
             url,
             title: this._seriesName,
-            subtitle: 'S' + this._season + ' · ' + (epTitle || 'Episode ' + (episode.episode_num || '')),
+            subtitle: epTitle ? 'S' + this._season + ' · ' + epTitle : '',
             episodeTitle: epTitle,
-            episodeNumber: episode.episode_num,
+            episodeNumber: episode.episode_num ?? episode.sort,
             contentId: String(episode.id),
             contentType: 'episode',
             seriesId: this._seriesId,

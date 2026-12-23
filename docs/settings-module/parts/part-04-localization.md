@@ -37,3 +37,18 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The final author checkpoint is green focused and full automated verification with whitespace and ownership checks. Review the exact candidate SHA and run both isolated builds. Exercise RTL focus and pointer layouts at 1920 × 1080 with mixed provider fields and larger text. For the future guide mount, pass programme timestamps to the shared clock formatter and keep source schedule data intact.
+
+### Independent review correction checkpoint
+
+Review of the initial candidate identified fallback display copy, Arabic count forms, seek accessibility, and a signed RTL scroll offset as correction areas. The clean candidate and baseline are verified. Next step is reproducing the findings with focused tests.
+
+The corrections keep generated names at the display boundary, preserve provider titles verbatim, and keep a validated optional episode number in watch history and replay markers. Older stored title strings may match the former generated text. They remain intact because the old records cannot distinguish a fallback from a real provider title. During recovered playback the existing season read updates the subtitle for the same episode without reloading media. Home formats movie release years and Arabic noun forms in the displayed cards and counts. A wheel anchor now keeps its clipped inline-start distance across a direction change. The seek slider has a localized name and reports its position and elapsed time.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** Six focused failures reproduced the initial gaps, including a late provider title during cold replay. The correction passes 159/159 focused checks and 355/355 full-suite checks, with zero skips or cancellations. Tests use synthetic provider responses and cover the original English-title collision, a replay of episode 5 at index 0, one video load during recovered title hydration, locale-specific count forms and years, and an 80 px clipped Home card anchor.
+
+```sh
+node --test tests/{SettingsLocale,HomePage,PlaybackRecovery,PlayerPage,MediaDetails,VideoPlayer,AccountIsolation,HistoryMigration}.test.js
+node --test tests/*.test.js
+```
+
+The last checkpoint is green focused and full Node verification. Next action is independent re-review of the correction SHA, both isolated builds, and browser and physical LG checks.

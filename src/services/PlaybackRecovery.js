@@ -74,8 +74,9 @@ function stagePlayback(page, fromDetails, listPage, listState) {
             // that exact history entry without moving Continue back or storing a URL.
             const history = WatchHistoryService.getById(playback.historyId);
             if (history && history.getProgressKey() !== playback.progressKey) {
-                const { contentId, season, episodeIdx, ext } = playback.episode;
+                const { contentId, season, episodeIdx, episodeNumber, ext } = playback.episode;
                 state.replay = { contentId, season, episodeIdx, ext, historyKey: history.getProgressKey() };
+                if (Number.isSafeInteger(episodeNumber) && episodeNumber > 0) state.replay.episodeNumber = episodeNumber;
                 if (session) {
                     state.replay.reference = playback.reference;
                     if (!resolvePlaybackReference(playback.reference, {
@@ -153,11 +154,11 @@ export function takePlayback() {
             url, title: entry.name, subtitle: entry.meta, thumbnail: entry.thumbnail,
             contentId: entry.contentId, contentType: entry.contentType,
             seriesId: entry.seriesId, seriesName: entry.seriesName,
-            season: entry.season, episodeIdx: entry.episodeIdx,
+            season: entry.season, episodeIdx: entry.episodeIdx, episodeNumber: entry.episodeNumber,
             startPaused: !live, startTime: state.currentTime,
         };
         if (state.replay) {
-            const { contentId, season, episodeIdx, ext, historyKey } = state.replay;
+            const { contentId, season, episodeIdx, episodeNumber, ext, historyKey } = state.replay;
             if (!episode || historyKey !== entry.getProgressKey()) return null;
             if (!/^\d+$/.test(contentId) || !/^\d+$/.test(season) || !/^[a-z0-9]+$/i.test(ext || '')) return null;
             if (!Number.isInteger(episodeIdx) || episodeIdx < 0) return null;
@@ -168,7 +169,8 @@ export function takePlayback() {
             if (!replayUrl || (session && state.replay.reference.extension !== ext)) return null;
             Object.assign(streamInfo, {
                 contentId, season, episodeIdx, url: replayUrl,
-                subtitle: 'S' + season + ' · Episode ' + (episodeIdx + 1),
+                subtitle: '',
+                episodeNumber: Number.isSafeInteger(episodeNumber) && episodeNumber > 0 ? episodeNumber : undefined,
             });
         } else if (entry.getProgressKey() !== state.progressKey) return null;
         if (!state.fromDetails || live) return { streamInfo };
