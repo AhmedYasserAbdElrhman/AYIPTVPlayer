@@ -278,3 +278,75 @@ test('standalone Live return waits and resumes only through the offered action',
     assert.equal(play.mock.callCount(), 1);
     assert.equal(play.mock.calls[0].arguments[0], info);
 });
+
+test('a denied explicit embedded reopen releases the old source', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, effective: {}, saved: {} }) };
+    const page = new LiveTVPage(undefined, reader, session);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    t.mock.method(WatchHistoryService, 'add', () => {});
+    const load = t.mock.method(page._player, 'load', () => {});
+    const stop = t.mock.method(page, '_stop', () => {});
+    t.mock.method(LiveService, 'getPlaybackChannel', async () => ({ reason: 'channel-unavailable' }));
+    assert.equal(page._play(channels[0]), true);
+    await load.mock.calls[0].arguments[0].reopenLive('hls');
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(stop.mock.callCount(), 1);
+});
+
+test('an active standalone return puts consent in the fullscreen player', t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = { getSnapshot: () => ({ ready: true, effective: { 'live.onReturn': 'wait' } }) };
+    const page = new PlayerPage({ reader, liveSession: session });
+    page._suspendedLiveTune = { info: { contentType: 'live', contentId: '10' }, record: false };
+    t.mock.method(page._player, 'isActive', () => true);
+    const wait = t.mock.method(page._player, 'waitForLive', () => {});
+    t.mock.method(page, '_showLiveBlocked', () => {});
+    page.onForeground();
+    assert.equal(wait.mock.callCount(), 1);
+    assert.equal(typeof wait.mock.calls[0].arguments[0], 'function');
+});
+
+test('standalone explicit reopen uses the active sleep checkpoint and carries consent', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const page = new PlayerPage({ reader: { getSnapshot: () => ({ ready: true, effective: {} }) }, liveSession: session });
+    t.mock.method(LiveService, 'getPlaybackChannel', async () => ({ channel: channels[0] }));
+    const request = t.mock.method(page, '_preparePlayback', () => {});
+    const recoveredSleep = { value: 15, deadline: Date.now() + 60_000 };
+    const activeSleep = { value: 'off', deadline: null };
+    t.mock.method(page._player, 'getSleepCheckpoint', () => activeSleep);
+    await page._prepareLivePlayback({ contentType: 'live', contentId: '10', sleepCheckpoint: recoveredSleep });
+    const reopen = request.mock.calls[0].arguments[0].reopenLive;
+    await reopen('hls');
+    const [info, , , record] = request.mock.calls[1].arguments;
+    assert.equal(info.sleepCheckpoint, activeSleep);
+    assert.equal(info.liveOutput.reason, 'channel-preference');
+    assert.equal(record, false);
+});
+
+test('verified synthetic alternate passes later admission in embedded and standalone players', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const reader = {
+        getSnapshot: () => ({ ready: true, effective: { 'live.alternate': true }, saved: {} }),
+        listSections: () => [{ items: [{ id: 'live.output', allowed: ['auto', 'hls', 'ts'] }] }],
+    };
+    const embedded = new LiveTVPage(undefined, reader, session);
+    embedded._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    const mini = t.mock.method(embedded._player, 'load', () => {});
+    const standalone = new PlayerPage({ reader, liveSession: session });
+    const full = t.mock.method(standalone, '_preparePlayback', () => {});
+    t.mock.method(LiveService, 'getPlaybackStreams', async () => channels);
+    assert.equal(embedded._play(channels[1], false), true);
+    await standalone._prepareLivePlayback({ contentType: 'live', contentId: '20' });
+    for (const mock of [mini, full]) {
+        const info = mock.mock.calls[0].arguments[0];
+        assert.equal(info.liveOutput.format, 'hls');
+        const alternate = await info.resolveAlternate(() => true);
+        assert.equal(alternate.format, 'ts');
+        assert.equal((await info.authorizeReopen(() => true, 'ts')).format, 'ts');
+    }
+});

@@ -4,7 +4,7 @@ import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import Settings from '../../config/settings.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
-import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
+import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import LiveService from '../../api/LiveService.js';
 import { discardSleepRecovery } from '../../services/PlaybackRecovery.js';
 import { capturePlaybackReference } from '../../services/PlaybackReference.js';
@@ -59,7 +59,8 @@ class PlayerPage {
         this._resumeAlert = new ResumeAlert(navigation);
         this._player = new VideoPlayer({
             reader, navigation, saveFit,
-            canOpenPlaybackLayer: () => !this._resumeAlert.isOpen(),
+            canOpenPlaybackLayer: () => !this._resumeAlert.isOpen() && !this._pendingLiveTune && !this._suspendedLiveTune,
+            canResumeLive: () => !this._pendingLiveTune && !this._suspendedLiveTune,
             onSleep: () => this._stopForSleep(),
             onRemoteAction: (action, event) => this._resumeAlert.handleAction(action, event),
         });
@@ -217,7 +218,7 @@ class PlayerPage {
         this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
         this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
-        if (this._resumeLive && this._waitOnReturn()) this._player.releaseLiveSource();
+        if ((this._resumeLive || this._suspendedLiveTune) && this._waitOnReturn()) this._player.releaseLiveSource();
         this._player.closeStreamInformation();
         this._player.closeQuickSettings();
         this._saveCurrentProgress(true);
@@ -244,9 +245,11 @@ class PlayerPage {
     _offerLiveReturn() {
         const waiting = this._suspendedLiveTune;
         this._clearLiveStatus();
-        this._showLiveBlocked({ reason: 'wait-for-ok', resume: true }, () => {
+        const reconnect = () => {
             if (this._suspendedLiveTune === waiting) this._continueLiveReturn();
-        });
+        };
+        if (this._player.isActive()) this._player.waitForLive(reconnect);
+        else this._showLiveBlocked({ reason: 'wait-for-ok', resume: true }, reconnect);
     }
 
     _continueLiveReturn() {
@@ -254,8 +257,8 @@ class PlayerPage {
         if (!request || document.hidden || !this.isAccountCurrent() || !this._player.checkSleep()) return;
         this._suspendedLiveTune = null;
         this._clearLiveStatus();
-        this._showLiveBlocked({ reason: 'channel-loading' });
-        return this._prepareLivePlayback(request.info, request.autoOnce, request.record);
+        if (!this._player.isActive()) this._showLiveBlocked({ reason: 'channel-loading' });
+        return this._prepareLivePlayback(request.info, request.autoOnce, request.record, request.acceptedChannelOutput);
     }
 
     isAccountCurrent() { return !this._isDestroyed && this._accountCurrent(); }
@@ -324,7 +327,7 @@ class PlayerPage {
 
     // ─── Resume Alert ─────────────────────────────────────────
 
-    async _prepareLivePlayback(info, autoOnce = false, record = true) {
+    async _prepareLivePlayback(info, autoOnce = false, record = true, acceptedChannelOutput) {
         if (globalThis.document?.hidden || !this.isAccountCurrent() || !this._player.checkSleep()) return;
         if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), true)) {
             this._clearLiveStatus();
@@ -332,13 +335,18 @@ class PlayerPage {
             return;
         }
         const session = this._liveSession();
-        const request = this._pendingLiveTune = { info, autoOnce, record };
+        const request = this._pendingLiveTune = { info, autoOnce, record, acceptedChannelOutput };
+        if (!record) {
+            this._player.cancelPendingRetry();
+            this._player.pause();
+        }
         const current = () => this._pendingLiveTune === request &&
             this.isAccountCurrent() && this._liveSession() === session && !globalThis.document?.hidden;
         const result = await LiveService.getPlaybackChannel(info.contentId, { session, current });
         if (!current() || !this._player.checkSleep()) return;
         const snapshot = this._reader.getSnapshot();
-        const selection = { session, output: snapshot.saved?.['live.output'], autoOnce,
+        const selection = { session, output: snapshot.saved?.['live.output'], autoOnce, acceptedChannelOutput,
+            tsVerified: hasVerifiedLiveTs(this._reader),
             alternate: snapshot.effective?.['live.alternate'] === true };
         const output = result.channel ? LiveService.resolvePlayback(result.channel, {
             ...selection, current: () => current() && snapshot.ready,
@@ -353,20 +361,22 @@ class PlayerPage {
                 offered = false;
                 this._clearLiveStatus();
                 this._showLiveBlocked({ reason: 'channel-loading' });
-                return this._prepareLivePlayback(info, true, record);
+                return this._prepareLivePlayback(info, true, record, acceptedChannelOutput);
             });
             return;
         }
-        this._resumeLive = document.hidden;
+        this._resumeLive = false;
         this._preparePlayback({
             ...info, url: output.url, observedTransport: undefined,
             liveOutput: { format: output.format, reason: output.reason },
-            savedChannelOutput: output.editor?.value(),
+            savedChannelOutput: acceptedChannelOutput ?? output.editor?.value(),
             channelNavigation: () => false,
             liveEditor: output.editor,
-            reopenLive: () => this._prepareLivePlayback(info, false, false),
+            reopenLive: acceptedChannelOutput => this._prepareLivePlayback({
+                ...info, sleepCheckpoint: this._player.getSleepCheckpoint(),
+            }, false, false, acceptedChannelOutput),
             authorizeReopen: (current, format) => LiveService.checkReopen(info.contentId, {
-                session, output: format ?? output.format,
+                session, output: format ?? output.format, tsVerified: selection.tsVerified,
                 current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
             }),
             ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(info.contentId, {

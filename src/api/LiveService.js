@@ -122,7 +122,7 @@ class LiveService {
         return current() && !!session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0;
     }
 
-    _playbackDecision(stream, { session, current, output, autoOnce = false, tsVerified = false, alternate = false, useChannelOutput = true }) {
+    _playbackDecision(stream, { session, current, output, autoOnce = false, tsVerified = false, alternate = false, useChannelOutput = true, acceptedChannelOutput }) {
         if (!this._canAdmit(stream?.stream_id, session, current) ||
             Number(stream.locked) === 1 || Number(stream.is_locked) === 1) {
             return { reason: 'channel-unavailable' };
@@ -130,7 +130,7 @@ class LiveService {
         return selectLiveOutput({
             output, declared: stream.container_extension,
             allowed: session.userInfo?.allowedOutputFormats, autoOnce, tsVerified, alternate,
-            channelOutput: useChannelOutput ? channelOutput(stream.stream_id) : undefined,
+            channelOutput: useChannelOutput ? acceptedChannelOutput ?? channelOutput(stream.stream_id) : undefined,
         });
     }
 

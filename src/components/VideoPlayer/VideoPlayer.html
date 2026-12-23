@@ -56,9 +56,10 @@
         </div>
     </div>
 
-    <div class="vplayer__error" role="status">
-        <span class="vplayer__error-icon">✕</span>
-        <span class="vplayer__error-text">{{t:playbackError}}</span>
+    <div class="vplayer__error">
+        <span class="vplayer__error-icon" aria-hidden="true">✕</span>
+        <span class="vplayer__error-text" role="status">{{t:playbackError}}</span>
+        <button class="settings-control vplayer__live-reconnect" type="button" hidden>{{t:liveReconnect}}</button>
     </div>
 </div>
 <div class="vplayer__sleep" hidden>

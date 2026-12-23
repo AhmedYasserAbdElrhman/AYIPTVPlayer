@@ -8,6 +8,11 @@ export const liveCapabilities = Object.freeze({
     'player.retry': true,
 });
 
+export function hasVerifiedLiveTs(reader) {
+    return reader?.listSections?.().some(section =>
+        section.items.some(item => item.id === 'live.output' && item.allowed.includes('ts'))) === true;
+}
+
 function normalize(value) {
     if (typeof value !== 'string') return null;
     const output = value.trim().replace(/^\./, '').toLowerCase();

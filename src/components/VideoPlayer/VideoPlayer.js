@@ -69,12 +69,13 @@ const QUICK_TEXT = {
 };
 
 class VideoPlayer {
-    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer, onSleep } = {}) {
+    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer, canResumeLive, onSleep } = {}) {
         this._reader = reader;
         this._navigation = navigation;
         this._saveFit = saveFit;
         this._onSleep = onSleep;
         this._canOpenPlaybackLayer = canOpenPlaybackLayer;
+        this._canResumeLive = canResumeLive;
         if (reader && navigation) this._quick = new QuickSettings(navigation);
         this._policy = playbackPolicy();
         this._infoRetries = 0;
@@ -270,7 +271,7 @@ class VideoPlayer {
         this._activeLiveUrl = undefined;
         this._alternateUsed = false;
         this._liveReleased = false;
-        this._liveWaiting = false;
+        this._clearLiveWait();
         if (this._quick) {
             this._applyFit();
             this._tracks = new MediaTracks(info.trackAdapter,
@@ -383,22 +384,48 @@ class VideoPlayer {
         return true;
     }
 
-    waitForLive() {
+    waitForLive(reconnect) {
         if (!this.isActive() || this._terminalFailure) return;
         this._liveWaiting = true;
+        this._liveReconnectAction = reconnect;
         this.releaseLiveSource();
         this._els.errorText.textContent = liveOutputLabel({ reason: 'wait-for-ok' },
             globalThis.document?.documentElement?.lang?.startsWith('ar'));
         this._els.errorWrap.classList.add('vplayer__error--active');
-        if (this._isFullscreen) this.showControls();
+        if (this._isFullscreen) {
+            this.showControls();
+            if (this._els.liveReconnect) {
+                this._els.liveReconnect.hidden = false;
+                this._els.liveReconnect.focus();
+            }
+        }
+    }
+
+    _clearLiveWait() {
+        this._liveWaiting = false;
+        this._liveReconnectAction = undefined;
+        if (this._els.liveReconnect) this._els.liveReconnect.hidden = true;
+    }
+
+    _confirmLiveReturn() {
+        if (!this._liveWaiting || globalThis.document?.hidden || !this.checkSleep()) return;
+        const reconnect = this._liveReconnectAction;
+        this._clearLiveWait();
+        if (reconnect) {
+            this._els.errorText.textContent = liveOutputLabel({ reason: 'channel-loading' },
+                globalThis.document?.documentElement?.lang?.startsWith('ar'));
+            reconnect();
+        } else this.resume();
     }
 
     resume() {
         if (!this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
+        if (this._liveWaiting) return this._confirmLiveReturn();
+        if (this._isLive && this._canResumeLive?.() === false) return;
         const video = this._els.video;
         if (!this._paused && !video.paused && !video.error) return;
         this._paused = false;
-        this._liveWaiting = false;
+        this._clearLiveWait();
         // Reconnect live streams at the live edge instead of replaying stale buffers.
         if (this._isLive || video.error) this._retrySource(!!video.error);
         else this._playVideo();
@@ -430,7 +457,7 @@ class VideoPlayer {
         this._setVisible(false);
         this._removeKeyHandler();
         this._currentInfo = null;
-        this._liveWaiting = false;
+        this._clearLiveWait();
         this._liveReleased = false;
     }
 
@@ -493,6 +520,7 @@ class VideoPlayer {
     }
 
     retryIfFailed() {
+        if (this._isLive && this._canResumeLive?.() === false) return false;
         if (!this.checkSleep() || !this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || this._reopenAttempt || globalThis.document?.hidden) return false;
         this._retryCount = 0;
         this._paused = false;
@@ -543,6 +571,7 @@ class VideoPlayer {
             loading: root.querySelector('.vplayer__loading'),
             errorWrap: root.querySelector('.vplayer__error'),
             errorText: root.querySelector('.vplayer__error-text'),
+            liveReconnect: root.querySelector('.vplayer__live-reconnect'),
             infoButton: root.querySelector('.vplayer__info-btn'),
             quickButton: root.querySelector('.vplayer__quick-btn'),
             infoPanel: root.querySelector('.vplayer__stream-info'),
@@ -597,6 +626,7 @@ class VideoPlayer {
         }
         this._els.nextPlay?.addEventListener('click', () => this._closeNextEpisode(true));
         this._els.nextCancel?.addEventListener('click', () => this._closeNextEpisode());
+        this._els.liveReconnect?.addEventListener('click', () => this._confirmLiveReturn());
         this._els.sleepBack?.addEventListener('click', () => this._dispatchEvent('player:back'));
         root.addEventListener('mousemove', () => {
             if (this._isFullscreen) this._showOverlay();
@@ -751,7 +781,7 @@ class VideoPlayer {
         }
 
         if (this._liveWaiting) {
-            if (action === RemoteActions.OK) this.resume();
+            if (action === RemoteActions.OK) this._confirmLiveReturn();
             return;
         }
 
@@ -1200,7 +1230,8 @@ class VideoPlayer {
         this._retryTimer = null;
         const info = this._currentInfo;
         const canReopen = () => this.isActive() && this._currentInfo === info &&
-            !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false;
+            !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false &&
+            (!this._isLive || this._canResumeLive?.() !== false);
         if (!this.checkSleep() || !canReopen() || this._reopenAttempt) return;
         if (!useAlternate && !info.authorizeReopen) {
             this._reloadCurrentSource(count);
@@ -1557,7 +1588,7 @@ class VideoPlayer {
                     confirm: () => {
                         if (!current() || !this.checkSleep()) return { ok: false };
                         this.afterPlaybackLayersClose(() => {
-                            if (current() && this.checkSleep()) info.reopenLive();
+                            if (current() && this.checkSleep()) info.reopenLive(value);
                         });
                         return { ok: true };
                     },

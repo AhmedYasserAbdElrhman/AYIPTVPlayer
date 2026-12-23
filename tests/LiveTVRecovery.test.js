@@ -89,3 +89,24 @@ test('recreated Live preview waits for OK before calling playback', t => {
     assert.equal(page._play.mock.callCount(), 0);
     assert.equal(page.getState().playingId, 10);
 });
+
+test('an interrupted cold Live admission retains the channel for the next suspension', async t => {
+    globalThis.document = { hidden: false };
+    t.after(() => { delete globalThis.document; });
+    const { default: service } = await import('../src/api/LiveService.js');
+    const page = new LiveTVPage(undefined, { getSnapshot: () => ({ ready: true, effective: {} }) }, () => session);
+    const session = {};
+    const reference = { channel: 10 };
+    const wait = page._returnTune = { stream: { stream_id: 10 }, fullscreen: true, reference };
+    let resolve;
+    const lookup = t.mock.method(service, 'getPlaybackChannel', () => new Promise(complete => { resolve = complete; }));
+    const resumed = page._resumeReturnedTune();
+    globalThis.document.hidden = true;
+    page.onBackground();
+    assert.equal(page.getState().playingId, 10);
+    assert.equal(page.getRecoveryReference(), reference);
+    resolve({ channel: wait.stream });
+    await resumed;
+    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(page._returnTune, wait);
+});

@@ -40,3 +40,14 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified checkpoint is green focused and full Node suites plus clean source whitespace. Review the separately reported candidate SHA against the approved baseline. Start with wake then Back during playback admission, sleep expiry while waiting, nested Quick Settings reopen and cancellation of the alternate. The Orchestrator should then run both package builds on the reported SHA. A verified, permitted physical continuous MPEG-TS test is required before enabling its choice and alternate capability. L08 requires a separate authorized multivariant HLS trial measuring initial motion, stalls and transfer.
+
+### Independent review correction checkpoint
+
+Review of `27cb90003f52b3252a3aebc8aa8061bab7cb4e75` found gaps in explicit reopen, fullscreen wait, interrupted cold recovery and verified alternate admission.
+
+- A denied embedded reopen releases the old source. Reopen carries the accepted channel choice through fresh admission. Standalone reopens hold retries and playback layers while admission is pending and use the current sleep checkpoint.
+- The fullscreen wait status includes a focused Reconnect button that shares the remote OK action. A suspended standalone reopen uses that action while the old player is mounted. Successful admission clears the pending return intent.
+- An embedded cold recovery retains the pending channel, presentation, reference and sleep state through another suspension during admission. The pending attempt is retired. A new consent can cause at most one fresh admission.
+- Both player routes pass the device capability through alternate selection and later reconnect admission. The production capability remains HLS-only. The exercised TS route used a synthetic reader and catalogue.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** Four focused fixtures reproduced the findings before correction. The focused suite passed 224/224 and the full suite passed 393/393, without skips or cancellations. The added integration fixture passes the verified synthetic alternate through both player routes and their subsequent admission checks. Last verified checkpoint includes the two green Node suites, whitespace and sensitive-pattern checks. Next action is independent re-review of the correction SHA and isolated default and opted-in builds. Physical LG evidence remains pending.

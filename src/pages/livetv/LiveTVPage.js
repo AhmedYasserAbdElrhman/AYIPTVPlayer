@@ -1,6 +1,6 @@
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
-import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
+import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import Settings from '../../config/settings.js';
@@ -212,20 +212,18 @@ class LiveTVPage {
 
     async _resumeReturnedTune() {
         const waiting = this._returnTune;
-        if (globalThis.document?.hidden || !this.isAccountCurrent()) return;
-        this._returnTune = null;
+        if (globalThis.document?.hidden || !this.isAccountCurrent() || this._tuneRequest) return;
         if (!waiting) {
             this._setOutputInfo(this._player.getLiveOutput(), null);
             this._resumeLive = false;
             this._player.resume();
             return;
         }
-        this._setOutputInfo(null, null);
         if (waiting.sleep && !validSleepCheckpoint(waiting.sleep, Date.now(), true)) {
             this._player.stopExpiredRecovery();
             return;
         }
-        if (await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep)
+        if (await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep, { returning: waiting })
             && waiting.fullscreen) this._goFullscreen();
     }
 
@@ -756,7 +754,7 @@ class LiveTVPage {
         if (loaded && candidate.fullscreen) this._goFullscreen();
     }
 
-    async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint) {
+    async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, options = {}) {
         if ((this._liveSession && globalThis.document?.hidden) || !this._player.checkSleep()) return false;
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
@@ -769,7 +767,9 @@ class LiveTVPage {
         const result = await LiveService.getPlaybackChannel(stream.stream_id, { session, current });
         if (!current()) return false;
         this._tuneRequest = null;
-        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint);
+        if (options.returning && this._returnTune === options.returning) this._returnTune = null;
+        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint, options.acceptedChannelOutput);
+        if (options.acceptedChannelOutput !== undefined) this._stop();
         this._setOutputInfo(result, result.retryable && autoOnce ? previous.candidate : null);
         if (this._isFS) this._goBack();
         return false;
@@ -782,7 +782,7 @@ class LiveTVPage {
         this._setOutputInfo(pending.previous.decision, pending.previous.candidate);
     }
 
-    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint) {
+    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, acceptedChannelOutput) {
         if (!this.isAccountCurrent() || !this._player.checkSleep()) return false;
         if (sleepCheckpoint && !validSleepCheckpoint(sleepCheckpoint, Date.now(), true)) {
             this._player.stopExpiredRecovery(fullscreen);
@@ -794,12 +794,14 @@ class LiveTVPage {
         if (this._liveSession) {
             const snapshot = this._reader.getSnapshot();
             session = this._liveSession();
-            selection = { session, output: snapshot.saved?.['live.output'], autoOnce,
+            selection = { session, output: snapshot.saved?.['live.output'], autoOnce, acceptedChannelOutput,
+                tsVerified: hasVerifiedLiveTs(this._reader),
                 alternate: snapshot.effective?.['live.alternate'] === true };
             output = LiveService.resolvePlayback(stream, {
                 ...selection, current: () => this.isAccountCurrent() && snapshot.ready,
             });
             if (!output.url) {
+                if (acceptedChannelOutput !== undefined) this._stop();
                 this._setOutputInfo(output, output.autoAvailable ? { stream, record, fullscreen, sleepCheckpoint } : null);
                 if (this._isFS) this._goBack();
                 return false;
@@ -829,12 +831,13 @@ class LiveTVPage {
             sleepCheckpoint,
             ...(output && {
                 liveOutput: { format: output.format, reason: output.reason },
-                savedChannelOutput: output.editor?.value(),
+                savedChannelOutput: acceptedChannelOutput ?? output.editor?.value(),
                 channelNavigation: () => this._viewStreams.length > 1,
                 liveEditor: output.editor,
-                reopenLive: () => this._requestTune(stream, false),
+                reopenLive: acceptedChannelOutput => this._requestTune(stream, false, false, this._isFS,
+                    undefined, { acceptedChannelOutput }),
                 authorizeReopen: (current, format) => LiveService.checkReopen(sid, {
-                    session, output: format ?? output.format,
+                    session, output: format ?? output.format, tsVerified: selection.tsVerified,
                     current: () => current() && this.isAccountCurrent() && this._liveSession() === session,
                 }),
                 ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(sid, {
