@@ -2,13 +2,11 @@
 
 ## Part order
 
-The dependency order below is the execution prompt's section 8 order. Case ownership follows each part; downstream work consumes handoffs and verified integration revisions.
-
 | Part | Scope | Required predecessor or gate |
 |---|---|---|
-| `00-baseline` | T0 baseline, plan corrections, capability evidence | Approved starting revision and accessible inputs |
+| `00-baseline` | T0 baseline and capability evidence | Approved inputs |
 | `01-core` | T1 core contracts and adapters | 00 |
-| `06-account-isolation` | T6 identity, migration and playback references | 01 |
+| `06-account-isolation` | T6 identity and scoped persistence | 01 |
 | `11a-retention` | T11 lifecycle and copy contracts | 06 |
 | `02-navigation` | T2 page, navigation and controls | 11a |
 | `03a-appearance` | T3 A01–A07 | 02 |
@@ -26,11 +24,11 @@ The dependency order below is the execution prompt's section 8 order. Case owner
 | `09-library` | T9 B01–B02, B04–B08 | Base review, 03b, 11c |
 | `10-guide` | T10 G01–G04, N01–N03 | Base review, 04, 11c |
 | `13b-diagnostics` | T13 C01–C07 | Base review, 13a, 06 |
-| `12-family` | T12 F01–F02 | Approved policy and integrated-consumer inventory |
-| `14-playlists` | T14 S01–S03 | Stable Xtream, 06, 07a and access rules |
+| `12-family` | T12 F01–F02 | Approved policy and consumer inventory |
+| `14-playlists` | T14 S01–S03 | Stable Xtream, 06, 07a, assigned phase work |
 
 ## Gates and ownership
 
-The foundation gate requires T1 injected ports, T6 verified ownership and T11a lifecycle safety together. T2 remains opt-in with a local synthetic build and must not combine shared and scoped writes. The base gate reviews the combined first eleven rows through 13a against plan section 10. T12 is pending an owner policy decision. T14 is approved within the standing local authority and planned as a removable extension; implementation waits only for the stable Xtream prerequisite and its assigned phase work.
+The foundation gate combines T1, T6 and T11a. The base gate includes the first eleven rows through 13a and has passed software checks at the current integration SHA; physical LG validation remains open. T12 is blocked on policy. T14 is approved within standing local authority after its stable-Xtream prerequisite and assigned phase work.
 
-One author owns one part branch and its assigned handoff. Shared files—including app entry, settings definitions, authentication, routing, storage, player components, shared tests and central records—need a single reserved writer at a time. Parallel work requires explicit owner approval, separate workspaces and disjoint owned paths. Central records are written only by the integration owner as an assigned documentation author on a dedicated part branch.
+Each part has one author, branch and handoff. Shared application, authentication, routing, storage, player, shared-test and central-documentation paths require one reserved writer at a time. Parallel work needs owner approval, separate workspaces and disjoint paths. Only the integration owner updates central records on an assigned docs branch.

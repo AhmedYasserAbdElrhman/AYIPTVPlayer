@@ -2,23 +2,23 @@
 
 ## Confirmed product constraints
 
-- D1/D2: Provide full Settings from Home and Quick Settings during playback, sharing definitions and committed values. Preserve active playback state during panel use. Keep current-item overrides temporary unless an eligible default is explicitly saved. Support Auto, HLS and verified direct MPEG-TS for Xtream Live; do not rewrite VOD or catch-up links. Offer track controls only when source, player and device support them.
-- D3: Use owner-scoped retention and appearance transfer. Confirmed sign-out starts a 336-hour absolute local deadline, defaults to Cancel, immediately removes reusable credentials and blocks stale work. Restore matching owners only before expiry; check and resume expiry cleanup on launch, foreground and affected access. Copy only validated visual allowlist values after donor and recipient rechecks. Preview alone creates no copy.
-- Reference device: LG 43UQ80006LD, webOS 7.6.0, 1920 × 1080. Preserve existing build targets.
+- D1/D2: Full Settings from Home and Quick Settings during playback share definitions and committed values. Panel use preserves active playback. Current-item overrides remain temporary unless an eligible default is explicitly saved. Auto, HLS and verified direct MPEG-TS apply to Xtream Live; VOD and catch-up links are not rewritten. Track controls appear only when source, player and device support the action.
+- D3: Owner-scoped retention and appearance transfer. Confirmed sign-out starts a 336-hour absolute local deadline, defaults to Cancel, removes reusable credentials and blocks stale work. Restore matching owners only before expiry; resume scoped expiry cleanup on launch, foreground and affected access. Copy only validated visual allowlist values after donor and recipient rechecks. Preview alone creates no copy.
+- Reference device: LG 43UQ80006LD, webOS 7.6.0, 1920 × 1080. Preserve current build targets.
 
-## Recorded implementation facts
+## Base checkpoint evidence
 
-T0 baseline: 127 tests. T1: 177. T6: 197. T11a: 217. Orchestrator reported exact independent approvals, local fast-forwards and passing test suites; isolated Vite 6.4.1 builds passed for T1, T6 and T11a. T11a reports 97 focused and 217 full tests with no skips. The retention gate remains off pending LG evidence. These are recorded handoff claims, not a new verification run in this documentation assignment.
+The integrated T0–T13a gate passed 337 full tests with zero skips. Each code candidate and the combined gate had an isolated Vite build. Independent exact reviews and integration retests preceded fast-forward-only integration. The recorded combined simulation covered App A → B copy → A and HLS admission/retries; there is no sustained HLS or direct-TS proof. Browser measurements used isolated headless Chrome with the real SettingsPage and adapter, memory storage and forced layout; they make no paint or device claim. Performance was below 250 ms in reported samples, with 10 DOM nodes remaining after each language's first and final teardown. Light/custom font, real track actions, LG key durability, remote behavior and decoder behavior remain unverified.
 
-Integrated revision history since `13a31f6` is recorded in the foundation handoff. T1 integrated at `06ba04d2d2f12d15f11fde2158b8877aab60bf6e`; T6 at `6955309af97f871bb23031fe0e29b7a8aef20969`; T11a initial candidate at `9056e61c9c9557d0fa157a007d7a2d24c26338c3`, integrated by fast-forward at `dd75a9805897b23c969b70fdd313d2e16c846b17` including all subsequent retention fixes. Subsequent retention fixes are listed in the handoff and remain part of the current integration history.
+An initial 11b orchestrator run stalled in its Node parent and was ended; a 159-test subset ran, followed by clean full ordinary and concurrency-4 runs and combined 335-test reruns. The cause is unknown. This is recorded as a resolved verification interruption, not as evidence of a product defect.
 
 ## Open boundaries
 
-- T12 family policy is unresolved; obtain an owner decision before implementation.
+- T12 family policy is unresolved; obtain owner policy before implementation.
 - T14 playlist support requires a stable Xtream baseline and its assigned phase work.
-- Physical LG lifecycle, performance and playback behavior remain unverified. Do not claim device support from synthetic tests or browser/build evidence.
-- Cross-document races, actual power-loss durability and hardware-backed protection remain unverified per T6 handoff.
+- Physical LG lifecycle, performance, remote input, actual track actions and playback behavior remain unverified. Direct MPEG-TS is not proven.
+- Cross-document races, actual power-loss durability and hardware-backed protection remain unverified.
 
 ## Execution authority
 
-The owner provided standing local authority through the planned parts, including T14 after its stable-Xtream prerequisite, with Orchestrator-only automatic local integration merges. This does not authorize writes to main, pushes, deployment, hardware testing or use of real accounts. T12 remains blocked on its unresolved policy.
+The owner granted standing local authority through eligible parts, including T14 after its prerequisite; local integration is authorized only for independently reviewed candidates with exact integration retests. This does not authorize main, pushes, deployment, hardware activity or real-account use. T12 remains blocked on policy.
