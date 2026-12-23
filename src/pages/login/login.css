@@ -398,3 +398,17 @@
     border-radius: 5px;
     margin: 0 2px;
 }
+
+[dir="rtl"] .input-group__input::placeholder {
+    direction: rtl;
+    text-align: right;
+}
+
+[dir="rtl"] .toggle__knob {
+    left: auto;
+    right: 4px;
+}
+
+[dir="rtl"] .toggle--active .toggle__knob {
+    transform: translateX(-24px);
+}

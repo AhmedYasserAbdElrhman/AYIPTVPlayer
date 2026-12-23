@@ -1,3 +1,4 @@
+import { translate } from '../../i18n/translate.js';
 import { accountScope } from '../../services/AccountScope.js';
 import Settings from '../../config/settings.js';
 import XtreamAuth from '../../api/XtreamAuth.js';
@@ -307,7 +308,7 @@ class LoginPage {
         const useSSL = this._els.ssl.classList.contains('toggle--active');
 
         this._setLoading(true);
-        this._showStatus('Connecting to server…', 'loading');
+        this._showStatus(translate('authConnecting'), 'loading');
 
         const container = this._container;
         const attempt = this._loginAttempt = new AbortController();
@@ -315,7 +316,7 @@ class LoginPage {
         try {
             const session = await XtreamAuth.login(host, port, username, password, useSSL, attempt.signal);
             if (!current() || XtreamAuth.getSession() !== session) return;
-            this._showStatus('Connected successfully!', 'success');
+            this._showStatus(translate('authSuccess'), 'success');
 
             this._loginTimeout = setTimeout(() => {
                 if (!current() || XtreamAuth.getSession() !== session) return;

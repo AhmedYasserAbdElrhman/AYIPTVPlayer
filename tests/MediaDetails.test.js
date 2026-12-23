@@ -30,11 +30,16 @@ function element() {
         appendChild(child) {
             child.offsetTop = this.children.length * 80;
             child.offsetLeft = this.children.length * 140;
+            child.parent = this;
             this.children.push(child);
         },
         querySelector(selector) { return this.children.find(child => '#' + child.id === selector); },
         closest() { return this; },
         setAttribute(name, value) { this[name] = String(value); },
+        getBoundingClientRect() {
+            const left = (this.offsetLeft ?? 0) - (this.parent?.scrollLeft ?? 0);
+            return { left, right: left + (this.parent ? this.offsetWidth : this.clientWidth) };
+        },
         focus() {},
         scrollIntoView() {},
         textContent: '',
@@ -251,4 +256,23 @@ test('long mixed-script titles can be read past the second line, short titles ar
     assert.equal(el.title.scrollTop, 104);
     press('Enter');
     focused(page._playBtn);
+});
+
+test('Arabic Details mirrors season arrows and scrolls long provider titles with vertical arrows', t => {
+    const { page, el, press, focused } = setup(t, { 1: episodes(3), 2: episodes(3) });
+    globalThis.document.documentElement = { lang: 'ar' };
+    page._renderSeasonTabs();
+    el.title.scrollHeight = 960;
+    el.title.clientHeight = 200;
+    el.title.textContent = 'عنوان Series 2026';
+    press('ArrowUp');
+    focused(el.title);
+    assert.equal(el.title.scrollTop, 0);
+    press('ArrowDown');
+    assert.ok(el.title.scrollTop > 0);
+    assert.equal(el.title.textContent, 'عنوان Series 2026');
+    press('Enter', 'ArrowDown', 'ArrowLeft');
+    focused(el.seasons.children[1]);
+    assert.equal(el.seasons.children[1].dataset.season, '2');
+    assert.equal(el.seasons.children[1].textContent, 'الموسم ٢');
 });

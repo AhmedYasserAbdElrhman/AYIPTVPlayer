@@ -1,3 +1,5 @@
+import { translate as localeText } from '../../i18n/translate.js';
+import { formatters } from '../../i18n/formatters.js';
 import AccountControls from './AccountControls.js';
 import { accountText } from './AccountText.js';
 import { PAGES } from '../../config/AppConstants.js';
@@ -127,8 +129,33 @@ const TEXT = {
     unavailable: ['Settings are currently unavailable.', 'الإعدادات غير متاحة حاليًا.'],
 };
 
+const LOCALE_KEYS = {
+    'section.locale': 'localeSection',
+    'settings.locale.language.name': 'localeLanguageName',
+    'settings.locale.language.help': 'localeLanguageHelp',
+    'settings.locale.language.value.en': 'localeEnglish',
+    'settings.locale.language.value.ar': 'localeArabic',
+    'settings.locale.language.value.tv': 'localeTv',
+    'settings.locale.clock.name': 'localeClockName',
+    'settings.locale.clock.help': 'localeClockHelp',
+    'settings.locale.clock.value.12-hour': 'localeClock12',
+    'settings.locale.clock.value.24-hour': 'localeClock24',
+    'settings.locale.clock.value.locale': 'localeClockAuto',
+    'settings.locale.digits.name': 'localeDigitsName',
+    'settings.locale.digits.help': 'localeDigitsHelp',
+    'settings.locale.digits.value.locale': 'localeDigitsAuto',
+    'settings.locale.digits.value.latin': 'localeDigitsLatin',
+    'settings.locale.digits.value.arabic-indic': 'localeDigitsArabic',
+};
+
 function defaultTranslate(key, language) {
-    return TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? accountText(key, language);
+    const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? accountText(key, language);
+    if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
+    if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
+        return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
+    }
+    return /[0-9٠-٩]/.test(text) ? formatters(language).digits(text) : text;
 }
 
 export default class SettingsPage {
@@ -150,18 +177,13 @@ export default class SettingsPage {
     async mount(container) {
         this.container = container;
         this.unwatchPage = this.navigation.watchPage(() => this.dismissKeyboard());
-        this.language = document.documentElement.lang || 'en';
         await TemplateEngine.load('pages/settings/settings.html', container, () => this.container === container);
         if (this.container !== container) return;
         this.root = container.querySelector('.settings-page');
-        this.root.lang = this.language;
-        if (this.language.startsWith('ar')) this.root.dir = 'rtl';
         const query = selector => this.root.querySelector(selector);
-        query('#settings-title').textContent = this.t('settings');
+        this.title = query('#settings-title');
         this.rail = query('.settings-page__rail');
-        this.rail.setAttribute('aria-label', this.t('sections'));
         this.done = query('.settings-page__done');
-        this.done.textContent = this.t('done');
         this.done.addEventListener('click', () => this._back());
         this.heading = query('#settings-section-title');
         this.rows = query('.settings-page__rows');
@@ -178,6 +200,12 @@ export default class SettingsPage {
 
     refresh() {
         if (!this.root) return;
+        this.language = document.documentElement.lang || 'en';
+        this.root.lang = this.language;
+        this.root.dir = this.language.startsWith('ar') ? 'rtl' : 'ltr';
+        this.title.textContent = this.t('settings');
+        this.rail.setAttribute('aria-label', this.t('sections'));
+        this.done.textContent = this.t('done');
         const focused = document.activeElement;
         const railFocus = this.sectionButtons?.includes(focused);
         const restoreFocus = !this.sectionButtons || this.root.contains(focused);
@@ -294,7 +322,7 @@ export default class SettingsPage {
     }
 
     _seconds(value) {
-        return this.t('playback.seconds').replace('{value}', new Intl.NumberFormat(this.language).format(value));
+        return this.t('playback.seconds').replace('{value}', formatters(this.language).number(value));
     }
 
     _seekLabel(precise, large) {
@@ -411,12 +439,12 @@ export default class SettingsPage {
             sample: this._choiceSample(item),
             items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
             value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
-            preview: item.effectiveAt === 'now' ? value => {
+            preview: item.effectiveAt === 'now' && item.section !== 'locale' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
             } : undefined,
-            cancelPreview: () => {
+            cancelPreview: item.section === 'locale' ? undefined : () => {
                 this.writer.cancelPreview();
                 this.applyAppearance?.();
             },

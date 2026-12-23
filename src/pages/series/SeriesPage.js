@@ -1,3 +1,5 @@
+import { countLabel, translate as t } from '../../i18n/translate.js';
+import { formatters, isRtl } from '../../i18n/formatters.js';
 import { applyPosterGridMetrics, layoutMetrics } from '../../utils/LayoutMetrics.js';
 import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -103,7 +105,7 @@ class SeriesPage {
         this._container.style.outline = 'none';
 
         this._cacheDom();
-        this._rtl = this._scopedLayout && getComputedStyle(this._els.contentGrid).direction === 'rtl';
+        this._rtl = isRtl() || (this._scopedLayout && getComputedStyle(this._els.contentGrid).direction === 'rtl');
         this._bindEvents();
         this._startClock();
         this._setupImgObserver();
@@ -262,7 +264,7 @@ class SeriesPage {
             console.error('[Series] Load failed');
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
-            this._els.gridEmpty.querySelector('span').textContent = 'Failed to load series';
+            this._els.gridEmpty.querySelector('span').textContent = t('failedSeries');
         }
     }
 
@@ -286,11 +288,11 @@ class SeriesPage {
         this._catEls = [];
         this._catNameLC = [];
 
-        this._addCat(ALL_CATEGORIES_ID, 'All Series', this._allItems.length);
+        this._addCat(ALL_CATEGORIES_ID, t('allSeries'), this._allItems.length);
         for (let i = 0, n = this._categories.length; i < n; i++) {
             const c = this._categories[i];
             const arr = this._byCat.get(String(c.category_id));
-            this._addCat(c.category_id, c.category_name || 'Unknown', arr ? arr.length : 0);
+            this._addCat(c.category_id, c.category_name || t('unknown'), arr ? arr.length : 0);
         }
         if (this._catEls.length) this._catEls[0].className = 'cat-item cat-item--active';
         this._visCatEls = this._catEls.slice();
@@ -303,10 +305,11 @@ class SeriesPage {
 
         const ns = document.createElement('span');
         ns.className = 'cat-item__name';
+        ns.dir = 'auto';
         ns.textContent = name;
         const cs = document.createElement('span');
         cs.className = 'cat-item__count';
-        cs.textContent = count;
+        cs.textContent = formatters().number(count);
         el.appendChild(ns);
         el.appendChild(cs);
 
@@ -548,7 +551,7 @@ class SeriesPage {
         // Measure the grid before collapsing the previous card's title.
         this._prev?.classList.remove('focused');
         this._els.selection.textContent = region === 3
-            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || 'Untitled'
+            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || t('untitled')
             : '';
         if (target) {
             target.className += ' focused';
@@ -570,7 +573,7 @@ class SeriesPage {
 
     _updateCount() {
         const n = this._viewItems.length;
-        this._els.itemCount.textContent = n + ' series';
+        this._els.itemCount.textContent = countLabel('series', n);
     }
 
     _showLoading(show) { this._els.gridLoading.style.display = show ? 'flex' : 'none'; }
@@ -580,9 +583,7 @@ class SeriesPage {
         this._clockTimer = setInterval(() => this._updateClock(), 60000);
     }
     _updateClock() {
-        this._els.time.textContent = new Date().toLocaleTimeString('en-US', {
-            hour: '2-digit', minute: '2-digit', hour12: true,
-        });
+        this._els.time.textContent = formatters().clock(new Date());
     }
 
     _goBack() { window.history.back(); }

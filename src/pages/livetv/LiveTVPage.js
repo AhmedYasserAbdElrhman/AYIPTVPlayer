@@ -1,3 +1,5 @@
+import { countLabel, translate as t } from '../../i18n/translate.js';
+import { formatters, isRtl } from '../../i18n/formatters.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
@@ -128,7 +130,7 @@ class LiveTVPage {
         // Player mounts inside the panel slot
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
-        this._el.count.textContent = 'Loading channels…';
+        this._el.count.textContent = t('loadingChannels');
         this._loadData();
         this._focusTo(0, 0);
     }
@@ -358,7 +360,7 @@ class LiveTVPage {
 
             this._catStreams = streams;
             this._viewStreams = streams;
-            this._el.count.textContent = streams.length + ' channels';
+            this._el.count.textContent = countLabel('channel', streams.length);
 
             this._renderCats();
             if (this._restoreState) this._applyRestoredState();
@@ -371,7 +373,7 @@ class LiveTVPage {
             if (this._destroyed || !this._accountCurrent()) return;
             console.error('[LiveTV] Load failed');
             this._el.empty.style.display = 'flex';
-            this._el.empty.querySelector('span').textContent = 'Failed to load channels';
+            this._el.empty.querySelector('span').textContent = t('failedChannels');
         }
     }
 
@@ -438,7 +440,7 @@ class LiveTVPage {
         for (let i = 0; i < this._catEls.length; i++) {
             if (this._catEls[i].dataset.cid === FAV_CAT_ID) {
                 const cs = this._catEls[i].querySelector('.cat-item__count');
-                if (cs) cs.textContent = this._favChannelList.length;
+                if (cs) cs.textContent = formatters().number(this._favChannelList.length);
                 break;
             }
         }
@@ -452,19 +454,19 @@ class LiveTVPage {
         this._catEls = [];
         this._catNameLC = [];
 
-        this._addCat(ALL_CAT_ID, 'All Channels', this._allStreams.length);
+        this._addCat(ALL_CAT_ID, t('allChannels'), this._allStreams.length);
         if (this._favChannelList.length > 0) {
-            this._addCat(FAV_CAT_ID, '♥ Favourites', this._favChannelList.length);
+            this._addCat(FAV_CAT_ID, '♥ ' + t('favourites'), this._favChannelList.length);
         }
         if (this._lastWatchedList.length > 0) {
-            this._addCat(LAST_WATCHED_CAT_ID, '★ Last Watched', this._lastWatchedList.length);
+            this._addCat(LAST_WATCHED_CAT_ID, '★ ' + t('lastWatched'), this._lastWatchedList.length);
         }
-        this._addCat(RECENT_CAT_ID, '★ Recently Added', this._recentList.length);
+        this._addCat(RECENT_CAT_ID, '★ ' + t('recentlyAdded'), this._recentList.length);
 
         for (let i = 0, n = this._cats.length; i < n; i++) {
             const c = this._cats[i];
             const arr = this._byCat.get(String(c.category_id));
-            this._addCat(c.category_id, c.category_name || 'Unknown', arr ? arr.length : 0);
+            this._addCat(c.category_id, c.category_name || t('unknown'), arr ? arr.length : 0);
         }
 
         if (this._catEls.length) this._catEls[0].className = 'cat-item cat-item--active';
@@ -478,11 +480,12 @@ class LiveTVPage {
 
         const ns = document.createElement('span');
         ns.className = 'cat-item__name';
+        ns.dir = 'auto';
         ns.textContent = name;
 
         const cs = document.createElement('span');
         cs.className = 'cat-item__count';
-        cs.textContent = count;
+        cs.textContent = formatters().number(count);
 
         el.appendChild(ns);
         el.appendChild(cs);
@@ -504,11 +507,11 @@ class LiveTVPage {
         const streams = this._viewStreams;
         if (!streams.length) {
             this._el.empty.style.display = 'flex';
-            this._el.count.textContent = '0 channels';
+            this._el.count.textContent = countLabel('channel', 0);
             return;
         }
         this._el.empty.style.display = 'none';
-        this._el.count.textContent = streams.length + ' channels';
+        this._el.count.textContent = countLabel('channel', streams.length);
 
         // Create VirtualList — only renders visible rows
         this._vlist = new VirtualList({
@@ -552,7 +555,7 @@ class LiveTVPage {
         const nm = document.createElement('span');
         nm.className = 'ch-card__name';
         nm.dir = 'auto';
-        nm.textContent = stream.name || 'Unknown Channel';
+        nm.textContent = stream.name || t('unknownChannel');
         el.appendChild(nm);
 
         // Fav indicator
@@ -738,7 +741,7 @@ class LiveTVPage {
         const url = output?.url ?? this._streamUrl(stream);
 
         this._playingId = stream.stream_id;
-        this._el.infoName.textContent = stream.name || 'Unknown';
+        this._el.infoName.textContent = stream.name || t('unknown');
         this._el.playerPanel.classList.add('info-panel--active');
 
         // Mark playing card — only update visible ones
@@ -750,7 +753,7 @@ class LiveTVPage {
         this._activatePending?.();
         this._player.load({
             url,
-            title: stream.name || 'Live TV',
+            title: stream.name || t('live'),
             subtitle: 'Live',
             mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
             live: true,
@@ -799,7 +802,7 @@ class LiveTVPage {
         this._setOutputInfo(null, null);
         this._playingId = null;
         this._el.playerPanel.classList.remove('info-panel--active');
-        this._el.infoName.textContent = 'No channel selected';
+        this._el.infoName.textContent = t('noSelectedChannel');
         if (this._region >= 5) this._focusTo(4, this._chIdx);
 
         for (const el of this._el.chList.querySelectorAll('.ch-card--playing')) {
@@ -929,8 +932,8 @@ class LiveTVPage {
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
-            case RemoteActions.LEFT: this._left(); break;
-            case RemoteActions.RIGHT: this._right(); break;
+            case RemoteActions.LEFT: isRtl() ? this._right() : this._left(); break;
+            case RemoteActions.RIGHT: isRtl() ? this._left() : this._right(); break;
             case RemoteActions.RED:
                 if (this._region === 4) {
                     const s = this._viewStreams[this._chIdx];
@@ -1137,9 +1140,7 @@ class LiveTVPage {
     }
 
     _clockTick() {
-        this._el.time.textContent = new Date().toLocaleTimeString('en-US', {
-            hour: '2-digit', minute: '2-digit', hour12: true,
-        });
+        this._el.time.textContent = formatters().clock(new Date());
     }
 
     _goBack(event) {

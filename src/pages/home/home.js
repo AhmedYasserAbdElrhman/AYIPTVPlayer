@@ -1,3 +1,5 @@
+import { countLabel, translate as t } from '../../i18n/translate.js';
+import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
 import { accountText, signOutPickerOptions, signOutReview } from '../settings/AccountText.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
@@ -231,7 +233,7 @@ class HomePage {
             return;
         }
 
-        if (action === RemoteActions.RIGHT) {
+        if (action === (isRtl() ? RemoteActions.LEFT : RemoteActions.RIGHT)) {
             e.preventDefault();
             e.stopPropagation();
             nc = this._focusCol + 1;
@@ -241,7 +243,7 @@ class HomePage {
             return;
         }
 
-        if (action === RemoteActions.LEFT) {
+        if (action === (isRtl() ? RemoteActions.RIGHT : RemoteActions.LEFT)) {
             e.preventDefault();
             e.stopPropagation();
             nc = this._focusCol - 1;
@@ -315,10 +317,17 @@ class HomePage {
 
     _scrollCard(card, col) {
         const GAP = 20;
-        const cardWidth = card.offsetWidth || 260;
-        const STEP = cardWidth + GAP;
         const list = card.parentElement;
         if (!list) return;
+        if (isRtl()) {
+            const bounds = list.getBoundingClientRect();
+            const target = card.getBoundingClientRect();
+            if (target.left < bounds.left) list.scrollLeft += target.left - bounds.left - GAP;
+            else if (target.right > bounds.right) list.scrollLeft += target.right - bounds.right + GAP;
+            return;
+        }
+        const cardWidth = card.offsetWidth || 260;
+        const STEP = cardWidth + GAP;
         const cw = list.clientWidth;
         const cardStart = col * STEP;
         const cardEnd = cardStart + cardWidth;
@@ -444,14 +453,9 @@ class HomePage {
     _updateClock() {
         const now = new Date();
 
-        this._els.time.textContent = now.toLocaleTimeString('en-US', {
-            hour: '2-digit',
-            minute: '2-digit',
-            hour12: true
-        });
-
-        const options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
-        this._els.date.textContent = now.toLocaleDateString('en-US', options);
+        const locale = formatters();
+        this._els.time.textContent = locale.clock(now);
+        this._els.date.textContent = locale.date(now, true);
     }
 
     // ─── Expiration — full date text ───────────────────────────
@@ -463,7 +467,7 @@ class HomePage {
         const expTimestamp = info.expiryTimestamp;
 
         if (!expTimestamp) {
-            this._els.expDate.textContent = 'No expiry';
+            this._els.expDate.textContent = t('noExpiry');
             this._els.expDays.textContent = '';
             return;
         }
@@ -473,13 +477,9 @@ class HomePage {
         const diff = exp - now;
         const days = Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
 
-        // Format: YYYY-MM-DD
-        const y = exp.getFullYear();
-        const m = String(exp.getMonth() + 1).padStart(2, '0');
-        const d = String(exp.getDate()).padStart(2, '0');
-
-        this._els.expDate.textContent = `${y}-${m}-${d}`;
-        this._els.expDays.textContent = `(${days} day${days !== 1 ? 's' : ''} left)`;
+        const locale = formatters();
+        this._els.expDate.textContent = locale.date(exp);
+        this._els.expDays.textContent = t(days === 1 ? 'dayLeft' : 'daysLeft', { count: locale.number(days) });
 
         // Colour-code urgency
         if (days <= 3) {
@@ -508,14 +508,13 @@ class HomePage {
         try {
             let length = service.getCachedCount();
             if (length === null) {
-                target.textContent = 'Loading…';
+                target.textContent = t('loading');
                 ({ length } = await load());
             }
             if (!this._accountCurrent() || target !== this._els[key]) return;
-            const suffix = length === 1 || label === 'series' ? '' : 's';
-            target.textContent = `${length} ${label}${suffix}`;
+            target.textContent = countLabel(label, length);
         } catch {
-            if (this._accountCurrent() && target === this._els[key]) target.textContent = 'Unavailable';
+            if (this._accountCurrent() && target === this._els[key]) target.textContent = t('unavailable');
         }
     }
 
@@ -629,8 +628,9 @@ class HomePage {
             results.forEach((r) => {
                 const card = RecentCard.create({
                     name: r.seriesName,
-                    meta: 'S' + r.season + ' · E' + (r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : '')) +
-                        (r.episodeTitle ? ' — ' + r.episodeTitle : ''),
+                    meta: t('seasonShort', { number: formatters().digits(r.season) }) + ' · ' +
+                        t('episodeShort', { number: formatters().digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : '')) }) +
+                        (r.episodeTitle ? ' — ' + isolate(r.episodeTitle) : ''),
                     type: 'new',
                     thumbnail: r.thumbnail,
                 }, {
@@ -681,8 +681,14 @@ class HomePage {
     }
 
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
+        const locale = formatters();
+        const episode = item.type === 'series' && /^S(\d+) · E(\d+)$/.exec(item.meta);
+        const meta = episode
+            ? t('seasonShort', { number: locale.digits(episode[1]) }) + ' · ' +
+                t('episodeShort', { number: locale.digits(episode[2]) })
+            : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(item.meta || '');
         return RecentCard.create(
-            { ...item, isFavourite: FavouritesService.has(item.id) },
+            { ...item, meta, isFavourite: FavouritesService.has(item.id) },
             {
                 resizeThumbnail,
                 onClick: (id) => this._openRecentItem(id),

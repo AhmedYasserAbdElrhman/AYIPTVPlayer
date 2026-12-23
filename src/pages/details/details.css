@@ -305,7 +305,7 @@
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     flex-shrink: 0;
 }
 
@@ -531,4 +531,8 @@
     to {
         transform: rotate(360deg);
     }
+}
+
+[dir="rtl"] .details-topbar__back svg {
+    transform: scaleX(-1);
 }

@@ -1,3 +1,5 @@
+import { translateTemplate } from '../i18n/translate.js';
+
 /**
  * Template Engine — loads and caches HTML templates.
  * 
@@ -47,19 +49,19 @@ class TemplateEngine {
 
         // 1. Check cache with original path
         if (this._cache.has(templatePath)) {
-            return this._cache.get(templatePath);
+            return translateTemplate(this._cache.get(templatePath));
         }
 
         // 2. Check cache with normalized path
         if (this._cache.has(normalized)) {
-            return this._cache.get(normalized);
+            return translateTemplate(this._cache.get(normalized));
         }
 
         // 3. Try HTTP fetch (dev server only)
         try {
             const html = await this._httpFetch(templatePath);
             this._cache.set(templatePath, html);
-            return html;
+            return translateTemplate(html);
         } catch {
             // not on dev server
         }

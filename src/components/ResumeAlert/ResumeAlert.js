@@ -1,3 +1,5 @@
+import { formatters, isRtl } from '../../i18n/formatters.js';
+import { translate as t } from '../../i18n/translate.js';
 /**
  * ResumeAlert — playback resume question. The caller owns playback state.
  *
@@ -46,18 +48,10 @@ class ResumeAlert {
                 noBtn: overlay.querySelector('#resume-no'),
             };
             this._els.time.textContent = this._formatTime(savedTime);
-            const arabic = document.documentElement?.lang?.startsWith('ar');
-            if (arabic) {
-                overlay.dir = 'rtl';
-                overlay.querySelector('#resume-title').textContent = 'هل تريد متابعة المشاهدة؟';
-                overlay.querySelector('.resume-alert__prefix').textContent = 'الاستئناف من';
-                this._els.yesBtn.textContent = 'نعم';
-                this._els.noBtn.textContent = 'لا';
-            }
+            overlay.dir = isRtl() ? 'rtl' : 'ltr';
             const hint = overlay.querySelector('.resume-alert__hint');
             hint.textContent = seconds === 'until-answered'
-                ? (arabic ? 'التشغيل متوقف مؤقتًا حتى تجيب.' : 'Playback is paused until you answer.')
-                : (arabic ? 'تُغلق تلقائيًا بعد ' + seconds + ' ث' : 'Closes automatically in ' + seconds + ' s');
+                ? t('resumeWait') : t('resumeTimer', { seconds: formatters().number(seconds) });
             this._els.yesBtn.addEventListener('click', () => {
                 if (this._overlay === overlay) this.dismiss(true);
             });
@@ -140,15 +134,7 @@ class ResumeAlert {
     }
 
     _formatTime(sec) {
-        const s = Math.floor(sec);
-        const h = Math.floor(s / 3600);
-        const m = Math.floor((s % 3600) / 60);
-        const ss = s % 60;
-
-        if (h > 0) {
-            return `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-        }
-        return `${m}:${String(ss).padStart(2, '0')}`;
+        return formatters().elapsed(sec);
     }
 }
 

@@ -177,7 +177,7 @@
     border-radius: 20px;
     cursor: pointer;
     font-family: inherit;
-    text-align: left;
+    text-align: start;
     color: inherit;
     will-change: border-color;
     transition: border-color 80ms ease;
@@ -388,7 +388,7 @@
     cursor: pointer;
     font-family: inherit;
     color: inherit;
-    text-align: left;
+    text-align: start;
     will-change: border-color;
     transition: border-color 80ms ease;
     display: flex;
@@ -672,4 +672,8 @@
 .recent-card__type-badge--new {
     background: rgba(255, 184, 77, 0.85);
     color: #12121a;
+}
+
+[dir="rtl"] .category-card__arrow svg {
+    transform: scaleX(-1);
 }

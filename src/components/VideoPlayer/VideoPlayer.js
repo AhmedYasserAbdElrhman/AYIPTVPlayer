@@ -1,3 +1,5 @@
+import { formatters, isolate } from '../../i18n/formatters.js';
+import { translate as t } from '../../i18n/translate.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 /**
  * VideoPlayer — reusable, TV-optimised video player component.
@@ -278,7 +280,7 @@ class VideoPlayer {
         this._els.title.textContent = info.title || '';
         this._els.subtitle.textContent = info.liveOutput
             ? liveOutputLabel(info.liveOutput, document.documentElement?.lang?.startsWith('ar'))
-            : info.subtitle || '';
+            : info.live && info.subtitle === 'Live' ? t('liveBadge') : info.subtitle || '';
 
         // Set mode
         if (info.mode === 'fullscreen') {
@@ -304,7 +306,7 @@ class VideoPlayer {
         this._showLoading(false);
         video.pause();
         this._syncPlayState(false);
-        if (video.error && wasActive) this._els.errorText.textContent = 'Playback paused. Press OK to retry.';
+        if (video.error && wasActive) this._els.errorText.textContent = t('pausedRetry');
         if (this._isFullscreen) this._showOverlay();
         return wasActive;
     }
@@ -550,7 +552,7 @@ class VideoPlayer {
             this._syncPlayState(false);
             this._showLoading(false);
             this._retryOnOK = true;
-            this._els.errorText.textContent = 'Playback failed. Press OK to retry.';
+            this._els.errorText.textContent = t('failedRetry');
             this._els.errorWrap.classList.add('vplayer__error--active');
             if (this._reader) this._afterInformationCloses(() => this._dispatchEvent('player:error', { retryable: true }));
         });
@@ -895,7 +897,7 @@ class VideoPlayer {
         if (this._retryTimer === null && this._reopenAttempt === null) return;
         this._cancelRetry();
         this._retryOnOK = true;
-        this._els.errorText.textContent = this._infoText('Playback paused. Press OK to retry.', 'توقف التشغيل مؤقتًا. اضغط OK لإعادة المحاولة.');
+        this._els.errorText.textContent = t('pausedRetry');
     }
 
     _cancelRetry() {
@@ -960,21 +962,21 @@ class VideoPlayer {
         this._terminalFailure = !eligible;
         const policy = this._retryPolicy ?? this._currentInfo.retry;
         const retryLimit = policy === 'manual' ? 0 : policy === 'once' ? Math.min(eligible, 1) : eligible;
-        let msg = timedOut ? 'Playback timed out' : 'Playback error';
+        let msg = timedOut ? t('playbackTimeout') : t('playbackError');
         if (timedOut) {
             this._retryOnOK = true;
             video.pause();
         }
-        if (code === 2) msg = 'Network error';
-        if (code === 3) msg = 'Decode error';
-        if (code === 4) msg = 'Could not load video';
+        if (code === 2) msg = t('networkError');
+        if (code === 3) msg = t('decodeError');
+        if (code === 4) msg = t('videoLoadError');
 
         if (eligible && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
             this._savedTime = video.currentTime || this._savedTime;
         }
         if (this._paused) {
             this._retryOnOK = !!eligible;
-            this._els.errorText.textContent = eligible ? 'Playback paused. Press OK to retry.' : msg;
+            this._els.errorText.textContent = eligible ? t('pausedRetry') : msg;
             this._els.errorWrap.classList.add('vplayer__error--active');
             if (!eligible) this.closeQuickSettings();
             if (this._reader) this._dispatchEvent('player:interrupted');
@@ -984,7 +986,9 @@ class VideoPlayer {
             this._retryCount++;
             console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit}`);
 
-            this._els.errorText.textContent = `${msg} — Retrying (${this._retryCount}/${retryLimit})…`;
+            this._els.errorText.textContent = t('retrying', {
+                reason: msg, attempt: formatters().number(this._retryCount), limit: formatters().number(retryLimit),
+            });
             this._els.errorWrap.classList.add('vplayer__error--active');
 
             const timer = setTimeout(() => {
@@ -998,7 +1002,7 @@ class VideoPlayer {
         // Non-recoverable or retries exhausted — show final error
         this._retryOnOK = eligible > 0;
         console.warn(`[VideoPlayer] Playback failed (code ${code})`);
-        if (eligible) msg += '. Press OK to retry.';
+        if (eligible) msg += '. ' + t('retryPrompt');
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');
         this._afterInformationCloses(() =>
@@ -1041,7 +1045,7 @@ class VideoPlayer {
     _resetTimeline() {
         this._lastTimeSec = -1;
         this._els.timeTotal.textContent = '--:--';
-        this._els.timeCurrent.textContent = '0:00';
+        this._els.timeCurrent.textContent = formatters().elapsed(0);
         this._els.progressFill.style.width = '0%';
     }
 
@@ -1101,7 +1105,8 @@ class VideoPlayer {
     }
 
     _quickText(key) {
-        return this._infoText(...QUICK_TEXT[key]);
+        const label = this._infoText(...QUICK_TEXT[key]);
+        return key === 'previewTimed' || key === 'previewExtended' ? formatters().digits(label) : label;
     }
 
     _applyFit() {
@@ -1195,8 +1200,8 @@ class VideoPlayer {
                 items: tracks.options.map((track, index) => ({
                     value: track.id,
                     label: track.role === 'default' ? t('sourceDefault') : track.role === 'off' ? t('off') :
-                        t('track') + ' ' + (index + 1) + ' · ' +
-                        (/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(track.language ?? '') ? track.language : t('unknown')),
+                        t('track') + ' ' + formatters().number(index + 1) + ' · ' +
+                        (/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(track.language ?? '') ? isolate(track.language) : t('unknown')),
                 })),
                 confirm: value => ({ ok: this._tracks.select(kind, value) }),
             });
@@ -1326,11 +1331,11 @@ class VideoPlayer {
         if (this._currentInfo.liveOutput) {
             rows.push(liveOutputLabel(this._currentInfo.liveOutput, document.documentElement?.lang?.startsWith('ar')));
         }
-        if (sample.transport) rows.push(this._infoText('Transport', 'النقل') + ' · ' + sample.transport.toUpperCase());
-        if (sample.width) rows.push(this._infoText('Dimensions', 'الأبعاد') + ' · ' + sample.width + ' × ' + sample.height);
+        if (sample.transport) rows.push(this._infoText('Transport', 'النقل') + ' · ' + isolate(sample.transport.toUpperCase()));
+        if (sample.width) rows.push(this._infoText('Dimensions', 'الأبعاد') + ' · ' + isolate(formatters().digits(sample.width + ' × ' + sample.height)));
         if (sample.buffer !== undefined) rows.push(this._infoText('Buffer', 'المخزون المؤقت') + ' · ' +
-            sample.buffer.toFixed(1) + this._infoText(' s', ' ث'));
-        rows.push(this._infoText('Retries', 'إعادات المحاولة') + ' · ' + sample.retries);
+            formatters().decimal(sample.buffer) + this._infoText(' s', ' ث'));
+        rows.push(this._infoText('Retries', 'إعادات المحاولة') + ' · ' + formatters().number(sample.retries));
         return rows.join('\n');
     }
 
@@ -1349,14 +1354,7 @@ class VideoPlayer {
     }
 
     _formatTime(sec) {
-        const s = Math.floor(sec);
-        const h = Math.floor(s / 3600);
-        const m = Math.floor((s % 3600) / 60);
-        const ss = s % 60;
-        if (h > 0) {
-            return `${h}:${String(m).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
-        }
-        return `${m}:${String(ss).padStart(2, '0')}`;
+        return formatters().elapsed(sec);
     }
 
     _dispatchEvent(name, detail = {}) {

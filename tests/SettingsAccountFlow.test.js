@@ -149,6 +149,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
         settingsOptions: { capabilities: {
             'appearance.highContrast': true, 'appearance.accent': true, 'player.fit': true,
             'access.motion': true, 'appearance.safeArea': true, 'browse.density': true, 'player.retry': true,
+            'locale.language': true, 'locale.clock': true, 'locale.digits': true,
         } },
     });
     t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-envelope');
@@ -195,6 +196,8 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
         assert.equal(scope.bridge, null);
         assert.equal(history.state.page, PAGES.LOGIN);
         assert.equal(doc.documentElement.getAttribute('data-scoped-appearance'), undefined);
+        assert.equal(doc.documentElement.lang, 'en');
+        assert.equal(doc.documentElement.dir, 'ltr');
         for (const field of ['host', 'username', 'password']) assert.equal(current()._els[field].value, '');
     };
     async function login(username) {
@@ -296,7 +299,8 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     const retainedUntil = now + RETENTION_MS;
 
     const b = await login('fixture-b');
-    doc.documentElement.lang = 'ar';
+    assert.equal((await commit(b, 'account', { 'locale.language': 'ar' })).ok, true);
+    assert.equal(doc.documentElement.dir, 'rtl');
     assert.equal((await commit(b, 'appearance', { 'access.motion': 'reduced' })).ok, true);
     page = await openSettings();
     assert.equal(doc.activeElement.textContent, 'لاحقًا');
@@ -356,7 +360,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     page._selectSection('account');
     page.rowButtons[1].click();
     await finish();
-    assert.match(page.picker.detail.textContent, /٦/);
+    assert.match(page.picker.detail.textContent, /٧/);
     page.picker.cancel.click();
     pop();
     page.done.click();
@@ -383,6 +387,8 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     current().signOutPicker.keep.click();
     await finish();
     const returnedB = await login('fixture-b');
+    assert.equal(doc.documentElement.lang, 'ar');
+    assert.equal(doc.documentElement.dir, 'rtl');
     assert.equal(returnedB.reader.getSnapshot().effective['appearance.accent'], 'blue');
     assert.equal(returnedB.reader.getSnapshot().effective['player.fit'], 'cover');
     assert.equal(returnedB.reader.getSnapshot().effective['browse.density'], 5);

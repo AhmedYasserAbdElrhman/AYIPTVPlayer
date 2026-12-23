@@ -43,6 +43,7 @@ test('a neutral view precedes verified initialization, which reads each scope on
     assert.deepEqual(view.saved, {});
     assert.deepEqual(view.effective, {
         [theme]: 'dark', [contrast]: false, [language]: 'en', [controls]: 4, [seek]: 10, [fast]: 30,
+        'locale.clock': '12-hour', 'locale.digits': 'locale',
         'appearance.accent': 'purple', 'appearance.focus': 'theme', 'appearance.focusWidth': 'normal',
         'text.family': 'system', 'text.size': 100, 'text.weight': 'default',
         'access.motion': 'system', 'appearance.safeArea': 'existing', 'browse.density': 6,

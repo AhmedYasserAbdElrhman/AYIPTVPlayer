@@ -1,3 +1,4 @@
+import { formatters } from '../../i18n/formatters.js';
 import { signOutPickerOptions, subscriptionDetail } from './AccountText.js';
 import { createAppearanceAdapter } from '../../integrations/settings/AppearanceAdapter.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
@@ -40,7 +41,7 @@ export default class AccountControls {
     }
 
     number(count) {
-        return new Intl.NumberFormat(this.page.language).format(count);
+        return formatters(this.page.language).number(count);
     }
 
     openSummary(invoker) {

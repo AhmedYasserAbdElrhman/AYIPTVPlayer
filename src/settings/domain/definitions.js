@@ -32,6 +32,8 @@ function defaults() {
     ];
     const locale = [
         choice('locale.language', 'account', 1, 'en', ['en', 'ar', 'tv'], 'locale'),
+        choice('locale.clock', 'account', 2, '12-hour', ['12-hour', '24-hour', 'locale'], 'locale'),
+        choice('locale.digits', 'account', 3, 'locale', ['locale', 'latin', 'arabic-indic'], 'locale'),
     ];
     const player = [
         choice('player.controlsSeconds', 'account', 1, 4, [2, 4, 6, 10, 'always'], 'controls'),

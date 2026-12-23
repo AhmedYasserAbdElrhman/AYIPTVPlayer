@@ -24,6 +24,8 @@ import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
+import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
+import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
@@ -74,6 +76,7 @@ function legacySettings(current) {
 export class App {
     constructor(scope = null) {
         this._scope = scope;
+        this._locale = scope ? createLocaleAdapter(document.documentElement) : null;
         this._appearance = scope ? createAppearanceAdapter(document.documentElement, layoutMetrics) : null;
         this._container = null;
         this._currentPage = null;
@@ -94,6 +97,7 @@ export class App {
         TemplateEngine.registerTemplates(templates);
 
         // Mount splash — renders content into the #splash placeholder in index.html
+        this._applyLocale(null);
         this._splash = new SplashPage();
         await this._splash.mount();
 
@@ -121,6 +125,7 @@ export class App {
             this._playerFromDetails = false;
             if (this._currentPage?.constructor.PAGE_ID !== PAGES.LOGIN) this._destroyCurrent();
             this._appearance?.sync(null);
+            this._applyLocale(null);
         };
         this._bindGlobalEvents();
 
@@ -159,9 +164,17 @@ export class App {
         }
     }
 
+    _applyLocale(reader) {
+        if (!this._locale) return;
+        this._locale.sync(reader);
+        document.title = translate('playerTitle');
+    }
+
     _applyAppearance() {
         if (this._appearance) {
-            this._appearance.sync(accountScope()?.bridge?.reader);
+            const reader = accountScope()?.bridge?.reader;
+            this._appearance.sync(reader);
+            this._applyLocale(reader);
             return;
         }
         document.documentElement.classList.toggle('high-contrast', !!Settings.ui.highContrast);
@@ -185,6 +198,7 @@ export class App {
     async _showLogin(skipPush) {
         this._destroyCurrent();
         this._appearance?.sync(null);
+        this._applyLocale(null);
         const page = this._currentPage = new LoginPage();
         await page.mount(this._container);
         if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
@@ -533,7 +547,7 @@ const RETENTION_ENABLED = false;
 function start() {
     const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
     const scope = enabled ? createRetainedAccountScope({
-        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities } },
+        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities } },
     }) : null;
     const app = new App(scope);
     app.init();

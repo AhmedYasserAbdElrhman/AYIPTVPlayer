@@ -1,3 +1,4 @@
+import { formatters } from '../../i18n/formatters.js';
 import { retentionDeadline } from '../../settings/index.js';
 
 const text = {
@@ -69,21 +70,18 @@ const formatLabels = { hls: 'HLS', ts: 'MPEG-TS', rtmp: 'RTMP' };
 export function subscriptionDetail(summary, language) {
     const t = key => accountText('subscription.' + key, language);
     if (!summary) return t('unavailable');
-    const number = new Intl.NumberFormat(language);
-    const date = new Intl.DateTimeFormat(language, {
-        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-        timeZoneName: 'short',
-    });
-    const format = (value, formatter) => value === null ? t('unknown') : formatter.format(value);
+    const locale = formatters(language);
+    const format = (value, formatter) => value === null ? t('unknown') : formatter(value);
     const formats = summary.formats === null ? t('unknown') : summary.formats
-        .map(value => formatLabels[value]).join(language.startsWith('ar') ? '، ' : ', ') || t('emptyFormats');
+        .map(value => language.startsWith('ar') ? '\u2066' + formatLabels[value] + '\u2069' : formatLabels[value])
+        .join(language.startsWith('ar') ? '، ' : ', ') || t('emptyFormats');
     const rows = [
         ['status', summary.status === null ? t('unknown') : t(summary.status)],
-        ['expiry', format(summary.expiresAt, date)],
-        ['activeConnections', format(summary.activeConnections, number)],
-        ['maxConnections', format(summary.maxConnections, number)],
+        ['expiry', format(summary.expiresAt, locale.timestamp)],
+        ['activeConnections', format(summary.activeConnections, locale.number)],
+        ['maxConnections', format(summary.maxConnections, locale.number)],
         ['formats', formats],
-        ['observedAt', format(summary.observedAt, date)],
+        ['observedAt', format(summary.observedAt, locale.timestamp)],
     ];
     return rows.map(([field, value]) => t(field) + ' · ' + value).join('\n');
 }
@@ -98,12 +96,10 @@ export function signOutReview(scope, language = 'en') {
     if (deadline === null) return null;
     const local = new Date(deadline);
     if (!Number.isFinite(local.getTime())) return null;
-    const date = local.toLocaleString(language, {
-        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-    });
+    const date = formatters(language).timestamp(local);
     return {
         minute: Math.floor(deadline / 60_000),
-        message: accountText('signOutWarning', language).replace('{date}', date),
+        message: formatters(language).digits(accountText('signOutWarning', language)).replace('{date}', date),
     };
 }
 

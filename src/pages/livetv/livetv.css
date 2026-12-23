@@ -184,15 +184,15 @@
     color: var(--text-secondary);
     background: transparent;
     border: none;
-    border-left: 3px solid transparent;
+    border-inline-start: 3px solid transparent;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     line-height: 1.25;
 }
 
 .cat-item.focused {
     box-shadow: inset 0 0 0 3px var(--border-focus);
-    border-left-color: var(--border-focus);
+    border-inline-start-color: var(--border-focus);
     color: #e8e8f0;
     background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.06);
 }
@@ -203,7 +203,7 @@
 }
 
 .cat-item--active.focused {
-    border-left-color: var(--border-focus);
+    border-inline-start-color: var(--border-focus);
     color: #fff;
     background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.12);
 }
@@ -221,7 +221,7 @@
 }
 
 .cat-item__count {
-    margin-left: auto;
+    margin-inline-start: auto;
     font-size: calc(21px * var(--text-scale, 1));
     color: var(--text-secondary);
     flex-shrink: 0;
@@ -274,7 +274,7 @@
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     color: inherit;
     min-width: 0;
     width: 100%;
@@ -569,4 +569,8 @@
 
 #live-output-auto[hidden] {
     display: none;
+}
+
+[dir="rtl"] .livetv-back svg {
+    transform: scaleX(-1);
 }

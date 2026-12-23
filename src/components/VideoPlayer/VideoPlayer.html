@@ -1,27 +1,27 @@
 <div class="vplayer" style="display:none;">
     <video class="vplayer__video" playsinline preload="metadata"></video>
 
-    <div class="vplayer__loading">
+    <div class="vplayer__loading" role="status" aria-label="{{t:loading}}">
         <div class="vplayer__spinner"></div>
     </div>
 
     <div class="vplayer__overlay">
         <div class="vplayer__info">
-            <div class="vplayer__title"></div>
-            <div class="vplayer__subtitle"></div>
+            <div class="vplayer__title" dir="auto"></div>
+            <div class="vplayer__subtitle" dir="auto"></div>
         </div>
 
-        <div class="vplayer__controls">
+        <div class="vplayer__controls" dir="ltr">
             <div class="vplayer__progress-track" tabindex="-1">
                 <div class="vplayer__progress-fill"></div>
             </div>
 
             <div class="vplayer__controls-row">
-                <button class="vplayer__nav-btn vplayer__prev-btn" tabindex="-1" aria-label="Previous">⏮</button>
-                <button class="vplayer__play-btn" tabindex="-1" aria-label="Play or pause">
+                <button class="vplayer__nav-btn vplayer__prev-btn" tabindex="-1" aria-label="{{t:previous}}">⏮</button>
+                <button class="vplayer__play-btn" tabindex="-1" aria-label="{{t:playPause}}">
                     <span class="vplayer__play-icon"></span>
                 </button>
-                <button class="vplayer__nav-btn vplayer__next-btn" tabindex="-1" aria-label="Next">⏭</button>
+                <button class="vplayer__nav-btn vplayer__next-btn" tabindex="-1" aria-label="{{t:next}}">⏭</button>
                 <button class="vplayer__info-btn" type="button" tabindex="-1" hidden></button>
                 <button class="vplayer__quick-btn" type="button" tabindex="-1" aria-haspopup="dialog" hidden>
                     <span aria-hidden="true">⚙</span>
@@ -31,7 +31,7 @@
                     <span class="vplayer__time-sep">/</span>
                     <span class="vplayer__time-total">0:00</span>
                 </div>
-                <span class="vplayer__live-badge">LIVE</span>
+                <span class="vplayer__live-badge">{{t:liveBadge}}</span>
             </div>
         </div>
     </div>
@@ -44,8 +44,8 @@
         </div>
     </div>
 
-    <div class="vplayer__error">
+    <div class="vplayer__error" role="status">
         <span class="vplayer__error-icon">✕</span>
-        <span class="vplayer__error-text">Playback error</span>
+        <span class="vplayer__error-text">{{t:playbackError}}</span>
     </div>
 </div>

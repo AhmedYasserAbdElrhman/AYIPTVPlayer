@@ -1,3 +1,4 @@
+import { translate as t } from '../../i18n/translate.js';
 /**
  * RecentCard — renders a recent/favourite item card.
  *
@@ -70,6 +71,7 @@ const RecentCard = {
         card.dataset.itemId = item.id || '';
 
         const cls = _typeClass(item.type);
+        const badge = { live: 'liveBadge', movie: 'movie', series: 'series', new: 'newBadge' }[cls];
 
         card.innerHTML =
             '<div class="recent-card__thumb">' +
@@ -80,9 +82,9 @@ const RecentCard = {
             '</svg>' +
             '</div>' +
             '<span class="recent-card__type-badge recent-card__type-badge--' + cls + '">' +
-            _escapeHtml(item.type || 'live') +
+            t(badge) +
             '</span>' +
-            '<div class="recent-card__fav" aria-label="Toggle favourite">' +
+            '<div class="recent-card__fav" aria-label="' + t('toggleFavourite') + '">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
             '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 ' +
             '0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 ' +
@@ -95,7 +97,7 @@ const RecentCard = {
                 '</div>'
                 : '') +
             '<div class="recent-card__info">' +
-            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || 'Untitled') + '</span>' +
+            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || t('untitled')) + '</span>' +
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
 

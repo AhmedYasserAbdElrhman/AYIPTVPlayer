@@ -1,3 +1,5 @@
+import { countLabel, translate as t } from '../../i18n/translate.js';
+import { formatters, isRtl } from '../../i18n/formatters.js';
 import { applyPosterGridMetrics, layoutMetrics } from '../../utils/LayoutMetrics.js';
 import { captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -100,7 +102,7 @@ class MoviesPage {
         this._container.style.outline = 'none';
 
         this._cacheDom();
-        this._rtl = this._scopedLayout && getComputedStyle(this._els.contentGrid).direction === 'rtl';
+        this._rtl = isRtl() || (this._scopedLayout && getComputedStyle(this._els.contentGrid).direction === 'rtl');
         this._bindEvents();
         this._startClock();
         this._setupImgObserver();
@@ -267,7 +269,7 @@ class MoviesPage {
             console.error('[Movies] Load failed');
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
-            this._els.gridEmpty.querySelector('span').textContent = 'Failed to load movies';
+            this._els.gridEmpty.querySelector('span').textContent = t('failedMovies');
         }
     }
 
@@ -295,13 +297,13 @@ class MoviesPage {
         this._catNameLC = [];
 
         // "All" category
-        this._addCat(ALL_CATEGORIES_ID, 'All Movies', this._allItems.length);
+        this._addCat(ALL_CATEGORIES_ID, t('allMovies'), this._allItems.length);
 
         // Per-category counts from pre-built index
         for (let i = 0, n = this._categories.length; i < n; i++) {
             const c = this._categories[i];
             const arr = this._byCat.get(String(c.category_id));
-            this._addCat(c.category_id, c.category_name || 'Unknown', arr ? arr.length : 0);
+            this._addCat(c.category_id, c.category_name || t('unknown'), arr ? arr.length : 0);
         }
 
         if (this._catEls.length) this._catEls[0].className = 'cat-item cat-item--active';
@@ -315,11 +317,12 @@ class MoviesPage {
 
         const ns = document.createElement('span');
         ns.className = 'cat-item__name';
+        ns.dir = 'auto';
         ns.textContent = name;
 
         const cs = document.createElement('span');
         cs.className = 'cat-item__count';
-        cs.textContent = count;
+        cs.textContent = formatters().number(count);
 
         el.appendChild(ns);
         el.appendChild(cs);
@@ -596,7 +599,7 @@ class MoviesPage {
         // Measure the grid before collapsing the previous card's title.
         this._prev?.classList.remove('focused');
         this._els.selection.textContent = region === 3
-            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || 'Untitled'
+            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || t('untitled')
             : '';
         if (target) {
             target.className += ' focused';
@@ -618,7 +621,7 @@ class MoviesPage {
 
     _updateCount() {
         const n = this._viewItems.length;
-        this._els.itemCount.textContent = n + ' movie' + (n !== 1 ? 's' : '');
+        this._els.itemCount.textContent = countLabel('movie', n);
     }
 
     _showLoading(show) {
@@ -630,9 +633,7 @@ class MoviesPage {
         this._clockTimer = setInterval(() => this._updateClock(), 60000);
     }
     _updateClock() {
-        this._els.time.textContent = new Date().toLocaleTimeString('en-US', {
-            hour: '2-digit', minute: '2-digit', hour12: true,
-        });
+        this._els.time.textContent = formatters().clock(new Date());
     }
 
     _goBack() { window.history.back(); }

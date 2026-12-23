@@ -238,3 +238,27 @@ test('Settings return restores the wheel-scrolled visible anchor after the prece
     assert.equal(list.scrollLeft, 1420);
     assert.equal(returned._prevFocused, returned._els.btnSettings);
 });
+
+test('Arabic Home arrows move through stable IDs and reveal the card past the viewport left edge', t => {
+    const page = home();
+    const saved = globalThis.document;
+    globalThis.document = { documentElement: { lang: 'ar' } };
+    t.after(() => { globalThis.document = saved; });
+    page._setFocus(2, 0);
+    const press = key => page._onKeyDown({ key, preventDefault() {}, stopPropagation() {} });
+    press('ArrowLeft');
+    assert.equal(page._prevFocused.dataset.itemId, '1');
+    press('ArrowRight');
+    assert.equal(page._prevFocused.dataset.itemId, '0');
+
+    const list = {
+        clientWidth: 560, scrollLeft: 0,
+        getBoundingClientRect: () => ({ left: 0, right: 560 }),
+    };
+    const card = {
+        parentElement: list, offsetWidth: 260,
+        getBoundingClientRect: () => ({ left: -280, right: -20 }),
+    };
+    page._scrollCard(card, 3);
+    assert.equal(list.scrollLeft, -300);
+});

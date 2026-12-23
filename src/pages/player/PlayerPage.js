@@ -1,3 +1,5 @@
+import { formatters, isolate } from '../../i18n/formatters.js';
+import { translate as t } from '../../i18n/translate.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import Settings from '../../config/settings.js';
@@ -324,6 +326,19 @@ class PlayerPage {
         this._liveStatus = null;
     }
 
+    _displaySubtitle(info) {
+        const subtitle = info.subtitle || '';
+        if (info.contentType === 'live' && subtitle === 'Live') return t('liveBadge');
+        const locale = formatters();
+        if (info.contentType !== 'episode' || info.season == null) return /^\d{4}$/.test(subtitle) ? locale.digits(subtitle) : subtitle;
+        const prefix = 'S' + info.season + ' · ';
+        const text = Object.prototype.hasOwnProperty.call(info, 'episodeTitle') ? info.episodeTitle :
+            (subtitle.startsWith(prefix) ? subtitle.slice(prefix.length) : subtitle);
+        const number = info.episodeNumber ?? ((info.episodeIdx ?? 0) + 1);
+        const episode = text || t('episode', { number: locale.digits(number) });
+        return t('seasonShort', { number: locale.digits(info.season) }) + ' · ' + isolate(episode);
+    }
+
     _preparePlayback(info, episodes, initial = false) {
         this._cancelResume();
         this._activatePending?.();
@@ -332,7 +347,7 @@ class PlayerPage {
         this._player.load({
             url: info.url,
             title: info.title || '',
-            subtitle: info.subtitle || '',
+            subtitle: this._displaySubtitle(info),
             mode: 'fullscreen',
             live: info.contentType === 'live',
             episodes,
@@ -481,12 +496,14 @@ class PlayerPage {
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
-        const epTitle = episode.title || episode.name || 'Episode ' + (episode.episode_num || '');
+        const epTitle = episode.title || episode.name;
 
         this._preparePlayback({
             url,
             title: this._seriesName,
-            subtitle: 'S' + this._season + ' · ' + epTitle,
+            subtitle: 'S' + this._season + ' · ' + (epTitle || 'Episode ' + (episode.episode_num || '')),
+            episodeTitle: epTitle,
+            episodeNumber: episode.episode_num,
             contentId: String(episode.id),
             contentType: 'episode',
             seriesId: this._seriesId,
