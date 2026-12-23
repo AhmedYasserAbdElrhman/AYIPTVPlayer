@@ -7,6 +7,7 @@
 export const PAGES = {
     LOGIN: 'login',
     HOME: 'home',
+    SETTINGS: 'settings',
     LIVETV: 'livetv',
     MOVIES: 'movies',
     SERIES: 'series',

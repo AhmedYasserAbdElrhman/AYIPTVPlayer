@@ -4,8 +4,6 @@ import HomePage from '../src/pages/home/home.js';
 import LiveService from '../src/api/LiveService.js';
 import VodService from '../src/api/VodService.js';
 import SeriesService from '../src/api/SeriesService.js';
-import Settings from '../src/config/settings.js';
-import WebOSBackHandler from '../src/utils/WebOSBackHandler.js';
 
 function button(itemId) {
     const classes = new Set();
@@ -22,10 +20,9 @@ function button(itemId) {
 function home() {
     const page = new HomePage();
     page._els = {
-        favouritesList: { appendChild() {} }, favouritesEmpty: button(),
+        favouritesList: { ...button(), appendChild() {} }, favouritesEmpty: button(),
         tabRecent: button(), tabFavourites: button(), btnSettings: button(),
-        settingsDialog: { hidden: true }, contrastButton: button(), doneButton: button(),
-        contrastValue: {}, liveCount: {}, moviesCount: {}, seriesCount: {},
+        recentList: button(), liveCount: {}, moviesCount: {}, seriesCount: {},
     };
     page._buildFocusGrid();
     page._showFavourites = true;
@@ -52,26 +49,26 @@ test('favourite removal keeps the same card or moves to the nearest card, then t
     assert.ok(page._els.tabFavourites.classList.contains('focused'));
 });
 
-test('Settings handles OK and Back without activating the Home controls behind it', t => {
+test('Settings opens from one OK and restores the saved tab and Settings button', t => {
     const page = home();
-    const { btnSettings, settingsDialog, contrastButton, doneButton } = page._els;
-    t.mock.method(WebOSBackHandler, 'pushPageState', () => {});
-    t.mock.method(Settings, 'setUiConfig', config => Object.assign(Settings.ui, config));
-    globalThis.document = { documentElement: button() };
-    t.after(() => { delete globalThis.document; delete Settings.ui.highContrast; });
-    const key = key => page._onKeyDown({ key, preventDefault() {}, stopPropagation() {} });
+    const events = [];
+    const oldEvent = globalThis.CustomEvent;
+    globalThis.CustomEvent = class {
+        constructor(type, { detail }) { Object.assign(this, { type, detail }); }
+    };
+    t.after(() => { globalThis.CustomEvent = oldEvent; });
+    page._container = { dispatchEvent: event => events.push(event) };
     page._setFocus(4, 0);
-    key('Enter');
-    assert.equal(settingsDialog.hidden, false);
-    assert.equal(contrastButton['aria-pressed'], 'false');
-    key('Enter');
-    assert.equal(Settings.ui.highContrast, true);
-    assert.equal(contrastButton['aria-pressed'], 'true');
-    key('ArrowDown');
-    assert.ok(doneButton.classList.contains('focused'));
-    page.onHistoryBack();
-    assert.equal(settingsDialog.hidden, true);
-    assert.ok(btnSettings.classList.contains('focused'));
+    page._onKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(events.map(e => [e.type, e.detail.target]), [['home:navigate', 'settings']]);
+    const returned = home();
+    returned._showFavourites = false;
+    let focused;
+    returned._els.btnSettings.focus = () => { focused = returned._els.btnSettings; };
+    returned.restoreSettingsReturn(events[0].detail.homeReturn);
+    assert.equal(returned._showFavourites, true);
+    assert.equal(returned._prevFocused, focused);
+    assert.equal(focused, returned._els.btnSettings);
 });
 
 test('Home counts render independently while another catalogue is slow or unavailable', async t => {

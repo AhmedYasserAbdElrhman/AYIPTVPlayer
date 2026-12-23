@@ -3,8 +3,6 @@ import { accountScope, captureAccountGuard } from '../../services/AccountScope.j
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
-import Settings from '../../config/settings.js';
-import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import { EVENTS } from '../../config/AppConstants.js';
 import RecentCard from '../../components/RecentCard/RecentCard.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
@@ -59,7 +57,7 @@ class HomePage {
 
         // Data
         this._session = null;
-        this._settingsFocus = null;
+        this._contentPositions = [null, null];
         this._showFavourites = false;
         this._recentItems = [];
         this._favouriteItems = [];
@@ -125,10 +123,6 @@ class HomePage {
             recentList: this._container.querySelector('#recent-list'),
             recentEmpty: this._container.querySelector('#recent-empty'),
             btnSettings: this._container.querySelector('#btn-settings'),
-            settingsDialog: this._container.querySelector('#home-settings'),
-            contrastButton: this._container.querySelector('#settings-contrast'),
-            contrastValue: this._container.querySelector('#settings-contrast-value'),
-            doneButton: this._container.querySelector('#settings-done'),
             btnLogout: this._container.querySelector('#btn-logout'),
             expDate: this._container.querySelector('#bottom-exp-date'),
             expDays: this._container.querySelector('#bottom-exp-days'),
@@ -190,8 +184,6 @@ class HomePage {
         this._els.tabRecent.addEventListener('click', () => this._selectTab(false));
         this._els.tabFavourites.addEventListener('click', () => this._selectTab(true));
         this._els.btnSettings.addEventListener('click', () => this._openSettings());
-        this._els.contrastButton.addEventListener('click', () => this._toggleContrast());
-        this._els.doneButton.addEventListener('click', () => history.back());
         this._els.btnLogout.addEventListener('click', () => this._handleLogout());
     }
 
@@ -201,21 +193,6 @@ class HomePage {
         const action = mapRemoteEvent(e);
         if (this._logoutPrompt) {
             this._handleLogoutKey(e, action);
-            return;
-        }
-        if (this._settingsFocus) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (action === RemoteActions.UP || action === RemoteActions.LEFT) {
-                this._focusSetting(this._els.contrastButton);
-            } else if (action === RemoteActions.DOWN || action === RemoteActions.RIGHT) {
-                this._focusSetting(this._els.doneButton);
-            } else if (action === RemoteActions.OK && !e.repeat) {
-                if (this._settingsFocus === this._els.contrastButton) this._toggleContrast();
-                else history.back();
-            } else if (action === RemoteActions.BACK && !e.repeat) {
-                history.back();
-            }
             return;
         }
         let nr, nc;
@@ -269,7 +246,7 @@ class HomePage {
         if (action === RemoteActions.OK) {
             e.preventDefault();
             e.stopPropagation();
-            this._handleEnter();
+            if (!e.repeat) this._handleEnter();
             return;
         }
 
@@ -310,6 +287,7 @@ class HomePage {
         const prevRow = this._focusRow;
         this._focusRow = row;
         this._focusCol = col;
+        if (row === 2) this._contentPositions[Number(this._showFavourites)] = { id: target.dataset.itemId, col };
 
         if (this._els.redHint && row !== prevRow) {
             this._els.redHint.classList.toggle('visible', row === 2);
@@ -398,53 +376,22 @@ class HomePage {
     }
 
     _openSettings() {
-        if (this._settingsFocus) return;
-        WebOSBackHandler.pushPageState(HomePage.PAGE_ID, { settings: true });
-        this._setFocus(4, 0);
-        this._prevFocused.classList.remove('focused');
-        this._els.settingsDialog.hidden = false;
-        this._renderContrast();
-        this._focusSetting(this._els.contrastButton);
+        if (this._logoutPrompt || !this._accountCurrent()) return;
+        this._navigate('settings', {
+            showFavourites: this._showFavourites,
+            position: this._contentPositions[Number(this._showFavourites)],
+        });
     }
 
-    _focusSetting(button) {
-        this._settingsFocus?.classList.remove('focused');
-        this._settingsFocus = button;
-        button.classList.add('focused');
-        button.focus({ preventScroll: true });
-    }
-
-    async _toggleContrast() {
-        if (!this._accountCurrent()) return;
-        const scope = accountScope();
-        if (scope) {
-            const bridge = scope.bridge;
-            const view = bridge?.reader.getSnapshot();
-            if (!view?.ready) return;
-            await bridge.writer.commit({
-                scope: 'appearance', expectedRevision: view.revisions.appearance,
-                values: { 'appearance.highContrast': !view.effective['appearance.highContrast'] },
-            });
-            if (!this._accountCurrent() || !this._container) return;
-        } else Settings.setUiConfig({ highContrast: !Settings.ui.highContrast });
-        this._renderContrast();
-        this._focusSetting(this._els.contrastButton);
-    }
-
-    _renderContrast() {
-        const scope = accountScope();
-        const enabled = scope ? !!scope.bridge?.reader.getSnapshot().effective['appearance.highContrast']
-            : !!Settings.ui.highContrast;
-        document.documentElement.classList.toggle('high-contrast', enabled);
-        this._els.contrastButton.setAttribute('aria-pressed', String(enabled));
-        this._els.contrastValue.textContent = enabled ? 'On' : 'Off';
-    }
-
-    onHistoryBack() {
-        if (!this._settingsFocus) return;
-        this._settingsFocus.classList.remove('focused');
-        this._settingsFocus = null;
-        this._els.settingsDialog.hidden = true;
+    restoreSettingsReturn({ showFavourites, position }) {
+        this._switchTab(showFavourites);
+        const cards = this._rows[2];
+        if (position && cards.length) {
+            const match = cards.findIndex(card => card.dataset.itemId === position.id);
+            const col = match < 0 ? Math.min(position.col, cards.length - 1) : match;
+            this._contentPositions[Number(showFavourites)] = { id: cards[col].dataset.itemId, col };
+            if (cards[col].parentElement) this._scrollCard(cards[col], col);
+        }
         this._setFocus(4, 0);
         this._els.btnSettings.focus({ preventScroll: true });
     }
@@ -713,10 +660,10 @@ class HomePage {
 
     // ─── Navigation Events ─────────────────────────────────────
 
-    _navigate(target) {
+    _navigate(target, homeReturn) {
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_NAVIGATE, {
-                detail: { target },
+                detail: homeReturn ? { target, homeReturn } : { target },
                 bubbles: true,
             })
         );
@@ -767,6 +714,7 @@ class HomePage {
         confirm.className = 'resume-alert__btn';
         cancel.addEventListener('click', () => this.closeLogoutConfirmation());
         confirm.addEventListener('click', () => {
+            if (this._logoutPrompt?.confirm !== confirm) return;
             if (!this._accountCurrent()) return this.closeLogoutConfirmation();
             const updated = this._logoutWarning();
             if (!updated) {

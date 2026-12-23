@@ -3,6 +3,7 @@ import './styles/global.css';
 import './pages/splash/splash.css';
 import './pages/login/login.css';
 import './pages/home/home.css';
+import './pages/settings/settings.css';
 import './pages/livetv/livetv.css';
 import './pages/movies/media.css';
 import './components/VideoPlayer/VideoPlayer.css';
@@ -14,8 +15,10 @@ import './components/ResumeAlert/ResumeAlert.css';
 import SplashPage from './pages/splash/SplashPage.js';
 import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
+import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import Settings from './config/settings.js';
+import { createCatalog } from './settings/index.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
@@ -36,6 +39,25 @@ import EpisodeNotificationsService from './services/EpisodeNotificationsService.
 import ImageCache from './utils/ImageCache.js';
 import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
 
+// The default package keeps its existing unscoped contrast preference.
+function legacySettings() {
+    const id = 'appearance.highContrast';
+    const definition = createCatalog().definitions.find(item => item.id === id);
+    return {
+        reader: {
+            getSnapshot: () => ({ ready: true, effective: { [id]: !!Settings.ui.highContrast }, revisions: {} }),
+            listSections: () => [{ id: 'appearance', items: [definition] }],
+            subscribe: () => () => {},
+        },
+        writer: {
+            commit({ values }) {
+                Settings.setUiConfig({ highContrast: values[id] });
+                return { ok: true };
+            },
+        },
+    };
+}
+
 class App {
     constructor(scope = null) {
         this._scope = scope;
@@ -43,6 +65,7 @@ class App {
         this._currentPage = null;
         this._savedPageState = null;
         this._savedPageId = null;
+        this._homeReturn = null;
     }
 
     async init() {
@@ -80,6 +103,7 @@ class App {
             EpisodeNotificationsService.invalidate();
             this._savedPageId = null;
             this._savedPageState = null;
+            this._homeReturn = null;
             this._playerFromDetails = false;
             if (this._currentPage?.constructor.PAGE_ID !== PAGES.LOGIN) this._destroyCurrent();
         };
@@ -149,12 +173,28 @@ class App {
         if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
     }
 
-    async _showHome(session, skipPush) {
+    async _showHome(session, skipPush, settingsReturn) {
         this._destroyCurrent();
         const page = this._currentPage = new HomePage();
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, session);
-        if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.HOME);
+        if (page !== this._currentPage || !current()) return;
+        if (settingsReturn) page.restoreSettingsReturn(settingsReturn);
+        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.HOME);
+    }
+
+    _showSettings(homeReturn) {
+        const scope = accountScope();
+        const bridge = scope ? scope.bridge : legacySettings();
+        this._homeReturn = homeReturn;
+        this._destroyCurrent();
+        const page = this._currentPage = new SettingsPage({
+            reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
+        });
+        WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+        page.mount(this._container).catch(() => {
+            if (this._currentPage === page) WebOSBackHandler.requestBack();
+        });
     }
 
     async _showLiveTV(skipPush, restoreState, recoveryReference) {
@@ -225,9 +265,13 @@ class App {
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
+            const { target, homeReturn } = e.detail;
+            if (target === PAGES.SETTINGS) {
+                if (this._currentPage?.constructor.PAGE_ID === PAGES.HOME) this._showSettings(homeReturn);
+                return;
+            }
             this._savedPageState = null;
             this._savedPageId = null;
-            const { target } = e.detail;
             if (target === PAGES.LIVETV) {
                 this._showLiveTV();
             } else if (target === PAGES.MOVIES) {
@@ -277,6 +321,11 @@ class App {
                 return;
             }
 
+            if (this._currentPage?.constructor.PAGE_ID === PAGES.SETTINGS && this._currentPage.dismissKeyboard()) {
+                WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+                return;
+            }
+
             // webOS Back may be delivered solely as a popstate. If the prompt
             // consumed it, replace the popped player entry for the next Back.
             if (this._currentPage?.constructor.PAGE_ID === PAGES.PLAYER && this._currentPage.onHistoryBack()) {
@@ -296,9 +345,12 @@ class App {
                 }
 
                 switch (state.page) {
-                    case PAGES.HOME:
-                        await this._showHome(XtreamAuth.getSession(), true);
+                    case PAGES.HOME: {
+                        const homeReturn = this._homeReturn;
+                        this._homeReturn = null;
+                        await this._showHome(XtreamAuth.getSession(), true, homeReturn);
                         break;
+                    }
                     case PAGES.LIVETV: {
                         const rsl = this._savedPageId === PAGES.LIVETV ? this._savedPageState : null;
                         this._savedPageState = null;
@@ -341,7 +393,9 @@ class App {
                     // On other page, go back to home or login
                     const session = XtreamAuth.getSession();
                     if (session) {
-                        await this._showHome(session, true);
+                        const homeReturn = this._homeReturn;
+                        this._homeReturn = null;
+                        await this._showHome(session, true, homeReturn);
                     } else {
                         this._showLogin(true);
                     }
@@ -432,7 +486,8 @@ class App {
 // Keep the combined storage and lifecycle mode gated until approved for activation.
 const RETENTION_ENABLED = false;
 function start() {
-    const scope = RETENTION_ENABLED ? createRetainedAccountScope() : null;
+    const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
+    const scope = enabled ? createRetainedAccountScope() : null;
     const app = new App(scope);
     app.init();
 }

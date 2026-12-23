@@ -1,0 +1,162 @@
+.settings-page {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    padding: var(--safe-area-y) var(--safe-area-x);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-size: 26px;
+}
+
+.settings-page__header h1 {
+    font-size: 48px;
+    line-height: 1.2;
+    padding: 12px 0 22px;
+    border-bottom: 2px solid var(--border);
+}
+
+.settings-page__layout {
+    display: grid;
+    grid-template-columns: minmax(300px, 24%) minmax(0, 1fr);
+    flex: 1;
+    gap: 32px;
+    min-height: 0;
+}
+
+.settings-page__rail,
+.settings-page__pane {
+    overflow-y: auto;
+    padding: 14px;
+}
+
+.settings-page__rail {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-inline-end: 2px solid var(--border);
+    padding-inline-end: 26px;
+}
+
+.settings-page__rail button {
+    flex-shrink: 0;
+}
+
+.settings-page__rail [aria-current="true"] {
+    border-inline-start-color: var(--border-focus);
+    background: var(--bg-input-focus);
+}
+
+.settings-page__rail .settings-page__done {
+    margin-top: auto;
+}
+
+.settings-page__pane h2 {
+    font-size: 34px;
+    margin: 4px 0 22px;
+}
+
+.settings-control {
+    min-height: 80px;
+    padding: 12px 22px;
+    color: var(--text-primary);
+    background: var(--bg-card);
+    border: 3px solid #686881;
+    border-radius: var(--radius-md);
+    font: 600 28px var(--font-family);
+    text-align: start;
+    cursor: pointer;
+}
+
+.settings-control:focus {
+    outline: 3px solid var(--border-focus);
+    outline-offset: 3px;
+    background: var(--bg-input-focus);
+}
+
+.settings-page__row {
+    width: 100%;
+    min-height: 92px;
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 32px;
+}
+
+.settings-page__copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-wrap: anywhere;
+}
+
+.settings-page__copy small,
+.settings-page__status,
+.setting-picker__status,
+#setting-picker-detail {
+    color: var(--text-secondary);
+    font-size: 22px;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.settings-page__value {
+    flex-shrink: 0;
+    max-width: 42%;
+    text-align: end;
+    padding: 6px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+}
+
+.setting-picker {
+    --text-primary: #fff;
+    --text-secondary: #e6e6f2;
+    --bg-card: #222538;
+    --bg-input-focus: #343a55;
+    --border-focus: #ffeb75;
+    position: absolute;
+    inset: 0;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 8, 0.88);
+    color: var(--text-primary);
+}
+
+.setting-picker__panel {
+    width: min(1000px, 88vw);
+    max-height: 90vh;
+    padding: 38px;
+    overflow-y: auto;
+    background: #151827;
+    border: 2px solid #83859c;
+    border-radius: var(--radius-xl);
+}
+
+.setting-picker__panel h2 {
+    font-size: 36px;
+    margin-bottom: 12px;
+}
+
+.setting-picker__options,
+.setting-picker__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.setting-picker__options [aria-pressed="true"] {
+    border-color: #ffeb75;
+}
+
+.setting-picker__options [aria-pressed="true"]::after {
+    content: ' ✓';
+}
+
+.setting-picker__status {
+    margin-top: 14px;
+}
