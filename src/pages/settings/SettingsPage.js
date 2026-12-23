@@ -119,7 +119,7 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, reviewSignOut, signOut }) {
+        account, library, readSummary, reviewSignOut, signOut }) {
         this.reader = reader;
         this.writer = writer;
         this.applyAppearance = applyAppearance;
@@ -128,7 +128,7 @@ export default class SettingsPage {
         this.rowMemory = new Map();
         this.keydown = event => this._onKey(event);
         this.t = (key, fallback = key) => this.translate(key, this.language || 'en') ?? fallback;
-        if (reviewSignOut) this.accountControls = new AccountControls(this, { account, library, reviewSignOut, signOut });
+        if (reviewSignOut) this.accountControls = new AccountControls(this, { account, library, readSummary, reviewSignOut, signOut });
     }
 
     async mount(container) {

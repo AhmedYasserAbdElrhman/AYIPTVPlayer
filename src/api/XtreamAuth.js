@@ -10,6 +10,7 @@ import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
 import { clearLegacyAccountData, hasUnretiredLegacyAccountData } from '../services/AccountMigration.js';
+import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
 /**
@@ -18,6 +19,7 @@ import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js
 class XtreamAuth {
     constructor() {
         this._session = null;
+        this._accountSummary = null;
         this._request = 0;
         this._connectionGeneration = 0;
     }
@@ -66,10 +68,11 @@ class XtreamAuth {
         authResponse.userInfo.password = '';
         authResponse.userInfo.message = '';
 
+        const summary = scope ? subscriptionSummary(data.user_info, Date.now()) : null;
         // The verification response, including provider identity, must precede expiry and matching.
         if (scope?.retention && !this.prepareAccountAccess()) throw new Error('Pending sign-out cleanup');
         return this._activateVerified({
-            connection, authResponse, scope, restoring, initialState, persisted, current, ensureCurrent,
+            connection, authResponse, summary, scope, restoring, initialState, persisted, current, ensureCurrent,
         });
     }
 
@@ -87,7 +90,7 @@ class XtreamAuth {
         }
     }
 
-    async _publishVerified({ connection, authResponse, scope, restoring, initialState, persisted, current, ensureCurrent },
+    async _publishVerified({ connection, authResponse, summary, scope, restoring, initialState, persisted, current, ensureCurrent },
         captureAdmission) {
         let binding = null;
         let admission = null;
@@ -169,6 +172,7 @@ class XtreamAuth {
             }
             this._connectionGeneration++;
             this._session = authResponse;
+            this._accountSummary = summary;
             if (scope) {
                 scope.bind(binding, durable);
                 scope.attachBridge(bridge);
@@ -235,6 +239,12 @@ class XtreamAuth {
         return captureAccountGuard();
     }
 
+    captureAccountSummary() {
+        if (!accountScope() || !this._accountSummary) return null;
+        const current = this.captureSessionGuard();
+        return () => current() && this.isAuthenticated() ? this._accountSummary : null;
+    }
+
     getSession() {
         return this.isAuthenticated() ? this._session : null;
     }
@@ -287,6 +297,7 @@ class XtreamAuth {
         ++this._connectionGeneration;
         accountScope()?.dispose();
         this._session = null;
+        this._accountSummary = null;
         this._invalidateCaches();
     }
 

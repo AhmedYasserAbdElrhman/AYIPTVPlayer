@@ -151,9 +151,20 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
         } },
     });
     t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-envelope');
-    t.mock.method(client, 'execute', async (_endpoint, { connection } = {}) => connection
-        ? { user_info: { auth: 1, username: connection.credentials.username } }
-        : []);
+    let requests = 0;
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(client, 'execute', async (_endpoint, { connection } = {}) => {
+        requests++;
+        if (!connection) return [];
+        const username = connection.credentials.username;
+        return { user_info: {
+            auth: 1, username, status: username === 'fixture-a' ? 'Active' : 'fixture-private-status',
+            exp_date: username === 'fixture-a' ? '1767488400' : 'Infinity',
+            active_cons: username === 'fixture-a' ? '0' : '',
+            max_connections: username === 'fixture-a' ? '2' : 0,
+            allowed_output_formats: username === 'fixture-a' ? ['ts', 'm3u8'] : ['fixture-private-format'],
+        }, server_info: { timestamp_now: 12345, url: 'https://synthetic.invalid/private' } };
+    });
     const allowLogin = [];
     const originalTimeout = setTimeout;
     const otherTimers = [];
@@ -235,6 +246,33 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
 
     page = await openSettings();
     page._selectSection('account');
+    const summary = page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'Subscription');
+    assert.ok(summary);
+    const oldSummary = auth.captureAccountSummary();
+    assert.equal(oldSummary().observedAt, 10_000);
+    const beforeSummary = requests;
+    const savedValues = [...values];
+    summary.focus();
+    summary.click();
+    await finish();
+    assert.equal(requests, beforeSummary);
+    assert.deepEqual([...values], savedValues);
+    assert.equal(history.state.page, PAGES.SETTINGS);
+    assert.equal(doc.activeElement.textContent, 'Done');
+    assert.deepEqual(page.picker.buttons.filter(button => button !== page.picker.detail), [page.picker.cancel]);
+    assert.match(page.picker.detail.textContent, /Status · Active/);
+    assert.match(page.picker.detail.textContent, /Active connections · 0/);
+    assert.match(page.picker.detail.textContent, /Maximum connections · 2/);
+    assert.match(page.picker.detail.textContent, /MPEG-TS, HLS/);
+    const localDate = new Intl.DateTimeFormat('en', {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        timeZoneName: 'short',
+    });
+    assert.ok(page.picker.detail.textContent.includes('Expiry · ' + localDate.format(1767488400000)));
+    assert.ok(page.picker.detail.textContent.includes('Last verified · ' + localDate.format(10_000)));
+    assert.doesNotMatch(page.picker.detail.textContent, /synthetic|fixture/);
+    pop();
+    assert.equal(doc.activeElement.children[0].children[0].textContent, 'Subscription');
     page.rowButtons[0].click();
     await finish();
     assert.equal(doc.activeElement, page.picker.cancel);
@@ -252,6 +290,7 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     page.picker.keep.click();
     await finish();
     assertNeutralLogin();
+    assert.equal(oldSummary(), null);
     const retainedUntil = now + RETENTION_MS;
 
     const b = await login('fixture-b');
@@ -268,6 +307,19 @@ test('the real App signs out to neutral Login and keeps B’s completed copy aft
     await finish();
     pop();
     assert.equal(b.account.shouldOfferAppearance(), false);
+    assert.equal(oldSummary(), null);
+    page._selectSection('account');
+    page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'الاشتراك').click();
+    await finish();
+    assert.equal(page.picker.root.dir, 'rtl');
+    assert.match(page.picker.detail.textContent, /الحالة · غير معروف/);
+    assert.match(page.picker.detail.textContent, /انتهاء الاشتراك · غير معروف/);
+    assert.match(page.picker.detail.textContent, /الاتصالات النشطة · غير معروف/);
+    assert.match(page.picker.detail.textContent, /الحد الأقصى للاتصالات · ٠/);
+    assert.doesNotMatch(page.picker.detail.textContent, /Active|fixture|synthetic/);
+    page.picker.cancel.click();
+    pop();
+    page._selectSection('appearance');
     page.rowButtons.find(row => row.children[0]?.children[0]?.textContent === 'المظاهر المحفوظة').click();
     await finish();
     assert.equal(page.picker.choices[0].button.textContent, 'المظهر ١');

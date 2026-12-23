@@ -210,6 +210,7 @@ export class App {
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
             account: bridge?.account, library: bridge?.appearanceLibrary,
+            readSummary: scope && bridge ? XtreamAuth.captureAccountSummary() : null,
             reviewSignOut: language => signOutReview(scope, language),
             signOut: minute => this._currentPage === page && this._signOut(minute),
         });

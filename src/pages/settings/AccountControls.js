@@ -1,12 +1,13 @@
-import { signOutPickerOptions } from './AccountText.js';
+import { signOutPickerOptions, subscriptionDetail } from './AccountText.js';
 import { createAppearanceAdapter } from '../../integrations/settings/AppearanceAdapter.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 
 export default class AccountControls {
-    constructor(page, { account, library, reviewSignOut, signOut }) {
+    constructor(page, { account, library, readSummary, reviewSignOut, signOut }) {
         this.page = page;
         this.account = account;
         this.library = library;
+        this.readSummary = readSummary;
         this.reviewSignOut = reviewSignOut;
         this.signOut = signOut;
         this.t = page.t;
@@ -19,6 +20,9 @@ export default class AccountControls {
                 action('account.signOut', 'signOut', 'signOutHelp', button => this.confirmSignOut(button)),
                 ...(this.account ? [
                     action('preferences.resetAll', 'resetAll', 'resetAllHelp', button => this.confirmReset(button, 'all')),
+                ] : []),
+                ...(this.readSummary ? [
+                    action('account.summary', 'subscription', 'subscriptionHelp', button => this.openSummary(button)),
                 ] : []),
             ];
         }
@@ -37,6 +41,14 @@ export default class AccountControls {
 
     number(count) {
         return new Intl.NumberFormat(this.page.language).format(count);
+    }
+
+    openSummary(invoker) {
+        const { page, t } = this;
+        return page.openPicker({
+            invoker, title: t('subscription'), cancelLabel: t('done'), scrollDetailLabel: t('subscription'),
+            detail: () => subscriptionDetail(this.readSummary(), page.language),
+        });
     }
 
     confirmSignOut(invoker) {

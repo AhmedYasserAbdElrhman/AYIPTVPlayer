@@ -2,6 +2,22 @@ import { retentionDeadline } from '../../settings/index.js';
 
 const text = {
     'section.account': ['Account', 'الحساب'],
+    subscription: ['Subscription', 'الاشتراك'],
+    subscriptionHelp: ['Details from the latest account verification.', 'التفاصيل من آخر تحقق من الحساب.'],
+    'subscription.status': ['Status', 'الحالة'],
+    'subscription.expiry': ['Expiry', 'انتهاء الاشتراك'],
+    'subscription.activeConnections': ['Active connections', 'الاتصالات النشطة'],
+    'subscription.maxConnections': ['Maximum connections', 'الحد الأقصى للاتصالات'],
+    'subscription.formats': ['Declared formats', 'الصيغ المُعلنة'],
+    'subscription.observedAt': ['Last verified', 'آخر تحقق'],
+    'subscription.unavailable': ['Subscription details are unavailable.', 'تفاصيل الاشتراك غير متاحة.'],
+    'subscription.unknown': ['Unknown', 'غير معروف'],
+    'subscription.emptyFormats': ['None declared', 'لا توجد صيغ مُعلنة'],
+    'subscription.active': ['Active', 'نشط'],
+    'subscription.expired': ['Expired', 'منتهي'],
+    'subscription.disabled': ['Disabled', 'معطّل'],
+    'subscription.banned': ['Banned', 'محظور'],
+    'subscription.inactive': ['Inactive', 'غير نشط'],
     signOut: ['Sign out', 'تسجيل الخروج'],
     signOutHelp: ['Remove saved login details from this TV.', 'إزالة بيانات الدخول المحفوظة من هذا التلفزيون.'],
     signOutLegacy: ['Sign out and remove this account’s local app data from this TV?', 'هل تريد تسجيل الخروج وحذف بيانات هذا الحساب المحلية من التلفزيون؟'],
@@ -47,6 +63,30 @@ const text = {
     'settings.player.fastSeekSeconds.name': ['Large seek step', 'خطوة التقديم والترجيع الكبيرة'],
     'settings.locale.language.name': ['Language', 'اللغة'],
 };
+
+const formatLabels = { hls: 'HLS', ts: 'MPEG-TS', rtmp: 'RTMP' };
+
+export function subscriptionDetail(summary, language) {
+    const t = key => accountText('subscription.' + key, language);
+    if (!summary) return t('unavailable');
+    const number = new Intl.NumberFormat(language);
+    const date = new Intl.DateTimeFormat(language, {
+        year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        timeZoneName: 'short',
+    });
+    const format = (value, formatter) => value === null ? t('unknown') : formatter.format(value);
+    const formats = summary.formats === null ? t('unknown') : summary.formats
+        .map(value => formatLabels[value]).join(language.startsWith('ar') ? '، ' : ', ') || t('emptyFormats');
+    const rows = [
+        ['status', summary.status === null ? t('unknown') : t(summary.status)],
+        ['expiry', format(summary.expiresAt, date)],
+        ['activeConnections', format(summary.activeConnections, number)],
+        ['maxConnections', format(summary.maxConnections, number)],
+        ['formats', formats],
+        ['observedAt', format(summary.observedAt, date)],
+    ];
+    return rows.map(([field, value]) => t(field) + ' · ' + value).join('\n');
+}
 
 export function accountText(key, language = 'en') {
     return text[key]?.[language.startsWith('ar') ? 1 : 0];

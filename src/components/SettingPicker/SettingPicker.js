@@ -27,7 +27,8 @@ export default class SettingPicker {
     }
 
     /**
-     * items: [{ value, label }]. With no items, detail describes the action's scope and count.
+     * items: [{ value, label }]. detail can be a function read after the template loads.
+     * Omit confirm for a read-only dialog with one dismiss action.
      * preview is synchronous and reversible. An optional sample element sits beside the dialog.
      * confirm returns { ok } or an outcome with effectStatus.
      * cancelPreview and onClose are called during teardown. The invoker is restored after popstate.
@@ -49,7 +50,7 @@ export default class SettingPicker {
         const query = selector => this.root.querySelector(selector);
         query('#setting-picker-title').textContent = options.title;
         this.detail = query('#setting-picker-detail');
-        this.detail.textContent = options.detail || '';
+        this.detail.textContent = (typeof options.detail === 'function' ? options.detail() : options.detail) || '';
         if (options.scrollDetailLabel) {
             this.detail.classList.add('setting-picker__detail--scrollable');
             this.detail.setAttribute('role', 'region');
@@ -71,7 +72,7 @@ export default class SettingPicker {
         this.buttons = [...this.choices.map(choice => choice.button), this.cancel];
         if (options.scrollDetailLabel) this.buttons.unshift(this.detail);
         actions.append(this.cancel);
-        if (!options.actionChoices) {
+        if (!options.actionChoices && options.confirm) {
             this.buttons.push(this.keep);
             actions.append(this.keep);
         }
