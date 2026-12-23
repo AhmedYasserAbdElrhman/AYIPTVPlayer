@@ -3,6 +3,20 @@ function directoryChanged() {
     return Object.assign(new Error('Owner directory changed'), { code: 'account-directory-changed' });
 }
 
+function matchingValue({ host, port, useSSL }, username) {
+    const protocol = useSSL ? 'https' : 'http';
+    const url = new URL(protocol + '://' + host + ':' + port);
+    if (!username || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
+    return JSON.stringify([url.origin, username]);
+}
+
+export function matchesVerifiedLegacyAccount(connection, verifiedUsername, legacy) {
+    try {
+        return verifiedUsername === connection.credentials.username &&
+            matchingValue(connection.server, verifiedUsername) === matchingValue(legacy.server, legacy.username);
+    } catch { return false; }
+}
+
 const isOpaque = id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id);
 
 let configuredScope = null;
@@ -43,12 +57,8 @@ export class AccountScope {
 
     async resolve(connection, verifiedUsername, current) {
         try {
-            const { host, port, useSSL } = connection.server;
-            const { username } = connection.credentials;
-            const url = new URL(`${useSSL ? 'https' : 'http'}://${host}:${port}`);
-            if (verifiedUsername !== username || !username || url.username || url.password
-                || url.pathname !== '/' || url.search || url.hash) throw new Error();
-            const matchingValue = JSON.stringify([url.origin, username]);
+            if (verifiedUsername !== connection.credentials.username) throw new Error();
+            const match = matchingValue(connection.server, verifiedUsername);
 
             const raw = this.storage.getItem(DIRECTORY);
             const directory = raw === null ? { version: 1, owners: [] } : JSON.parse(raw);
@@ -64,7 +74,7 @@ export class AccountScope {
                 const decoded = JSON.parse(await this._unprotect(matchingReference));
                 if (typeof decoded.matchingValue !== 'string' ||
                     Object.keys(identity).some(key => identity[key] !== decoded.identity?.[key])) throw new Error();
-                if (decoded.matchingValue === matchingValue) {
+                if (decoded.matchingValue === match) {
                     if (found) throw new Error();
                     found = identity;
                 }
@@ -78,7 +88,7 @@ export class AccountScope {
                 if (!isOpaque(id) || idSet.has(id)) throw new Error();
                 idSet.add(id);
             }
-            const association = JSON.stringify({ identity, matchingValue });
+            const association = JSON.stringify({ identity, matchingValue: match });
             const matchingReference = await this._protect(association);
             if (typeof matchingReference !== 'string' || matchingReference === association || !current()) throw new Error();
             if (this.storage.getItem(DIRECTORY) !== raw) throw directoryChanged();

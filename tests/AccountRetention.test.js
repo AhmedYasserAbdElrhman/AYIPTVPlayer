@@ -123,10 +123,10 @@ async function application(t, { legacyPreferences } = {}) {
         ++decryptions;
         return JSON.stringify({ username: 'test-account', password: 'test-secret' });
     });
-    t.mock.method(client, 'execute', async () => {
+    t.mock.method(client, 'execute', async (_endpoint, { connection }) => {
         ++calls;
         if (verification) await verification;
-        return { user_info: { auth: Number(!reject), username: 'test-account' } };
+        return { user_info: { auth: Number(!reject), username: connection.credentials.username } };
     });
 
     function restart() {
@@ -145,7 +145,7 @@ async function application(t, { legacyPreferences } = {}) {
         pause: value => { verification = value; }, interceptEncryption: callback => { encrypt = callback; }, denyLogin: value => { reject = value; },
         calls: () => calls, decryptions: () => decryptions, currentKey: () => key, loseKey: () => { key = undefined; },
         start: () => new SplashPage().run(),
-        login: host => auth.login(host, '80', 'test-account', 'test-secret'),
+        login: (host, username = 'test-account') => auth.login(host, '80', username, 'test-secret'),
         style: () => scope.bridge.reader.getSnapshot().effective['appearance.highContrast'],
         setStyle: () => scope.bridge.writer.commit({
             scope: 'appearance', expectedRevision: scope.bridge.reader.getSnapshot().revisions.appearance,
@@ -533,4 +533,47 @@ test('an already pending purge retries after clock rollback without deleting ahe
     assert.deepEqual(f.purged.map(item => item.ownerId), [f.original.ownerId]);
     assert.deepEqual(f.records(), []);
     assert.equal(delay, undefined);
+});
+
+test('manual retry completes the verified legacy upgrade in the same process and a different claimant cannot consume it', async t => {
+    const f = await application(t, { legacyPreferences: (_binding, ui) => ({ highContrast: ui.highContrast }) });
+    const envelope = {
+        _version: 2, server: { host: 'provider-a.invalid', port: '80', useSSL: false },
+        credentials: 'untouched-legacy-ciphertext', ui: { highContrast: true },
+    };
+    const serialized = JSON.stringify(envelope);
+    f.map.set('iptv_settings', serialized);
+    const set = f.storage.setItem;
+    let deny = true;
+    f.storage.setItem = (key, value) => {
+        if (deny && key.startsWith('iptv_appearance.')) throw new Error('appearance write denied');
+        set(key, value);
+    };
+    assert.equal(await f.start(), null);
+    assert.equal(f.auth.isAuthenticated(), false);
+    assert.equal(f.Settings.validate().valid, false);
+    const originalDirectory = f.map.get('iptv_account_directory');
+    await assert.rejects(f.login('provider-a.invalid'), /cannot load account preferences/i);
+    assert.equal(f.map.get('iptv_settings'), serialized);
+    assert.equal(f.auth.isAuthenticated(), false);
+    deny = false;
+
+    for (const attempt of [
+        () => f.login('provider-b.invalid'),
+        () => f.login('provider-a.invalid', 'different-account'),
+    ]) {
+        await assert.rejects(attempt, /unresolved local account data/i);
+        assert.equal(f.map.get('iptv_settings'), serialized);
+        assert.equal(f.map.get('iptv_account_directory'), originalDirectory);
+        assert.equal(f.scope().bridge, null);
+    }
+
+    const calls = f.calls();
+    await f.login('PROVIDER-A.invalid');
+    assert.equal(f.calls(), calls + 1);
+    assert.equal(f.style(), true);
+    assert.deepEqual(JSON.parse(f.map.get('iptv_settings')).accountSession, f.scope().capture());
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    await f.login('provider-b.invalid');
+    assert.equal(f.style(), false);
 });

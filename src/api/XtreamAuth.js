@@ -8,7 +8,7 @@ import { Endpoint } from './router.js';
 import Settings from '../config/settings.js';
 import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
-import { accountScope, advanceAccountEpoch, captureAccountGuard } from '../services/AccountScope.js';
+import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
 import { clearLegacyAccountData, hasUnretiredLegacyAccountData } from '../services/AccountMigration.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
@@ -92,20 +92,30 @@ class XtreamAuth {
         let binding = null;
         let admission = null;
         let legacy = null;
+        let legacyContext = null;
         let durable = null;
         let bindLegacy = false;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
             && (!bindLegacy || scope.retention.canRestore(null))
+            && (!legacyContext || legacyContext.current())
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
         if (scope) {
             if (!persisted() || (restoring && !initialState)) throw new Error('Cannot verify saved account');
             const state = initialState;
+            const saved = state?.accountSession;
+            if (!restoring && state && !saved && scope.retention) {
+                if (!scope.retention.canRestore(null)) throw new Error('Unresolved local account data');
+                legacyContext = await SettingsStorage.readUnboundLegacyAccount();
+                ensureCurrent();
+                if (!persisted() || !matchesVerifiedLegacyAccount(connection, authResponse.userInfo.username, legacyContext)) {
+                    throw new Error('Unresolved local account data');
+                }
+            }
             const identity = await scope.resolve(connection, authResponse.userInfo.username, () => current() && persisted());
             ensureCurrent();
             if (scope.retention) scope.confirmsIdentity(identity);
-            const saved = state?.accountSession;
             if (restoring && saved && (saved.ownerId !== identity.ownerId || saved.styleId !== identity.styleId
                 || saved.sourceId !== identity.sourceId || !Number.isSafeInteger(saved.generation)
                 || saved.generation < 1)) throw new Error('Cannot verify saved account');
@@ -122,11 +132,10 @@ class XtreamAuth {
             admission = scope.admit(binding);
             captureAdmission(admission);
             requireEligible();
-            // Only verified restoration of the previous saved context can claim legacy data.
-            // Other paths resume existing owner journals but have no proof to start a migration.
-            const legacyVerified = restoring && !!state && !saved;
+            // Only a verified match to the previous saved context can claim legacy data.
+            const legacyVerified = (restoring && !!state && !saved) || !!legacyContext;
             bindLegacy = legacyVerified && !!scope.retention;
-            if (legacyVerified) legacy = scope.legacyPreferences?.(binding, Settings.ui);
+            if (legacyVerified) legacy = scope.legacyPreferences?.(binding, legacyContext ? legacyContext.ui : Settings.ui);
             await scope.migration.run({
                 session: binding, connection, current: mayPublish, legacyVerified,
             });
@@ -171,9 +180,12 @@ class XtreamAuth {
                 if (!initialized.ok || initialized.effectStatus !== 'applied') {
                     throw new Error('Cannot load account preferences');
                 }
-                const confirmed = Settings.bindVerifiedSession(binding);
-                bindLegacy = false;
-                publish(confirmed);
+                const publishLegacy = confirmed => {
+                    bindLegacy = false;
+                    publish(confirmed);
+                };
+                if (restoring) publishLegacy(Settings.bindVerifiedSession(binding));
+                else await Settings.commitConnection(connection, binding, mayPublish, publishLegacy);
             } catch (error) {
                 bridge.dispose();
                 if (current() && persisted()) Settings.forgetConnection();
