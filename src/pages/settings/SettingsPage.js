@@ -14,6 +14,27 @@ const TEXT = {
     done: ['Done', 'تم'],
     'section.appearance': ['Appearance', 'المظهر'],
     'section.typography': ['Text', 'النص'],
+    'section.player': ['Playback', 'التشغيل'],
+    'settings.player.controlsSeconds.name': ['Hide playback controls', 'إخفاء عناصر التحكم'],
+    'settings.player.controlsSeconds.help': ['Time to keep the controls visible while playing.', 'مدة ظهور عناصر التحكم أثناء التشغيل.'],
+    'settings.player.controlsSeconds.value.always': ['Always show', 'إظهار دائمًا'],
+    'settings.player.seekSeconds.name': ['Seek steps', 'خطوات التقديم والترجيع'],
+    'settings.player.seekSeconds.help': ['Choose the timeline and channel-button steps together. The large step is at least as long as the timeline step.', 'اختر خطوتَي شريط التقدم وزر القنوات معًا. الخطوة الكبيرة تساوي خطوة الشريط أو تزيد عنها.'],
+    'settings.player.fit.name': ['Video fit', 'ملاءمة الفيديو'],
+    'settings.player.fit.help': ['Contain preserves the whole image. Fill crops the edges. Stretch can distort the image.', 'الاحتواء يحافظ على الصورة كاملة. الملء يقتطع الحواف. التمديد قد يشوّه الصورة.'],
+    'settings.player.fit.value.contain': ['Contain', 'احتواء'],
+    'settings.player.fit.value.cover': ['Crop to fill', 'ملء مع اقتصاص'],
+    'settings.player.fit.value.fill': ['Stretch', 'تمديد'],
+    'settings.player.resume.name': ['Resume playback', 'استئناف التشغيل'],
+    'settings.player.resume.help': ['When opening a film or episode with saved progress.', 'عند فتح فيلم أو حلقة لها موضع محفوظ.'],
+    'settings.player.resume.value.ask': ['Ask', 'السؤال أولًا'],
+    'settings.player.resume.value.auto': ['Resume automatically', 'استئناف تلقائي'],
+    'settings.player.resume.value.start-over': ['Start over', 'البدء من جديد'],
+    'settings.player.resumePromptSeconds.name': ['Resume question timeout', 'مهلة سؤال الاستئناف'],
+    'settings.player.resumePromptSeconds.help': ['Until answered pauses playback while the question is open.', 'الخيار «حتى الإجابة» يوقف التشغيل مؤقتًا أثناء عرض السؤال.'],
+    'settings.player.resumePromptSeconds.value.until-answered': ['Until answered', 'حتى الإجابة'],
+    'playback.seconds': ['{value} s', '{value} ث'],
+    'playback.seekPair': ['Timeline {precise} · Large {large}', 'الشريط {precise} · الكبيرة {large}'],
     'settings.appearance.theme.name': ['Background', 'الخلفية'],
     'settings.appearance.theme.help': ['Choose the app background.', 'اختر خلفية التطبيق.'],
     'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
@@ -165,7 +186,11 @@ export default class SettingsPage {
     }
 
     _renderRows() {
-        const items = this.sections.find(section => section.id === this.section)?.items || [];
+        const available = this.sections.find(section => section.id === this.section)?.items || [];
+        const paired = available.find(item => item.id === 'player.fastSeekSeconds');
+        const items = available.filter(item =>
+            (item.id !== paired?.id || !available.some(choice => choice.id === paired.minimumFrom)) &&
+            (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask'));
         const remembered = this.rowMemory.get(this.section);
         const target = remembered?.id ?? (!remembered ? CONTRAST : undefined);
         const match = items.findIndex(item => item.id === target);
@@ -175,7 +200,8 @@ export default class SettingsPage {
             const value = this.snapshot.effective[item.id];
             const title = this.t(item.nameKey, item.id);
             const help = this.t(item.helpKey, '');
-            const button = this._button('', () => this._activate(item, button, title, help));
+            const partner = paired?.minimumFrom === item.id ? paired : null;
+            const button = this._button('', () => this._activate(item, button, title, help, partner));
             button.classList.add('settings-page__row');
             button.addEventListener('focus', () => {
                 this.rowIndex = index;
@@ -190,7 +216,7 @@ export default class SettingsPage {
             copy.append(label, description);
             const state = document.createElement('span');
             state.className = 'settings-page__value';
-            state.textContent = this._value(item, value);
+            state.textContent = partner ? this._seekLabel(value, this.snapshot.effective[partner.id]) : this._value(item, value);
             if (this.snapshot.pending?.includes(item.id)) {
                 state.textContent += ' · ' + this.t('next') + ' · ' + this._value(item, this.snapshot.saved[item.id] ?? item.defaultValue);
             }
@@ -213,7 +239,16 @@ export default class SettingsPage {
         return button;
     }
 
+    _seconds(value) {
+        return this.t('playback.seconds').replace('{value}', new Intl.NumberFormat(this.language).format(value));
+    }
+
+    _seekLabel(precise, large) {
+        return this.t('playback.seekPair').replace('{precise}', this._seconds(precise)).replace('{large}', this._seconds(large));
+    }
+
     _value(item, value) {
+        if (item.section === 'player' && typeof value === 'number') return this._seconds(value);
         return typeof value === 'boolean' ? this.t(value ? 'on' : 'off') :
             this.t('settings.' + item.id + '.value.' + value, String(value));
     }
@@ -282,7 +317,7 @@ export default class SettingsPage {
         return { scope: item.owner, expectedRevision: snapshot.revisions[item.owner], values: { [item.id]: value } };
     }
 
-    async _activate(item, button, title, help) {
+    async _activate(item, button, title, help, partner) {
         if (this.backRequested || this.busy || this.picker.root || this.picker.opening) return;
         const snapshot = this.reader.getSnapshot();
         if (!snapshot.ready) return;
@@ -293,6 +328,26 @@ export default class SettingsPage {
             this.busy = false;
             this.refresh();
             if (!result.ok) this.status.textContent = this.t(result.error === 'conflict' ? 'conflict' : 'saveFailed');
+            return;
+        }
+        if (partner) {
+            let base = snapshot;
+            const items = item.allowed.flatMap(precise => partner.allowed
+                .filter(large => large >= precise)
+                .map(large => ({ value: precise + '/' + large, label: this._seekLabel(precise, large) })));
+            await this.openPicker({
+                title, detail: help, invoker: button, items,
+                value: (snapshot.saved[item.id] ?? item.defaultValue) + '/' + (snapshot.saved[partner.id] ?? partner.defaultValue),
+                confirm: async value => {
+                    const [precise, large] = value.split('/').map(Number);
+                    const result = await this._commit({
+                        scope: item.owner, expectedRevision: base.revisions[item.owner],
+                        values: { [item.id]: precise, [partner.id]: large },
+                    });
+                    if (result.error === 'conflict') base = this.reader.getSnapshot();
+                    return result;
+                },
+            });
             return;
         }
         const saved = snapshot.saved[item.id];

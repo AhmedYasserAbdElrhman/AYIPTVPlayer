@@ -302,3 +302,43 @@
     font-size: calc(48px * var(--text-scale, 1));
     line-height: 1;
 }
+
+.vplayer__info-btn,
+.vplayer__stream-close {
+    min-height: 48px;
+    padding: 0 18px;
+    border: 2px solid #fff6;
+    border-radius: 8px;
+    color: #fff;
+    background: #16161f;
+    font-size: calc(20px * var(--text-scale, 1));
+}
+
+.vplayer__info-btn:focus,
+.vplayer__stream-close:focus {
+    outline: var(--focus-width, 3px) solid var(--player-focus, #fff);
+    outline-offset: 3px;
+}
+
+.vplayer__stream-info:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    background: #0008;
+}
+
+.vplayer__stream-card {
+    max-width: 85%;
+    padding: 28px 36px;
+    border-radius: 12px;
+    color: #fff;
+    background: #16161f;
+    font-size: calc(22px * var(--text-scale, 1));
+}
+
+.vplayer__stream-values {
+    white-space: pre-line;
+    line-height: 1.5;
+}

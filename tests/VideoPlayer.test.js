@@ -176,3 +176,26 @@ test('webOS retries an HTTP live HLS source error without seeking into a previou
     assert.equal(loads.length, 2);
     assert.match(player._els.errorText.textContent, /OK to retry/);
 });
+
+test('scoped video with unknown duration stays VOD and defers seeking until playable', t => {
+    const { player, video } = setup(t);
+    player._reader = {};
+    video.duration = NaN;
+    video.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(player._isLive, false);
+    assert.equal(player.seekTo(600), false);
+    const notify = t.mock.fn();
+    const unsubscribe = player.onSeekReady(notify);
+    video.dispatchEvent(new Event('canplay'));
+    assert.equal(notify.mock.callCount(), 0);
+    video.duration = 2360;
+    video.seekable = { length: 1, start: () => 100, end: () => 200 };
+    video.dispatchEvent(new Event('progress'));
+    assert.equal(notify.mock.callCount(), 1);
+    assert.equal(player.seekTo(600, { exact: true }), false);
+    assert.equal(player.seekTo(600), true);
+    assert.equal(video.currentTime, 200);
+    unsubscribe();
+    video.dispatchEvent(new Event('canplay'));
+    assert.equal(notify.mock.callCount(), 1);
+});

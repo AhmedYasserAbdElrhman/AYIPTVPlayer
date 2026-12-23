@@ -1,5 +1,5 @@
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
-import { captureAccountGuard } from '../../services/AccountScope.js';
+import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 /**
  * MediaDetailsPage — shared detail page for Movies & Series.
  *
@@ -570,7 +570,7 @@ class MediaDetailsPage {
 
         if (!entry) {
             const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
-            if (latest) {
+            if (latest && (!accountScope() || PlaybackProgressService.get(latest.key))) {
                 // Key format: episode:{seriesId}:{season}:{contentId}
                 const parts = latest.key.split(':');
                 const season = parts[2];

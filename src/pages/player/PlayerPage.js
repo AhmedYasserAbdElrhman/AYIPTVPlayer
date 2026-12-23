@@ -7,6 +7,7 @@ import WatchHistoryService from '../../services/WatchHistoryService.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
 import ResumeAlert from '../../components/ResumeAlert/ResumeAlert.js';
+import { playbackPolicy, resumePosition } from '../../services/PlaybackPolicy.js';
 
 /**
  * PlayerPage — standalone fullscreen player page.
@@ -40,12 +41,15 @@ const PROGRESS_INTERVAL = 10_000; // save progress every 10s
 class PlayerPage {
     static PAGE_ID = 'player';
 
-    constructor() {
+    constructor({ reader, navigation } = {}) {
+        this._reader = reader;
+        this._navigation = navigation;
         this._container = null;
         this._accountCurrent = captureAccountGuard();
-        this._resumeAlert = new ResumeAlert();
+        this._resumeAlert = new ResumeAlert(navigation);
         this._player = new VideoPlayer({
-            onRemoteAction: action => this._resumeAlert.handleAction(action),
+            reader, navigation,
+            onRemoteAction: (action, event) => this._resumeAlert.handleAction(action, event),
         });
         this._isDestroyed = false;
         this._resumeLive = false;
@@ -54,6 +58,13 @@ class PlayerPage {
         this._backHandler = () => this._goBack();
         this._channelUpHandler = () => this._prevEpisode();
         this._channelDownHandler = () => this._nextEpisode();
+        this._interruptionHandler = () => {
+            if (this._resumeAlert.isOpen()) this._cancelResume();
+        };
+        this._terminalHandler = () => {
+            this._cancelResume();
+            this._player.closeStreamInformation();
+        };
 
         // Episode navigation state
         this._episodes = null;
@@ -98,22 +109,9 @@ class PlayerPage {
             this._seriesThumbnail = streamInfo.thumbnail || '';
         }
 
-        // Record in watch history
-        this._recordHistory(streamInfo);
-        if (!streamInfo?.startPaused) this._showResumeAlertIfNeeded();
-
         if (streamInfo) {
             this._resumeLive = streamInfo.contentType === 'live' && document.hidden;
-            this._player.load({
-                url: streamInfo.url,
-                title: streamInfo.title || '',
-                subtitle: streamInfo.subtitle || '',
-                mode: 'fullscreen',
-                live: streamInfo.contentType === 'live',
-                episodes: !!streamInfo?.episodes?.length,
-                startPaused: streamInfo.startPaused,
-                startTime: streamInfo.startTime,
-            });
+            this._preparePlayback(streamInfo, !!streamInfo.episodes?.length, true);
         }
 
         if (streamInfo?.contentType === 'episode' && !this._episodes) {
@@ -124,19 +122,27 @@ class PlayerPage {
         root.addEventListener('player:back', this._backHandler);
         root.addEventListener('player:channel-up', this._channelUpHandler);
         root.addEventListener('player:channel-down', this._channelDownHandler);
+        if (this._reader) {
+            root.addEventListener('player:error', this._terminalHandler);
+            root.addEventListener('player:ended', this._terminalHandler);
+            root.addEventListener('player:interrupted', this._interruptionHandler);
+        }
 
         this._startProgressTracking();
     }
 
     destroy() {
         this._isDestroyed = true;
-        this._resumeAlert.dismiss();
+        this._cancelResume(true);
         this._stopProgressTracking();
 
         if (this._rootEl) {
             this._rootEl.removeEventListener('player:back', this._backHandler);
             this._rootEl.removeEventListener('player:channel-up', this._channelUpHandler);
             this._rootEl.removeEventListener('player:channel-down', this._channelDownHandler);
+            this._rootEl.removeEventListener('player:error', this._terminalHandler);
+            this._rootEl.removeEventListener('player:ended', this._terminalHandler);
+            this._rootEl.removeEventListener('player:interrupted', this._interruptionHandler);
             this._rootEl = null;
         }
         this._player.destroy();
@@ -146,16 +152,13 @@ class PlayerPage {
     }
 
     onHistoryBack() {
-        return this._resumeAlert.dismiss();
+        return !this._navigation && this._resumeAlert.dismiss();
     }
 
     onBackground() {
         if (this._isDestroyed) return;
-        if (this._pendingPrompt) {
-            this._rootEl.removeEventListener('canplay', this._pendingPrompt, { capture: true });
-            this._pendingPrompt = null;
-        }
-        this._resumeAlert.dismiss();
+        this._cancelResume();
+        this._player.closeStreamInformation();
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
         this._saveCurrentProgress(true);
     }
@@ -171,6 +174,16 @@ class PlayerPage {
     }
 
     isAccountCurrent() { return !this._isDestroyed && this._accountCurrent(); }
+
+    getDetailsFocus(previous) {
+        const entry = this._historyEntry;
+        if (!this._reader || entry?.contentType !== 'episode') return previous;
+        return {
+            season: String(entry.season),
+            episodeId: String(entry.contentId),
+            scrollTop: String(previous?.episodeId) === String(entry.contentId) ? previous.scrollTop : 0,
+        };
+    }
 
     getRecoveryState() {
         const entry = this._historyEntry;
@@ -203,6 +216,71 @@ class PlayerPage {
     }
 
     // ─── Resume Alert ─────────────────────────────────────────
+
+    _preparePlayback(info, episodes, initial = false) {
+        this._cancelResume();
+        this._recordHistory(info);
+        if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
+        this._player.load({
+            url: info.url,
+            title: info.title || '',
+            subtitle: info.subtitle || '',
+            mode: 'fullscreen',
+            live: info.contentType === 'live',
+            episodes,
+            startPaused: info.startPaused,
+            startTime: info.startTime,
+            observedTransport: info.observedTransport,
+        });
+        if (this._reader && !info.startPaused && ['movie', 'episode'].includes(info.contentType)) {
+            this._prepareResume();
+        }
+    }
+
+    _cancelResume(destroy = false) {
+        this._resumeAttempt = null;
+        this._releaseSeekReady?.();
+        this._releaseSeekReady = null;
+        if (this._pendingPrompt) {
+            this._rootEl?.removeEventListener('canplay', this._pendingPrompt, { capture: true });
+            this._pendingPrompt = null;
+        }
+        if (destroy) this._resumeAlert.destroy();
+        else this._resumeAlert.dismiss();
+        if (this._reader) this._player.holdControls(false);
+    }
+
+    _prepareResume() {
+        if (!this._progressKey || document.hidden) return;
+        const snapshot = this._reader.getSnapshot();
+        if (!snapshot?.ready) return;
+        const policy = playbackPolicy(snapshot.effective);
+        if (policy.resume === 'start-over') return;
+        const progress = PlaybackProgressService.get(this._progressKey);
+        if (resumePosition(progress) === null) return;
+        const attempt = this._resumeAttempt = {};
+        const current = () => this.isAccountCurrent() && this._resumeAttempt === attempt && !document.hidden;
+        this._releaseSeekReady = this._player.onSeekReady(async (duration, ranges) => {
+            if (!current()) return;
+            const position = resumePosition(progress, duration, ranges);
+            if (position === null) return;
+            if (policy.resume === 'auto' && !this._player.seekTo(position, { exact: true })) return;
+            this._releaseSeekReady();
+            this._releaseSeekReady = null;
+            if (policy.resume === 'auto') return;
+
+            const resumePlaying = policy.prompt === 'until-answered' && this._player.isPlaying();
+            if (policy.prompt === 'until-answered') this._player.pause();
+            this._player.holdControls(true);
+            const resume = await this._resumeAlert.show(this._rootEl, position, policy.prompt);
+            if (!current()) return;
+            this._resumeAttempt = null;
+            if (resume) this._player.seekTo(position, { exact: true });
+            this._player.holdControls(false);
+            if (resumePlaying) this._player.resume();
+            this._player.showControls();
+        });
+    }
 
     _showResumeAlertIfNeeded() {
         const key = this._progressKey;
@@ -295,16 +373,7 @@ class PlayerPage {
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
         const epTitle = episode.title || episode.name || 'Episode ' + (episode.episode_num || '');
 
-        this._player.load({
-            url,
-            title: this._seriesName,
-            subtitle: 'S' + this._season + ' · ' + epTitle,
-            mode: 'fullscreen',
-            episodes: true,
-        });
-
-        // Update history for the new episode
-        this._recordHistory({
+        this._preparePlayback({
             url,
             title: this._seriesName,
             subtitle: 'S' + this._season + ' · ' + epTitle,
@@ -315,7 +384,7 @@ class PlayerPage {
             season: this._season,
             episodeIdx: this._episodeIdx,
             thumbnail: this._seriesThumbnail,
-        });
+        }, true);
 
         this._startProgressTracking();
     }

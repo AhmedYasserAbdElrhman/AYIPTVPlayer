@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import SettingsPage from '../src/pages/settings/SettingsPage.js';
 import { PAGES } from '../src/config/AppConstants.js';
+import { createCatalog } from '../src/settings/domain/definitions.js';
 
 import SettingPicker from '../src/components/SettingPicker/SettingPicker.js';
 import TemplateEngine from '../src/utils/templateEngine.js';
@@ -488,4 +489,35 @@ test('a previously saved unavailable background starts the picker on the effecti
     assert.deepEqual(page.picker.choices.map(choice => choice.value), ['dark', 'black']);
     page.destroy();
     bridge.dispose();
+});
+
+test('playback shows one seek-pair picker and commits both allowed values under one revision', async t => {
+    const f = fixture(t);
+    const items = createCatalog().definitions.filter(definition => definition.section === 'player');
+    const effective = Object.fromEntries(items.map(item => [item.id, item.defaultValue]));
+    const snapshot = { ready: true, effective, saved: {}, revisions: { account: 7 } };
+    const reader = {
+        listSections: () => [{ id: 'player', items }],
+        getSnapshot: () => snapshot,
+        subscribe: () => () => {},
+    };
+    const commit = t.mock.fn(async () => ({ ok: true }));
+    const page = new SettingsPage({ reader, writer: { commit } });
+    WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+    await page.mount(f.element());
+    assert.equal(page.rowButtons.length, 5);
+    page.rowButtons[1].click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!page.picker.choices.some(choice => choice.value === '30/15'));
+    page.picker.choices.find(choice => choice.value === '30/60').button.click();
+    page.picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(commit.mock.calls.map(call => call.arguments[0]), [{
+        scope: 'account', expectedRevision: 7, values: { 'player.seekSeconds': 30, 'player.fastSeekSeconds': 60 },
+    }]);
+    f.pop();
+    snapshot.effective['player.resume'] = 'auto';
+    page.refresh();
+    assert.equal(page.rowButtons.length, 4);
+    page.destroy();
 });

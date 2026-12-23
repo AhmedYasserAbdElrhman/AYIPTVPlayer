@@ -30,6 +30,9 @@ function defaults() {
         choice('player.controlsSeconds', 'account', 1, 4, [2, 4, 6, 10, 'always'], 'controls'),
         choice('player.seekSeconds', 'account', 2, 10, [5, 10, 15, 30], 'timeline'),
         choice('player.fastSeekSeconds', 'account', 3, 30, [15, 30, 60, 120], 'timeline', 'player.seekSeconds'),
+        choice('player.fit', 'account', 4, 'contain', ['contain', 'cover', 'fill'], 'video-fit'),
+        choice('player.resume', 'account', 5, 'ask', ['ask', 'auto', 'start-over'], 'resume'),
+        choice('player.resumePromptSeconds', 'account', 6, 8, [8, 15, 30, 'until-answered'], 'resume'),
     ];
     return [...appearance, ...locale, ...player];
 }

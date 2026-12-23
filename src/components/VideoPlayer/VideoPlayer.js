@@ -20,11 +20,9 @@
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
+import { playbackPolicy, seekTarget, streamInformation } from '../../services/PlaybackPolicy.js';
 
 // ─── Constants ───────────────────────────────────────────────
-const OVERLAY_TIMEOUT = 4000;
-const SEEK_STEP = 10;   // seconds
-const SEEK_FAST_STEP = 30;   // seconds (long-press style)
 const MAX_RETRIES = 5;
 const WEBOS_RETRIES = 2;
 const RETRY_DELAY = 2000; // ms between retries
@@ -35,7 +33,11 @@ const CONNECT_TIMEOUT = 25000;
 const STARTUP_STALL_TIMEOUT = 12000;
 
 class VideoPlayer {
-    constructor({ onRemoteAction } = {}) {
+    constructor({ onRemoteAction, reader, navigation } = {}) {
+        this._reader = reader;
+        this._navigation = navigation;
+        this._policy = playbackPolicy();
+        this._infoRetries = 0;
         this._container = null;
         this._els = {};
         this._keyHandler = this._onKeyDown.bind(this);
@@ -83,7 +85,10 @@ class VideoPlayer {
             clearTimeout(this._loadingTimer);
             this._loadingTimer = setTimeout(() => this._showLoading(true), LOADING_DEBOUNCE);
         };
-        this._onCanPlay = () => this._showLoading(false);
+        this._onCanPlay = () => {
+            this._showLoading(false);
+            if (this._reader) this._restorePosition();
+        };
         this._onPlaying = () => {
             if (!this.isActive() || this._paused || this._retryOnOK) {
                 this._els.video.pause();
@@ -123,11 +128,27 @@ class VideoPlayer {
         this._bindVideoEvents();
         this._bindControls();
         this._isMounted = true;
+        this._syncPreferences();
+        this._unsubscribePreferences = this._reader?.subscribe(() => this._syncPreferences());
+    }
+
+    _syncPreferences() {
+        if (!this._reader) return;
+        const snapshot = this._reader.getSnapshot();
+        const previous = this._policy;
+        this._policy = playbackPolicy(snapshot?.ready ? snapshot.effective : undefined);
+        const video = this._els.video;
+        if (previous.fit !== this._policy.fit || !video.style.objectFit) video.style.objectFit = this._policy.fit;
+        if (previous.controls !== this._policy.controls &&
+            this._els.overlay.classList.contains('vplayer__overlay--visible')) this._showOverlay();
     }
 
     destroy() {
         if (!this._isMounted) return;
 
+        this._unsubscribePreferences?.();
+        if (this._information) this._information.afterClose = null;
+        this._disposeInformation();
         this._removeKeyHandler();
         this._unbindVideoEvents();
         this._stopProgressLoop();
@@ -154,13 +175,18 @@ class VideoPlayer {
     /**
      * Load and play a stream.
      * @param {{ url: string, title?: string, subtitle?: string, mode?: 'mini'|'fullscreen',
-     * live?: boolean, episodes?: boolean, startPaused?: boolean, startTime?: number }} info
+     * live?: boolean, episodes?: boolean, startPaused?: boolean, startTime?: number,
+     * observedTransport?: 'hls'|'ts' }} info
+     * Only a source adapter with verified transport evidence should set observedTransport.
      */
     load(info) {
         if (!this._isMounted) return;
 
+        this.closeStreamInformation();
         this._currentInfo = info;
         this._retryCount = 0;
+        this._infoRetries = 0;
+        if (this._reader) this._syncPlayState(false);
         this._paused = !!info.startPaused || document.hidden === true;
         this._savedTime = Number.isFinite(info.startTime) ? info.startTime : 0;
         this._cancelRetry();
@@ -216,7 +242,7 @@ class VideoPlayer {
         if (!this._paused && !video.paused && !video.error) return;
         this._paused = false;
         // Reconnect live streams at the live edge instead of replaying stale buffers.
-        if (this._isLive || video.error) this._retrySource();
+        if (this._isLive || video.error) this._retrySource(!!video.error);
         else this._playVideo();
     }
 
@@ -225,8 +251,10 @@ class VideoPlayer {
      */
     stop() {
         if (!this._isMounted) return;
+        this.closeStreamInformation();
         this._cancelStartup();
         this._cancelRetry();
+        clearTimeout(this._overlayTimer);
         const video = this._els.video;
         video.pause();
         video.removeAttribute('src');
@@ -254,6 +282,11 @@ class VideoPlayer {
         this._isFullscreen = false;
         this._els.root.classList.add('vplayer--mini');
         this._els.root.classList.remove('vplayer--fullscreen');
+        if (this._reader) {
+            clearTimeout(this._overlayTimer);
+            this._overlayTimer = null;
+            this._stopProgressLoop();
+        }
         this._setVisible(true);
         this._removeKeyHandler(); // parent page handles keys in mini mode
         this._dispatchEvent('player:mini');
@@ -324,6 +357,11 @@ class VideoPlayer {
             loading: root.querySelector('.vplayer__loading'),
             errorWrap: root.querySelector('.vplayer__error'),
             errorText: root.querySelector('.vplayer__error-text'),
+            infoButton: root.querySelector('.vplayer__info-btn'),
+            infoPanel: root.querySelector('.vplayer__stream-info'),
+            infoTitle: root.querySelector('.vplayer__stream-title'),
+            infoValues: root.querySelector('.vplayer__stream-values'),
+            infoClose: root.querySelector('.vplayer__stream-close'),
         };
         // Set initial play icon text
         const icon = this._els.playBtn?.querySelector('.vplayer__play-icon');
@@ -347,7 +385,14 @@ class VideoPlayer {
     }
 
     _bindControls() {
-        const { root, playBtn, prevBtn, nextBtn, progressTrack } = this._els;
+        const { root, playBtn, prevBtn, nextBtn, progressTrack, infoButton, infoClose } = this._els;
+        if (infoButton && this._reader) {
+            infoButton.hidden = false;
+            infoButton.textContent = this._infoText('Info', 'المعلومات');
+            infoButton.setAttribute('aria-label', this._infoText('Stream information', 'معلومات البث'));
+            infoButton.addEventListener('click', () => this.openStreamInformation());
+            infoClose.addEventListener('click', () => this.closeStreamInformation(undefined, true));
+        }
         root.addEventListener('mousemove', () => {
             if (this._isFullscreen) this._showOverlay();
         });
@@ -356,6 +401,7 @@ class VideoPlayer {
         });
         for (const button of [prevBtn, playBtn, nextBtn]) {
             button.addEventListener('click', () => {
+                if (this._selectionActive || this._information) return;
                 this._focusRow = 1;
                 this._focusCol = this._getControlButtons().indexOf(button);
                 this._updateFocus();
@@ -364,7 +410,7 @@ class VideoPlayer {
         }
         progressTrack.addEventListener('click', e => {
             const { left, width } = progressTrack.getBoundingClientRect();
-            if (!width || this._isLive) return;
+            if (!width || this._isLive || this._selectionActive || this._information) return;
             this._focusRow = 0;
             this._updateFocus();
             this.seekTo((e.clientX - left) / width * this.getDuration());
@@ -390,6 +436,7 @@ class VideoPlayer {
     _loadSource(url) {
         const video = this._els.video;
         this._progressStart = 0;
+        this._pendingRestoreTime = this._savedTime;
         this._retryOnOK = false;
         this._cancelStartup();
         clearTimeout(this._loadingTimer);
@@ -413,6 +460,7 @@ class VideoPlayer {
             this._retryOnOK = true;
             this._els.errorText.textContent = 'Playback failed. Press OK to retry.';
             this._els.errorWrap.classList.add('vplayer__error--active');
+            if (this._reader) this._afterInformationCloses(() => this._dispatchEvent('player:error', { retryable: true }));
         });
     }
 
@@ -470,7 +518,13 @@ class VideoPlayer {
         if (e.repeat && (action === RemoteActions.OK || action === RemoteActions.BACK)) return;
 
         // Use a single document listener so remote OK/Back cannot act on both layers.
-        if (this._onRemoteAction?.(action)) return;
+        if (this._onRemoteAction?.(action, e)) return;
+        if (this._information) {
+            if (action === RemoteActions.BACK || action === RemoteActions.OK) {
+                this.closeStreamInformation(action === RemoteActions.BACK ? e : undefined, true);
+            }
+            return;
+        }
 
         if (action === RemoteActions.BACK) {
             this._dispatchEvent('player:back');
@@ -483,7 +537,8 @@ class VideoPlayer {
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
         if (!overlayVisible) {
             this.showControls();
-            return;
+            if (!this._reader || this._isLive ||
+                ![RemoteActions.CHANNEL_UP, RemoteActions.CHANNEL_DOWN].includes(action)) return;
         }
 
         // ── OK: activate focused item ──
@@ -497,7 +552,7 @@ class VideoPlayer {
         if (action === RemoteActions.LEFT) {
             if (this._focusRow === 0) {
                 // On progress bar → seek backward
-                this._seek(-SEEK_STEP);
+                this._seek(-this._policy.seek);
             } else {
                 // On controls row → navigate between buttons
                 this._moveFocusCol(-1);
@@ -509,7 +564,7 @@ class VideoPlayer {
         if (action === RemoteActions.RIGHT) {
             if (this._focusRow === 0) {
                 // On progress bar → seek forward
-                this._seek(SEEK_STEP);
+                this._seek(this._policy.seek);
             } else {
                 // On controls row → navigate between buttons
                 this._moveFocusCol(1);
@@ -548,7 +603,7 @@ class VideoPlayer {
             if (this._isLive) {
                 this._dispatchEvent('player:channel-up');
             } else {
-                this._seek(SEEK_FAST_STEP);
+                this._seek(this._policy.fastSeek);
             }
             this._showOverlay();
             return;
@@ -558,7 +613,7 @@ class VideoPlayer {
             if (this._isLive) {
                 this._dispatchEvent('player:channel-down');
             } else {
-                this._seek(-SEEK_FAST_STEP);
+                this._seek(-this._policy.fastSeek);
             }
             this._showOverlay();
             return;
@@ -573,10 +628,9 @@ class VideoPlayer {
     }
 
     _getControlButtons() {
-        if (this._hasNavButtons()) {
-            return [this._els.prevBtn, this._els.playBtn, this._els.nextBtn];
-        }
-        return [this._els.playBtn];
+        const buttons = this._hasNavButtons() ? [this._els.prevBtn, this._els.playBtn, this._els.nextBtn] : [this._els.playBtn];
+        if (this._reader && this._els.infoButton) buttons.push(this._els.infoButton);
+        return buttons;
     }
 
     _moveFocusCol(dir) {
@@ -615,6 +669,8 @@ class VideoPlayer {
             this._dispatchEvent('player:channel-up');
         } else if (btn === this._els.nextBtn) {
             this._dispatchEvent('player:channel-down');
+        } else if (btn === this._els.infoButton) {
+            this.openStreamInformation();
         }
     }
 
@@ -629,17 +685,51 @@ class VideoPlayer {
         this.seekTo(this._els.video.currentTime + seconds);
     }
 
-    seekTo(seconds) {
+    seekTo(seconds, { exact = false } = {}) {
         const video = this._els.video;
-        if (!video || this._isLive || this._retryTimer !== null || !Number.isFinite(seconds)) return;
-        if (!video.duration || !Number.isFinite(video.duration)) return;
-
+        if (!video || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
+        const target = seekTarget(seconds, video.duration, this._reader ? video.seekable : undefined);
+        if (target === null || (exact && target !== seconds)) return false;
+        try {
+            video.currentTime = target;
+        } catch {
+            return false;
+        }
         // Keep the target for a normal retry if the decoder loses its position on error.
-        this._savedTime = Math.max(0, Math.min(video.duration, seconds));
-        this._progressStart = this._savedTime;
-        video.currentTime = this._savedTime;
+        this._savedTime = target;
+        this._pendingRestoreTime = 0;
+        this._progressStart = target;
         if (this._startupTimer !== null) this._watchStartup(CONNECT_TIMEOUT);
         if (!this._isPlaying) this._updateProgress();
+        return true;
+    }
+
+    /** The caller disposes the readiness observer for this media load. */
+    onSeekReady(callback) {
+        const video = this._els.video;
+        const currentInfo = this._currentInfo;
+        const notify = () => {
+            if (!this.isActive() || this._currentInfo !== currentInfo || this._isLive ||
+                video.error || video.seeking || !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
+                (video.currentSrc && video.currentSrc !== video.src)) return;
+            callback(video.duration, video.seekable);
+        };
+        const events = ['canplay', 'progress', 'durationchange'];
+        events.forEach(event => video.addEventListener(event, notify));
+        return () => events.forEach(event => video.removeEventListener(event, notify));
+    }
+
+    isPlaying() {
+        return this.isActive() && !this._paused && !this._els.video.paused && !this._els.video.ended;
+    }
+
+    holdControls(held) {
+        this._selectionActive = held;
+        if (this.isActive()) this._showOverlay();
+    }
+
+    _restorePosition() {
+        if (this._pendingRestoreTime > 0) this.seekTo(this._pendingRestoreTime);
     }
 
     _syncPlayState(playing) {
@@ -658,6 +748,7 @@ class VideoPlayer {
         } else {
             clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
+            if (this._reader && this._isFullscreen) this._showOverlay();
         }
     }
 
@@ -665,7 +756,7 @@ class VideoPlayer {
         this._cancelStartup();
         this._syncPlayState(false);
         this._showOverlay();
-        this._dispatchEvent('player:ended');
+        this._afterInformationCloses(() => this._dispatchEvent('player:ended'));
     }
 
     _isWebOSHttp() {
@@ -686,9 +777,10 @@ class VideoPlayer {
         this._retryTimer = null;
     }
 
-    _retrySource() {
+    _retrySource(count = true) {
         this._retryTimer = null;
         if (!this._isMounted || !this._currentInfo || this._paused || this._accountCurrent?.() === false) return;
+        if (count) this._infoRetries++;
         this._els.errorWrap.classList.remove('vplayer__error--active');
         this._loadSource(this._currentInfo.url);
     }
@@ -715,6 +807,7 @@ class VideoPlayer {
         if (this._paused) {
             this._els.errorText.textContent = 'Playback paused. Press OK to retry.';
             this._els.errorWrap.classList.add('vplayer__error--active');
+            if (this._reader) this._dispatchEvent('player:interrupted');
             return;
         }
         if (this._retryCount < retryLimit) {
@@ -725,6 +818,7 @@ class VideoPlayer {
             this._els.errorWrap.classList.add('vplayer__error--active');
 
             this._retryTimer = setTimeout(() => this._retrySource(), RETRY_DELAY);
+            if (this._reader) this._dispatchEvent('player:interrupted');
             return;
         }
 
@@ -734,7 +828,8 @@ class VideoPlayer {
         if (retryLimit) msg += '. Press OK to retry.';
         this._els.errorText.textContent = msg;
         this._els.errorWrap.classList.add('vplayer__error--active');
-        this._dispatchEvent('player:error', { code, message: msg, retryable: this._retryOnOK });
+        this._afterInformationCloses(() =>
+            this._dispatchEvent('player:error', { code, message: msg, retryable: this._retryOnOK }));
     }
 
     // ─── Progress Loop (rAF for smooth bar, minimal DOM) ────
@@ -780,8 +875,9 @@ class VideoPlayer {
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');
             this._els.timeTotal.textContent = this._formatTime(v.duration);
-            if (this._savedTime > 0) this.seekTo(this._savedTime);
-        } else {
+            if (this._reader) this._restorePosition();
+            else if (this._savedTime > 0) this.seekTo(this._savedTime);
+        } else if (this._isLive || !this._reader) {
             // Live stream — hide progress/time, show LIVE badge
             this._isLive = true;
             this._els.root.classList.add('vplayer--live');
@@ -791,16 +887,108 @@ class VideoPlayer {
     // ─── Overlay ─────────────────────────────────────────────
 
     _showOverlay() {
+        if (this._reader && !this._isFullscreen) return;
         this._els.overlay.classList.add('vplayer__overlay--visible');
         if (this._isPlaying && this._rafId === null) this._startProgressLoop();
         clearTimeout(this._overlayTimer);
 
-        if (this._isPlaying) {
+        this._overlayTimer = null;
+        if (this._isPlaying && this._policy.controls !== 'always' && !this._selectionActive &&
+            !this._information && !this._retryOnOK && !this._els.video.error && this._retryTimer === null) {
             this._overlayTimer = setTimeout(() => {
+                this._overlayTimer = null;
                 this._els.overlay.classList.remove('vplayer__overlay--visible');
                 this._stopProgressLoop();
-            }, OVERLAY_TIMEOUT);
+            }, this._policy.controls * 1000);
         }
+    }
+
+    /** Quick Settings can invoke this action after its own layer closes. */
+    openStreamInformation() {
+        if (!this._reader?.getSnapshot()?.ready || !this.isActive() || !this._isFullscreen ||
+            this._accountCurrent?.() === false || this._selectionActive || this._information ||
+            this._retryOnOK || this._els.video.error) return false;
+        const { infoPanel, infoClose, infoTitle } = this._els;
+        if (!infoPanel) return false;
+        const state = this._information = { invoker: document.activeElement };
+        state.unregister = this._navigation?.pushLayer(() => this._disposeInformation(state.restoreFocus ?? true));
+        infoTitle.textContent = this._infoText('Stream information', 'معلومات البث');
+        infoClose.textContent = this._infoText('Close', 'إغلاق');
+        infoPanel.hidden = false;
+        this._sampleInformation();
+        state.timer = setInterval(() => this._sampleInformation(), 1000);
+        infoClose.focus();
+        this._showOverlay();
+        return true;
+    }
+
+    closeStreamInformation(event, restoreFocus = false) {
+        const state = this._information;
+        if (!state || state.closing) return false;
+        state.closing = true;
+        state.restoreFocus = restoreFocus;
+        clearInterval(state.timer);
+        this._els.infoPanel.hidden = true;
+        if (state.unregister) this._navigation.requestBack(event);
+        else this._disposeInformation(restoreFocus);
+        return true;
+    }
+
+    _afterInformationCloses(complete) {
+        const state = this._information;
+        if (!state) {
+            complete();
+            return;
+        }
+        const info = this._currentInfo;
+        state.afterClose = () => {
+            if (this._currentInfo === info && this.isActive()) complete();
+        };
+        this.closeStreamInformation();
+    }
+
+    _disposeInformation(restoreFocus = false) {
+        const state = this._information;
+        if (!state) return;
+        clearInterval(state.timer);
+        state.unregister?.();
+        this._information = null;
+        this._els.infoPanel.hidden = true;
+        this._els.infoValues.textContent = '';
+        if (restoreFocus && this.isActive()) {
+            const col = this._getControlButtons().indexOf(state.invoker);
+            if (col >= 0) {
+                this._focusRow = 1;
+                this._focusCol = col;
+                this._updateFocus();
+            } else this.showControls();
+        }
+        if (this.isActive()) this._showOverlay();
+        state.afterClose?.();
+    }
+
+    _infoText(english, arabic) {
+        return document.documentElement?.lang?.startsWith('ar') ? arabic : english;
+    }
+
+    getStreamInformation() {
+        if (!this.isActive() || this._accountCurrent?.() === false) return null;
+        return streamInformation(this._els.video, this._currentInfo.observedTransport, this._infoRetries);
+    }
+
+    _sampleInformation() {
+        const sample = this.getStreamInformation();
+        if (!sample) {
+            this.closeStreamInformation();
+            return;
+        }
+        const rows = [];
+        if (sample.transport) rows.push(this._infoText('Transport', 'النقل') + ' · ' + sample.transport.toUpperCase());
+        if (sample.width) rows.push(this._infoText('Dimensions', 'الأبعاد') + ' · ' + sample.width + ' × ' + sample.height);
+        if (sample.buffer !== undefined) rows.push(this._infoText('Buffer', 'المخزون المؤقت') + ' · ' +
+            sample.buffer.toFixed(1) + this._infoText(' s', ' ث'));
+        rows.push(this._infoText('Retries', 'إعادات المحاولة') + ' · ' + sample.retries);
+        this._els.infoValues.textContent = rows.join('\n');
     }
 
     // ─── Loading ─────────────────────────────────────────────

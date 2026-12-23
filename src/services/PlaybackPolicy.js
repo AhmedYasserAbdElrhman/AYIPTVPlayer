@@ -1,0 +1,72 @@
+import { createCatalog } from '../settings/index.js';
+
+const playbackIds = new Set([
+    'player.controlsSeconds', 'player.seekSeconds', 'player.fastSeekSeconds',
+    'player.fit', 'player.resume', 'player.resumePromptSeconds',
+]);
+const definitions = createCatalog().definitions.filter(item => playbackIds.has(item.id));
+export const playbackCapabilities = Object.freeze(Object.fromEntries(definitions.map(item => [item.id, true])));
+
+export function playbackPolicy(effective = {}) {
+    const setting = name => {
+        const item = definitions.find(definition => definition.id === 'player.' + name);
+        return item.allowed.includes(effective[item.id]) ? effective[item.id] : item.defaultValue;
+    };
+    const seek = setting('seekSeconds');
+    const fastSeek = setting('fastSeekSeconds');
+    const validPair = seek <= fastSeek;
+    return Object.freeze({
+        controls: setting('controlsSeconds'),
+        seek: validPair ? seek : 10,
+        fastSeek: validPair ? fastSeek : 30,
+        fit: setting('fit'),
+        resume: setting('resume'),
+        prompt: setting('resumePromptSeconds'),
+    });
+}
+
+export function seekTarget(seconds, duration, ranges) {
+    if (!Number.isFinite(seconds) || !Number.isFinite(duration) || duration <= 0) return null;
+    const target = Math.min(duration, Math.max(0, seconds));
+    if (!ranges) return target;
+    let nearest = null;
+    for (let index = 0; index < ranges.length; index++) {
+        const start = ranges.start(index);
+        const end = Math.min(duration, ranges.end(index));
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) continue;
+        const candidate = Math.min(end, Math.max(start, target));
+        if (candidate === target) return candidate;
+        if (nearest === null || Math.abs(candidate - target) < Math.abs(nearest - target)) nearest = candidate;
+    }
+    return nearest;
+}
+
+export function resumePosition(progress, duration = progress?.duration, ranges) {
+    const time = progress?.currentTime;
+    if (!Number.isFinite(time) || time < 10 || progress.percentage >= 95 ||
+        (Number.isFinite(progress.duration) && time >= progress.duration * 0.95)) return null;
+    if (duration === undefined) return time;
+    if (time >= duration * 0.95) return null;
+    return seekTarget(time, duration, ranges) === time ? time : null;
+}
+
+export function streamInformation(video, transport, retries) {
+    const result = {};
+    if (['hls', 'ts'].includes(transport)) result.transport = transport;
+    if (video.videoWidth > 0 && video.videoHeight > 0 &&
+        Number.isFinite(video.videoWidth) && Number.isFinite(video.videoHeight)) {
+        result.width = video.videoWidth;
+        result.height = video.videoHeight;
+    }
+    const ranges = video.buffered;
+    for (let index = 0; index < (ranges?.length || 0); index++) {
+        const start = ranges.start(index);
+        const end = ranges.end(index);
+        if (Number.isFinite(end) && video.currentTime >= start && video.currentTime <= end) {
+            result.buffer = end - video.currentTime;
+            break;
+        }
+    }
+    if (Number.isSafeInteger(retries) && retries >= 0) result.retries = retries;
+    return Object.freeze(result);
+}

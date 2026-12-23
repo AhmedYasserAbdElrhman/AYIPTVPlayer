@@ -4,6 +4,7 @@ import PlayerPage from '../src/pages/player/PlayerPage.js';
 import TemplateEngine from '../src/utils/templateEngine.js';
 import WatchHistoryService from '../src/services/WatchHistoryService.js';
 import PlaybackProgressService from '../src/services/PlaybackProgressService.js';
+import SeriesService from '../src/api/SeriesService.js';
 
 const movie = { contentId: '123', contentType: 'movie', url: 'https://example.invalid/movie.mp4' };
 
@@ -26,11 +27,12 @@ class Element extends EventTarget {
     blur() { if (document.activeElement === this) document.activeElement = null; }
     appendChild(el) { this.child = el; el.parentNode = this; }
     remove() { this.parentNode.child = null; this.parentNode = null; }
+    setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
     send(type, data = {}) { this.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data)); }
 }
 
-async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false } = {}) {
+async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false, values, navigation } = {}) {
     const timers = new Map();
     const back = t.mock.fn();
     const document = Object.assign(new Element(), { hidden, createElement: () => new Element() });
@@ -39,7 +41,13 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
         requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     };
     Object.assign(globalThis, globals);
-    const page = new PlayerPage();
+    let publish;
+    const reader = values && {
+        getSnapshot: () => ({ ready: true, effective: values }),
+        subscribe(callback) { publish = callback; return () => { publish = undefined; }; },
+    };
+    const update = next => { values = next; publish?.(); };
+    const page = new PlayerPage({ reader, navigation });
     t.after(() => {
         if (!page._isDestroyed) page.destroy();
         for (const name of Object.keys(globals)) delete globalThis[name];
@@ -56,12 +64,13 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     const controls = root.querySelector('.vplayer');
     const node = name => controls.querySelector('.vplayer__' + name);
     const video = Object.assign(node('video'), {
-        duration: 300, paused: true, currentTime: 0, error: null,
+        duration: 300, readyState: 3, seekable: { length: 1, start: () => 0, end: () => 300 }, paused: true, currentTime: 0, error: null,
         load() { this.currentTime = 0; this.error = null; },
         async play() { this.paused = false; this.send('play'); },
         pause() { this.paused = true; this.send('pause'); },
     });
     const seek = t.mock.method(page._player, 'seekTo');
+    const load = t.mock.method(video, 'load');
     const play = t.mock.method(video, 'play');
     const key = key => document.send('keydown', { key });
     const runTimer = ms => {
@@ -73,10 +82,11 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     await page.mount(container, stream);
     if (ready) {
         video.send('loadedmetadata');
-        root.send('canplay'); // Simulate capture on the parent of a non-bubbling media event.
+        if (values) video.send('canplay');
+        else root.send('canplay'); // Simulate capture of a non-bubbling media event.
     }
     await Promise.resolve();
-    return { page, root, node, video, key, timers, runTimer, back, save, seek, play, controls };
+    return { page, root, node, video, key, timers, runTimer, back, save, seek, play, controls, load, update };
 }
 
 for (const action of ['Yes', 'No', 'Back', 'history Back', 'timeout']) {
@@ -563,4 +573,126 @@ test('OK on a failed mini-player reconnects once and keeps the selected channel'
     assert.equal(play.mock.callCount(), 4);
     root.send('player:error', { detail: { retryable: false } });
     assert.equal(stop.mock.callCount(), 1);
+});
+
+test('scoped automatic resume waits for canplay and never shows a question', async t => {
+    const { root, video } = await mount(t, { savedTime: 62, values: { 'player.resume': 'auto' } });
+    assert.equal(video.currentTime, 62);
+    assert.equal(root.child, undefined);
+});
+
+test('scoped start over leaves progress intact and paused recovery wins over auto resume', async t => {
+    const { root, video, seek } = await mount(t, {
+        savedTime: 62, values: { 'player.resume': 'auto' }, stream: { ...movie, startPaused: true, startTime: 25 },
+    });
+    assert.equal(video.paused, true);
+    assert.equal(video.currentTime, 25);
+    assert.equal(root.child, undefined);
+    assert.equal(seek.mock.callCount(), 1);
+});
+
+test('an untimed resume question pauses until Back dismisses it', async t => {
+    const { root, video, key, timers } = await mount(t, {
+        savedTime: 62, values: { 'player.resumePromptSeconds': 'until-answered' },
+    });
+    assert.ok(root.child);
+    assert.equal(video.paused, true);
+    assert.equal(timers.size, 0);
+    key('Back');
+    await Promise.resolve();
+    assert.equal(root.child, null);
+    assert.equal(video.paused, false);
+});
+
+test('scoped controls use configured seek steps, fit, and always remains visible', async t => {
+    const { key, video, node, timers } = await mount(t, { values: {
+        'player.controlsSeconds': 'always', 'player.seekSeconds': 15, 'player.fastSeekSeconds': 60, 'player.fit': 'cover',
+    } });
+    assert.equal(video.style.objectFit, 'cover');
+    assert.ok(![...timers.values()].some(delay => delay <= 10000));
+    key('ArrowUp');
+    key('ArrowRight');
+    assert.equal(video.currentTime, 15);
+    key('PageUp');
+    assert.equal(video.currentTime, 75);
+    assert.ok(node('overlay').classList.contains('vplayer__overlay--visible'));
+});
+
+test('timed controls maintain one timer and an image fit commit leaves the decoder intact', async t => {
+    const { key, video, node, timers, runTimer, load, update } = await mount(t, {
+        values: { 'player.controlsSeconds': 2 },
+    });
+    key('ArrowUp');
+    assert.equal([...timers.values()].filter(delay => delay === 2000).length, 1);
+    video.currentTime = 67;
+    update({ 'player.controlsSeconds': 6, 'player.fit': 'fill' });
+    assert.equal(video.style.objectFit, 'fill');
+    assert.equal(video.currentTime, 67);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal([...timers.values()].filter(delay => delay === 6000).length, 1);
+    runTimer(6000);
+    assert.equal(node('overlay').classList.contains('vplayer__overlay--visible'), false);
+    video.pause();
+    assert.equal(node('overlay').classList.contains('vplayer__overlay--visible'), true);
+});
+
+test('stream information samples only while open and Back leaves the player loaded', async t => {
+    const { page, key, video, node, load, back } = await mount(t, { values: {} });
+    const samples = new Map();
+    t.mock.method(globalThis, 'setInterval', (fn, delay) => { samples.set(fn, delay); return fn; });
+    const clearInterval = globalThis.clearInterval;
+    t.mock.method(globalThis, 'clearInterval', id => {
+        if (!samples.delete(id) && typeof id !== 'function') clearInterval(id);
+    });
+    video.videoWidth = 1920;
+    video.videoHeight = 1080;
+    video.buffered = { length: 1, start: () => 0, end: () => 30 };
+    assert.equal(page._player.openStreamInformation(), true);
+    assert.equal(page._player.openStreamInformation(), false);
+    assert.deepEqual([...samples.values()], [1000]);
+    assert.match(node('stream-values').textContent, /1920 × 1080/);
+    assert.doesNotMatch(node('stream-values').textContent, /example|https|bitrate|transport/i);
+    key('Back');
+    assert.equal(samples.size, 0);
+    assert.equal(node('stream-info').hidden, true);
+    assert.equal(back.mock.callCount(), 0);
+    assert.equal(load.mock.callCount(), 1);
+});
+
+test('scoped Start over ignores saved progress and never clears it', async t => {
+    const clear = t.mock.method(PlaybackProgressService, 'clear');
+    const { video, root, seek } = await mount(t, { savedTime: 62, values: { 'player.resume': 'start-over' } });
+    assert.equal(video.currentTime, 0);
+    assert.equal(root.child, undefined);
+    assert.equal(seek.mock.callCount(), 0);
+    assert.equal(clear.mock.callCount(), 0);
+});
+
+test('manual episode load cancels the previous observer and uses the new episode position', async t => {
+    const episodes = [{ id: '1' }, { id: '2' }];
+    const stream = { ...movie, contentType: 'episode', contentId: '1', seriesId: '7', season: '1', episodes };
+    t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/replay.mp4');
+    const { page, video, seek } = await mount(t, { stream, savedTime: 46, values: { 'player.resume': 'auto' }, ready: false });
+    page._nextEpisode();
+    video.send('loadedmetadata');
+    video.send('canplay');
+    video.send('progress');
+    assert.equal(seek.mock.callCount(), 1);
+    assert.equal(video.currentTime, 46);
+    assert.deepEqual(page.getDetailsFocus({ episodeId: '1', scrollTop: 125 }), { season: '1', episodeId: '2', scrollTop: 0 });
+});
+
+test('backgrounding an untimed question leaves the video paused and releases the modal', async t => {
+    const { page, root, video, seek } = await mount(t, {
+        savedTime: 62, values: { 'player.resumePromptSeconds': 'until-answered' },
+    });
+    document.hidden = true;
+    page.onBackground();
+    await Promise.resolve();
+    document.hidden = false;
+    page.onForeground();
+    video.send('canplay');
+    assert.equal(video.paused, true);
+    assert.equal(root.child, null);
+    assert.equal(seek.mock.callCount(), 0);
 });

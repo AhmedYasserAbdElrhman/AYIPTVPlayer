@@ -19,6 +19,7 @@ import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
+import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
@@ -204,7 +205,7 @@ class App {
 
     async _showLiveTV(skipPush, restoreState, recoveryReference) {
         this._destroyCurrent();
-        this._currentPage = new LiveTVPage(this._appearance?.metrics());
+        this._currentPage = new LiveTVPage(this._appearance?.metrics(), accountScope()?.bridge?.reader);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
@@ -235,7 +236,8 @@ class App {
     async _showPlayer(streamInfo) {
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
         this._destroyCurrent();
-        this._currentPage = new PlayerPage();
+        const reader = accountScope()?.bridge?.reader;
+        this._currentPage = new PlayerPage({ reader, navigation: reader ? WebOSBackHandler : undefined });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo);
     }
@@ -380,7 +382,8 @@ class App {
                     }
                     case PAGES.DETAILS:
                         if (state.itemInfo) {
-                            this._showDetails(state.itemInfo, true);
+                            const detailsFocus = this._currentPage?.getDetailsFocus?.(state.itemInfo.detailsFocus);
+                            this._showDetails(detailsFocus ? { ...state.itemInfo, detailsFocus } : state.itemInfo, true);
                         } else {
                             window.history.back();
                         }
@@ -494,7 +497,7 @@ const RETENTION_ENABLED = false;
 function start() {
     const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
     const scope = enabled ? createRetainedAccountScope({
-        settingsOptions: { capabilities: appearanceCapabilities },
+        settingsOptions: { capabilities: { ...appearanceCapabilities, ...playbackCapabilities } },
     }) : null;
     const app = new App(scope);
     app.init();
