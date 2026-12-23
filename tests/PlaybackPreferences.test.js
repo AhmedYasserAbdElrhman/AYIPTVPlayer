@@ -4,7 +4,7 @@ import { playbackPolicy, seekTarget, resumePosition, streamInformation } from '.
 import { createCatalog } from '../src/settings/domain/definitions.js';
 
 test('playback defaults and valid seek pairs are enforced at the domain and consumer boundaries', () => {
-    assert.deepEqual(playbackPolicy(), { controls: 4, seek: 10, fastSeek: 30, fit: 'contain', resume: 'ask', prompt: 8 });
+    assert.deepEqual(playbackPolicy(), { controls: 4, seek: 10, fastSeek: 30, fit: 'contain', resume: 'ask', prompt: 8, nextEpisode: 'off' });
     const pair = { 'player.seekSeconds': 30, 'player.fastSeekSeconds': 15 };
     assert.equal(createCatalog().valid('account', pair), false);
     assert.equal(playbackPolicy(pair).seek, 10);

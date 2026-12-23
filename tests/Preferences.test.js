@@ -47,7 +47,7 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'appearance.accent': 'purple', 'appearance.focus': 'theme', 'appearance.focusWidth': 'normal',
         'text.family': 'system', 'text.size': 100, 'text.weight': 'default',
         'access.motion': 'system', 'appearance.safeArea': 'existing', 'browse.density': 6,
-        'player.fit': 'contain', 'player.resume': 'ask', 'player.resumePromptSeconds': 8,
+        'player.fit': 'contain', 'player.nextEpisode': 'off', 'player.sleep': 'off', 'player.resume': 'ask', 'player.resumePromptSeconds': 8,
         'player.retry': 'current', 'live.output': 'auto', 'live.openMode': 'mini',
         'account.hideAppearanceOffer': false,
     });

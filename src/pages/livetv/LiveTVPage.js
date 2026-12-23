@@ -4,6 +4,7 @@ import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import { layoutMetrics } from '../../utils/LayoutMetrics.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import Settings from '../../config/settings.js';
+import { validSleepCheckpoint } from '../../services/SleepTimer.js';
 import { capturePlaybackReference, matchesPlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -105,6 +106,7 @@ class LiveTVPage {
         this._player = new VideoPlayer({
             reader, saveFit, navigation: reader ? WebOSBackHandler : undefined,
             canOpenPlaybackLayer: () => !this._tuneRequest,
+            onSleep: () => this._clearPlaybackState(),
         });
         this._vlist = null;   // VirtualList instance
         this._imgObs = null;   // IntersectionObserver for lazy images
@@ -113,7 +115,8 @@ class LiveTVPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, restoreState, recoveryReference = null) {
+    async mount(container, restoreState, recoveryReference = null, sleepCheckpoint) {
+        this._restoreSleep = sleepCheckpoint;
         this._container = container;
         this._restoreState = restoreState || null;
         this._recoveryReference = recoveryReference;
@@ -154,6 +157,8 @@ class LiveTVPage {
 
     isAccountCurrent() { return !this._destroyed && this._accountCurrent(); }
 
+    getSleepCheckpoint() { return this._restoreSleep ?? this._player.getSleepCheckpoint(); }
+
     getRecoveryReference() { return this._recoveryReference; }
 
     getState() {
@@ -177,13 +182,14 @@ class LiveTVPage {
 
     onBackground() {
         this._cancelTune();
+        if (!this._player.checkSleep()) return;
         if (this._player.pause()) this._resumeLive = true;
         this._player.closeStreamInformation();
         this._player.closeQuickSettings();
     }
 
     onForeground() {
-        if (!this._resumeLive) return;
+        if (!this._player.checkSleep() || !this._resumeLive) return;
         this._resumeLive = false;
         this._player.resume();
     }
@@ -213,7 +219,11 @@ class LiveTVPage {
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const canTune = stream && (!reference || this._matchesRecoveryStream(reference, stream));
-        const loaded = canTune && this._play(stream, false, false, s.fullscreen === true);
+        const sleep = this._restoreSleep;
+        this._restoreSleep = undefined;
+        const sleepCurrent = !sleep || validSleepCheckpoint(sleep, Date.now(), true);
+        const loaded = sleepCurrent && canTune && this._play(stream, false, false, s.fullscreen === true, sleep);
+        if (!sleepCurrent) this._player.stopExpiredRecovery();
         if (this._liveSession && s.playingId && !canTune) this._setOutputInfo({ reason: 'channel-unavailable' }, null);
         this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
         if (loaded && s.fullscreen) this._goFullscreen();
@@ -696,6 +706,7 @@ class LiveTVPage {
     }
 
     async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
+        if (!this._player.checkSleep()) return false;
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
         const previous = this._tuneRequest?.previous ?? { decision: this._outputDecision, candidate: this._autoCandidate };
@@ -719,8 +730,8 @@ class LiveTVPage {
         this._setOutputInfo(pending.previous.decision, pending.previous.candidate);
     }
 
-    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS) {
-        if (!this.isAccountCurrent()) return false;
+    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint) {
+        if (!this.isAccountCurrent() || !this._player.checkSleep()) return false;
         let output;
         let session;
         if (this._liveSession) {
@@ -757,6 +768,7 @@ class LiveTVPage {
             subtitle: 'Live',
             mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
             live: true,
+            sleepCheckpoint,
             ...(output && {
                 liveOutput: { format: output.format, reason: output.reason },
                 authorizeReopen: current => LiveService.checkReopen(sid, {
@@ -796,12 +808,16 @@ class LiveTVPage {
     }
 
     _stop() {
+        this._player.stop();
+        this._clearPlaybackState();
+    }
+
+    _clearPlaybackState() {
         this._tuneRequest = null;
         this._resumeLive = false;
-        this._player.stop();
         this._setOutputInfo(null, null);
         this._playingId = null;
-        this._el.playerPanel.classList.remove('info-panel--active');
+        if (!this._isFS) this._el.playerPanel.classList.remove('info-panel--active');
         this._el.infoName.textContent = t('noSelectedChannel');
         if (this._region >= 5) this._focusTo(4, this._chIdx);
 
@@ -854,6 +870,10 @@ class LiveTVPage {
         this._player.cancelPendingRetry();
         this._isFS = false;
         if (this._player.isActive()) this._player.enterMini();
+        else {
+            this._player.dismissSleepNotice();
+            if (this._playingId == null) this._el.playerPanel?.classList.remove('info-panel--active');
+        }
         this._focusTo(this._region, this._region === 4 ? this._chIdx : this._catIdx);
         this._watchBack();
         document.addEventListener('keydown', this._keyHandler);

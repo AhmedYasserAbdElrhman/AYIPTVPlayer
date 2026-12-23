@@ -13,7 +13,8 @@ import WatchHistoryService from '../../services/WatchHistoryService.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
 import ResumeAlert from '../../components/ResumeAlert/ResumeAlert.js';
-import { playbackPolicy, resumePosition } from '../../services/PlaybackPolicy.js';
+import { validSleepCheckpoint } from '../../services/SleepTimer.js';
+import { eligibleNextEpisode, playbackPolicy, resumePosition } from '../../services/PlaybackPolicy.js';
 
 /**
  * PlayerPage — standalone fullscreen player page.
@@ -57,6 +58,8 @@ class PlayerPage {
         this._resumeAlert = new ResumeAlert(navigation);
         this._player = new VideoPlayer({
             reader, navigation, saveFit,
+            canOpenPlaybackLayer: () => !this._resumeAlert.isOpen(),
+            onSleep: () => this._stopForSleep(),
             onRemoteAction: (action, event) => this._resumeAlert.handleAction(action, event),
         });
         this._isDestroyed = false;
@@ -66,13 +69,17 @@ class PlayerPage {
         this._backHandler = e => this._goBack(e.detail?.input);
         this._channelUpHandler = () => this._prevEpisode();
         this._channelDownHandler = () => this._nextEpisode();
+        this._automationEpoch = 0;
         this._interruptionHandler = () => {
+            this._cancelNext();
             if (this._resumeAlert.isOpen()) this._cancelResume();
         };
-        this._terminalHandler = () => {
+        this._terminalHandler = event => {
             this._cancelResume();
             this._player.closeStreamInformation();
             this._player.closeQuickSettings();
+            if (event.type === 'player:ended' && event.detail?.actual) this._offerNextEpisode();
+            else this._cancelNext();
         };
 
         // Episode navigation state
@@ -152,6 +159,7 @@ class PlayerPage {
 
     destroy() {
         this._isDestroyed = true;
+        ++this._automationEpoch;
         this._unwatchBack?.();
         this._clearLiveStatus();
         this._cancelResume(true);
@@ -178,7 +186,9 @@ class PlayerPage {
 
     onBackground() {
         if (this._isDestroyed) return;
+        this._cancelNext();
         this._cancelResume();
+        if (!this._player.checkSleep()) return;
         this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
         this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
@@ -188,7 +198,7 @@ class PlayerPage {
     }
 
     onForeground() {
-        if (this._isDestroyed) return;
+        if (this._isDestroyed || !this._player.checkSleep()) return;
         if (this._suspendedLiveTune) {
             const { info, autoOnce } = this._suspendedLiveTune;
             this._suspendedLiveTune = null;
@@ -211,6 +221,19 @@ class PlayerPage {
             episodeId: String(entry.contentId),
             scrollTop: String(previous?.episodeId) === String(entry.contentId) ? previous.scrollTop : 0,
         };
+    }
+
+    getSleepCheckpoint() { return this._player.getSleepCheckpoint(); }
+
+    _stopForSleep() {
+        this._cancelNext();
+        this._cancelResume();
+        this._pendingLiveTune = null;
+        this._suspendedLiveTune = null;
+        this._resumeLive = false;
+        this._stopProgressTracking();
+        this._progressKey = null;
+        this._clearLiveStatus();
     }
 
     getRecoveryState() {
@@ -246,13 +269,17 @@ class PlayerPage {
     // ─── Resume Alert ─────────────────────────────────────────
 
     async _prepareLivePlayback(info, autoOnce = false) {
-        if (!this.isAccountCurrent()) return;
+        if (!this.isAccountCurrent() || !this._player.checkSleep()) return;
+        if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), true)) {
+            this._player.stopExpiredRecovery(true);
+            return;
+        }
         const session = this._liveSession();
         const request = this._pendingLiveTune = { info, autoOnce };
         const current = () => this._pendingLiveTune === request &&
             this.isAccountCurrent() && this._liveSession() === session;
         const result = await LiveService.getPlaybackChannel(info.contentId, { session, current });
-        if (!current()) return;
+        if (!current() || !this._player.checkSleep()) return;
         const snapshot = this._reader.getSnapshot();
         const output = result.channel ? LiveService.resolvePlayback(result.channel, {
             session, current: () => current() && snapshot.ready,
@@ -340,6 +367,12 @@ class PlayerPage {
     }
 
     _preparePlayback(info, episodes, initial = false) {
+        this._cancelNext();
+        if (!this._player.checkSleep()) return;
+        if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), info.contentType === 'live')) {
+            this._player.stopExpiredRecovery(true);
+            return;
+        }
         this._cancelResume();
         this._activatePending?.();
         this._recordHistory(info);
@@ -353,6 +386,7 @@ class PlayerPage {
             episodes,
             startPaused: info.startPaused,
             startTime: info.startTime,
+            sleepCheckpoint: info.sleepCheckpoint,
             observedTransport: info.observedTransport,
             liveOutput: info.liveOutput,
             authorizeReopen: info.authorizeReopen,
@@ -402,7 +436,7 @@ class PlayerPage {
             this._resumeAttempt = null;
             if (resume) this._player.seekTo(position, { exact: true });
             this._player.holdControls(false);
-            if (resumePlaying) this._player.resume();
+            if (resumePlaying && this._player.checkSleep()) this._player.resume();
             this._player.showControls();
         });
     }
@@ -488,22 +522,46 @@ class PlayerPage {
         }
     }
 
+    _cancelNext() {
+        ++this._automationEpoch;
+        this._player.invalidateNextEpisode();
+    }
+
+    _offerNextEpisode() {
+        const snapshot = this._reader?.getSnapshot();
+        const active = this._historyEntry;
+        const epoch = this._automationEpoch;
+        const next = () => eligibleNextEpisode(this._episodes, this._episodeIdx, active?.contentId, this._season);
+        const episode = next();
+        const mode = () => {
+            const prefs = this._reader.getSnapshot();
+            return prefs?.ready ? playbackPolicy(prefs.effective).nextEpisode : 'off';
+        };
+        if (!snapshot?.ready || active?.contentType !== 'episode' || !episode) return;
+        const offeredMode = mode();
+        if (offeredMode === 'off') return;
+        const current = () => this.isAccountCurrent() && this._automationEpoch === epoch &&
+            this._historyEntry === active && next() === episode && mode() === offeredMode;
+        this._saveCurrentProgress(true);
+        this._player.openNextEpisode({ current, auto: offeredMode === 'auto', play: () => this._nextEpisode() });
+    }
+
     _prevEpisode() {
-        if (!this._episodes || this._episodeIdx <= 0) return;
+        if (!this._episodes || this._episodeIdx <= 0 || !this.isAccountCurrent() || !this._player.checkSleep()) return;
         this._stopProgressTracking();
         this._episodeIdx--;
         this._loadEpisode(this._episodes[this._episodeIdx]);
     }
 
     _nextEpisode() {
-        if (!this._episodes || this._episodeIdx >= this._episodes.length - 1) return;
+        if (!this._episodes || this._episodeIdx >= this._episodes.length - 1 || !this.isAccountCurrent() || !this._player.checkSleep()) return;
         this._stopProgressTracking();
         this._episodeIdx++;
         this._loadEpisode(this._episodes[this._episodeIdx]);
     }
 
     _loadEpisode(episode) {
-        if (!this.isAccountCurrent()) return;
+        if (!this.isAccountCurrent() || !episode) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
@@ -535,7 +593,8 @@ class PlayerPage {
             this._suspendedLiveTune = null;
             this._player.cancelPendingRetry();
             this._navigation.requestBack(event);
-        } else window.history.back();
+        } else if (this._navigation) this._navigation.requestBack(event);
+        else window.history.back();
     }
 }
 

@@ -2,7 +2,7 @@ import { createCatalog } from '../settings/index.js';
 
 const playbackIds = new Set([
     'player.controlsSeconds', 'player.seekSeconds', 'player.fastSeekSeconds',
-    'player.fit', 'player.resume', 'player.resumePromptSeconds',
+    'player.fit', 'player.resume', 'player.resumePromptSeconds', 'player.nextEpisode', 'player.sleep',
 ]);
 const definitions = createCatalog().definitions.filter(item => playbackIds.has(item.id));
 export const playbackCapabilities = Object.freeze(Object.fromEntries(definitions.map(item => [item.id, true])));
@@ -27,6 +27,8 @@ export function videoFitOptions(language) {
     return fit.allowed.map(value => ({ value, label: fitLabels[value][language.startsWith('ar') ? 1 : 0] }));
 }
 
+export const sleepOptions = definitions.find(item => item.id === 'player.sleep').allowed;
+
 export function playbackPolicy(effective = {}) {
     const setting = name => {
         const item = definitions.find(definition => definition.id === 'player.' + name);
@@ -42,7 +44,22 @@ export function playbackPolicy(effective = {}) {
         fit: setting('fit'),
         resume: setting('resume'),
         prompt: setting('resumePromptSeconds'),
+        nextEpisode: setting('nextEpisode'),
     });
+}
+
+/** The catalogue array is the displayed season order. Missing eligibility fails closed. */
+export function eligibleNextEpisode(episodes, index, activeId, season) {
+    const active = episodes?.[index];
+    const next = episodes?.[index + 1];
+    if (!season || !active || !next || String(active.id) !== String(activeId) ||
+        !/^\d+$/.test(String(next.id)) || Number(next.id) <= 0 || String(next.id) === String(activeId)) return null;
+    for (const episode of [active, next]) {
+        if (episode.season != null && String(episode.season) !== String(season)) return null;
+        if (['hidden', 'is_hidden', 'locked', 'is_locked', 'failed'].some(key =>
+            episode[key] === true || episode[key] === 'true' || Number(episode[key]) === 1)) return null;
+    }
+    return next;
 }
 
 export function seekTarget(seconds, duration, ranges) {

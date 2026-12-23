@@ -1,5 +1,6 @@
 import { formatters, isolate } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
+import SleepTimer, { validSleepCheckpoint } from '../../services/SleepTimer.js';
 import { liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 /**
  * VideoPlayer — reusable, TV-optimised video player component.
@@ -25,7 +26,7 @@ import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import QuickSettings from '../QuickSettings/QuickSettings.js';
 import { MediaTracks } from '../../services/MediaTracks.js';
-import { playbackPolicy, seekTarget, streamInformation, videoFitText, videoFitOptions } from '../../services/PlaybackPolicy.js';
+import { playbackPolicy, seekTarget, streamInformation, videoFitText, videoFitOptions, sleepOptions } from '../../services/PlaybackPolicy.js';
 
 // ─── Constants ───────────────────────────────────────────────
 const MAX_RETRIES = 5;
@@ -68,10 +69,11 @@ const QUICK_TEXT = {
 };
 
 class VideoPlayer {
-    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer } = {}) {
+    constructor({ onRemoteAction, reader, navigation, saveFit, canOpenPlaybackLayer, onSleep } = {}) {
         this._reader = reader;
         this._navigation = navigation;
         this._saveFit = saveFit;
+        this._onSleep = onSleep;
         this._canOpenPlaybackLayer = canOpenPlaybackLayer;
         if (reader && navigation) this._quick = new QuickSettings(navigation);
         this._policy = playbackPolicy();
@@ -113,7 +115,7 @@ class VideoPlayer {
 
         // Bind event callbacks once to avoid GC churn
         this._onPlay = () => {
-            if (!this.isActive() || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
+            if (!this.checkSleep() || !this.isActive() || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
             else this._syncPlayState(true);
         };
         this._onPause = () => this._syncPlayState(false);
@@ -195,7 +197,11 @@ class VideoPlayer {
         if (previous.fit !== this._policy.fit || !video.style.objectFit) this._applyFit();
         if (this._els.quickButton) this._els.quickButton.hidden = !this._quick || !snapshot?.ready;
         if (snapshot?.ready) this._quick?.refresh();
-        else this.closeQuickSettings();
+        else {
+            this.closeQuickSettings();
+            this.invalidateNextEpisode();
+        }
+        if (this._nextPrompt && this._policy.nextEpisode === 'off') this.cancelNextEpisode();
         if (previous.controls !== this._policy.controls &&
             this._els.overlay.classList.contains('vplayer__overlay--visible')) this._showOverlay();
     }
@@ -203,6 +209,8 @@ class VideoPlayer {
     destroy() {
         if (!this._isMounted) return;
 
+        this._sleep?.destroy();
+        this._disposeNextEpisode();
         this._unsubscribePreferences?.();
         this._quick?.destroy();
         this._tracks?.destroy();
@@ -240,7 +248,32 @@ class VideoPlayer {
      * Only a source adapter with verified transport evidence should set observedTransport.
      */
     load(info) {
-        if (!this._isMounted) return;
+        if (!this._isMounted || !this.checkSleep()) return;
+        this.cancelNextEpisode();
+        this._cancelInformationEffects();
+        this._endedInfo = null;
+        this._endDelivery = null;
+        const snapshot = this._reader?.getSnapshot();
+        const values = snapshot?.ready ? snapshot.effective : undefined;
+        const sleepSupported = values?.['player.sleep'] !== undefined &&
+            this._reader.listSections?.().some(section => section.items.some(item => item.id === 'player.sleep')) !== false;
+        if (!this._sleep && sleepSupported) {
+            this._sleep = new SleepTimer({
+                change: status => this._renderSleep(status),
+                expire: () => this._expireSleep(),
+            });
+            if (info.sleepCheckpoint) {
+                if (!validSleepCheckpoint(info.sleepCheckpoint, Date.now(), info.live) ||
+                    !this._sleep.restore(info.sleepCheckpoint, info.live)) {
+                    this._expireSleep();
+                    return;
+                }
+            } else if (!this._sleep.start(values['player.sleep'], info.live)) {
+                this._sleep.start('off', info.live);
+            }
+        }
+        this._sleepExpired = false;
+        if (this._els.sleepBack) this._els.sleepBack.hidden = true;
 
         this.closeStreamInformation();
         this.closeQuickSettings();
@@ -290,8 +323,9 @@ class VideoPlayer {
         }
 
         // Load source (HLS or native)
+        if (this._currentInfo !== info) return;
         this._loadSource(info.url);
-        this._showOverlay();
+        if (this._currentInfo === info) this._showOverlay();
     }
 
     /** Returns whether playback was requested, including a pending automatic retry. */
@@ -312,7 +346,7 @@ class VideoPlayer {
     }
 
     resume() {
-        if (!this.isActive() || this._terminalFailure || document.hidden || this._retryTimer !== null || this._reopenAttempt) return;
+        if (!this.checkSleep() || !this.isActive() || this._terminalFailure || document.hidden || this._retryTimer !== null || this._reopenAttempt) return;
         const video = this._els.video;
         if (!this._paused && !video.paused && !video.error) return;
         this._paused = false;
@@ -326,6 +360,11 @@ class VideoPlayer {
      */
     stop() {
         if (!this._isMounted) return;
+        this.cancelNextEpisode();
+        this._sleep?.destroy();
+        this._sleep = null;
+        this._sleepExpired = false;
+        this._renderSleep({ value: 'off' });
         this._cancelInformationEffects();
         this.closeStreamInformation();
         this.closeQuickSettings();
@@ -347,6 +386,7 @@ class VideoPlayer {
     enterFullscreen() {
         if (!this._isMounted) return;
         this._isFullscreen = true;
+        if (!this.checkSleep()) return;
         this._els.root.classList.add('vplayer--fullscreen');
         this._els.root.classList.remove('vplayer--mini');
         this._setVisible(true);
@@ -359,6 +399,7 @@ class VideoPlayer {
         if (!this._isMounted) return;
         this.closeQuickSettings();
         this._isFullscreen = false;
+        if (!this.checkSleep()) return;
         this._els.root.classList.add('vplayer--mini');
         this._els.root.classList.remove('vplayer--fullscreen');
         if (this._reader) {
@@ -391,7 +432,7 @@ class VideoPlayer {
     }
 
     retryIfFailed() {
-        if (!this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || this._reopenAttempt || globalThis.document?.hidden) return false;
+        if (!this.checkSleep() || !this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || this._reopenAttempt || globalThis.document?.hidden) return false;
         this._retryCount = 0;
         this._paused = false;
         this._retrySource();
@@ -415,7 +456,7 @@ class VideoPlayer {
     }
 
     showControls() {
-        if (!this._isMounted || !this._isFullscreen || this._quick?.active) return;
+        if (!this._isMounted || !this._isFullscreen || this._quick?.active || this._sleepExpired) return;
         this._focusRow = 1;
         this._focusCol = this._hasNavButtons() ? 1 : 0;
         this._showOverlay();
@@ -447,6 +488,14 @@ class VideoPlayer {
             infoTitle: root.querySelector('.vplayer__stream-title'),
             infoValues: root.querySelector('.vplayer__stream-values'),
             infoClose: root.querySelector('.vplayer__stream-close'),
+            nextPrompt: root.querySelector('.vplayer__next-prompt'),
+            nextCountdown: root.querySelector('.vplayer__next-countdown'),
+            nextPlay: root.querySelector('.vplayer__next-play'),
+            nextCancel: root.querySelector('.vplayer__next-cancel'),
+            sleepStatus: this._container.querySelector('.vplayer__sleep'),
+            sleepText: this._container.querySelector('.vplayer__sleep-text'),
+            sleepAnnouncement: this._container.querySelector('.vplayer__sleep-announcement'),
+            sleepBack: this._container.querySelector('.vplayer__sleep-back'),
         };
         // Set initial play icon text
         const icon = this._els.playBtn?.querySelector('.vplayer__play-icon');
@@ -485,6 +534,9 @@ class VideoPlayer {
             quickButton.setAttribute('aria-label', this._quickText('title'));
             quickButton.addEventListener('click', () => this.openQuickSettings());
         }
+        this._els.nextPlay?.addEventListener('click', () => this._closeNextEpisode(true));
+        this._els.nextCancel?.addEventListener('click', () => this._closeNextEpisode());
+        this._els.sleepBack?.addEventListener('click', () => this._dispatchEvent('player:back'));
         root.addEventListener('mousemove', () => {
             if (this._isFullscreen) this._showOverlay();
         });
@@ -493,7 +545,7 @@ class VideoPlayer {
         });
         for (const button of [prevBtn, playBtn, nextBtn]) {
             button.addEventListener('click', () => {
-                if (this._selectionActive || this._information || this._quick?.active) return;
+                if (this._selectionActive || this._nextPrompt || this._information || this._quick?.active) return;
                 this._focusRow = 1;
                 this._focusCol = this._getControlButtons().indexOf(button);
                 this._updateFocus();
@@ -502,7 +554,7 @@ class VideoPlayer {
         }
         progressTrack.addEventListener('click', e => {
             const { left, width } = progressTrack.getBoundingClientRect();
-            if (!width || this._isLive || this._selectionActive || this._information || this._quick?.active) return;
+            if (!width || this._isLive || this._selectionActive || this._nextPrompt || this._information || this._quick?.active) return;
             this._focusRow = 0;
             this._updateFocus();
             this.seekTo((e.clientX - left) / width * this.getDuration());
@@ -528,6 +580,7 @@ class VideoPlayer {
     // ─── Source Loading ─────────────────────────────────────────
 
     _loadSource(url) {
+        if (!this.checkSleep()) return;
         this._cancelInformationEffects();
         const video = this._els.video;
         this._progressStart = 0;
@@ -544,7 +597,7 @@ class VideoPlayer {
     }
 
     _playVideo() {
-        if (this._terminalFailure) return;
+        if (!this.checkSleep() || this._terminalFailure) return;
         const video = this._els.video;
         this._watchStartup(CONNECT_TIMEOUT);
         const request = video.play();
@@ -616,7 +669,11 @@ class VideoPlayer {
         if (e.repeat && (action === RemoteActions.OK || action === RemoteActions.BACK)) return;
 
         // Use a single document listener so remote OK/Back cannot act on both layers.
-        if (this._quick?.active || this._onRemoteAction?.(action, e)) return;
+        if (this._quick?.active || this._handleNextAction(action, e) || this._onRemoteAction?.(action, e)) return;
+        if (this._sleepExpired) {
+            if (action === RemoteActions.BACK || action === RemoteActions.OK) this._dispatchEvent('player:back', { input: e });
+            return;
+        }
         if (this._information) {
             if (action === RemoteActions.BACK || action === RemoteActions.OK) {
                 this.closeStreamInformation(action === RemoteActions.BACK ? e : undefined, true);
@@ -812,7 +869,7 @@ class VideoPlayer {
         const currentInfo = this._currentInfo;
         const notify = () => {
             if (this._seekReadyCheck !== notify || !this.isActive() || this._currentInfo !== currentInfo ||
-                this._information || this._quick?.active || this._informationSettlement || this._isLive || video.error || video.seeking ||
+                this._nextPrompt || this._information || this._quick?.active || this._informationSettlement || this._isLive || video.error || video.seeking ||
                 !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
                 !this._hasCurrentMediaSource()) return;
             callback(video.duration, video.seekable);
@@ -878,7 +935,164 @@ class VideoPlayer {
         this._cancelStartup();
         this._syncPlayState(false);
         this._showOverlay();
-        this._afterInformationCloses(() => this._dispatchEvent('player:ended'));
+        const info = this._currentInfo;
+        const video = this._els.video;
+        const actual = this.isActive() && !this._isLive && video.ended === true &&
+            !this._terminalFailure && !this._retryOnOK && !video.error && this._hasCurrentMediaSource();
+        if (actual && this._endedInfo === info) return;
+        const delivery = this._endDelivery = {};
+        if (actual) {
+            this._endedInfo = info;
+            this._cancelRetry();
+        }
+        if (!this.checkSleep(actual)) return;
+        const visible = !document.hidden;
+        this._afterInformationCloses(() => {
+            if (this._currentInfo === info) this._dispatchEvent('player:ended', { actual: actual && visible && this._endDelivery === delivery && !document.hidden });
+        });
+    }
+
+    canAdvanceEpisode() {
+        return this.isActive() && !this._isLive && this._endedInfo === this._currentInfo &&
+            this._els.video.ended === true && !this._els.video.error && !this._terminalFailure && !this._retryOnOK &&
+            !document.hidden && this._accountCurrent?.() !== false && this.checkSleep();
+    }
+
+    openNextEpisode({ auto, current, play }) {
+        const { nextPrompt, nextCountdown, nextCancel, overlay } = this._els;
+        if (!nextPrompt || this._nextPrompt || !current() || !this.canAdvanceEpisode()) return false;
+        const state = this._nextPrompt = { current, play, selected: nextCancel };
+        if (this._navigation) state.unregister = this._navigation.pushLayer(() => this._disposeNextEpisode(true));
+        state.inert = overlay.inert;
+        overlay.inert = true;
+        nextPrompt.hidden = false;
+        nextCancel.focus();
+        nextCountdown.hidden = !auto;
+        if (auto) {
+            const deadline = Date.now() + 10_000;
+            const tick = () => {
+                if (this._nextPrompt !== state || state.closing) return;
+                if (!current() || !this.canAdvanceEpisode()) {
+                    this.cancelNextEpisode();
+                    return;
+                }
+                const remaining = deadline - Date.now();
+                if (remaining <= 0) this._closeNextEpisode(true);
+                else {
+                    nextCountdown.textContent = t('nextEpisodeCountdown', { seconds: formatters().number(Math.ceil(remaining / 1000)) });
+                    state.timer = setTimeout(tick, (remaining % 1000) || 1000);
+                }
+            };
+            tick();
+        }
+        return true;
+    }
+
+    cancelNextEpisode() { return this._closeNextEpisode(); }
+
+    invalidateNextEpisode() {
+        this._endDelivery = null;
+        this.cancelNextEpisode();
+    }
+
+    _closeNextEpisode(play = false, event) {
+        const state = this._nextPrompt;
+        if (!state) return false;
+        if (!play) state.advance = false;
+        if (state.closing) return true;
+        state.advance = play;
+        state.closing = true;
+        clearTimeout(state.timer);
+        this._els.nextPrompt.hidden = true;
+        if (state.unregister) this._navigation.requestBack(event);
+        else this._disposeNextEpisode(true);
+        return true;
+    }
+
+    _disposeNextEpisode(settle = false) {
+        const state = this._nextPrompt;
+        if (!state) return;
+        this._nextPrompt = null;
+        clearTimeout(state.timer);
+        state.unregister?.();
+        this._els.nextPrompt.hidden = true;
+        this._els.overlay.inert = state.inert;
+        if (settle && state.advance) {
+            this._afterInformationCloses(() => {
+                if (state.current() && this.canAdvanceEpisode()) state.play();
+            });
+        } else if (settle && this._sleepExpired && !document.hidden) {
+            this._els.sleepBack?.focus();
+        } else if (settle && this.isActive() && !document.hidden) {
+            this.showControls();
+            if (this._seekReadyCheck) this._afterInformationCloses(() => this._seekReadyCheck?.());
+        }
+    }
+
+    _handleNextAction(action, event) {
+        const state = this._nextPrompt;
+        if (!state) return false;
+        if (state.closing) return true;
+        const { nextCancel, nextPlay } = this._els;
+        if (action === RemoteActions.BACK) this._closeNextEpisode(false, event);
+        else if (action === RemoteActions.OK) {
+            (document.activeElement === nextPlay || document.activeElement === nextCancel
+                ? document.activeElement : state.selected).click();
+        } else if (event.key === 'Tab') {
+            state.selected = document.activeElement === nextPlay ? nextCancel : nextPlay;
+            state.selected.focus();
+        } else if (action === RemoteActions.LEFT || action === RemoteActions.RIGHT) {
+            const leading = document.documentElement?.dir === 'rtl' ? RemoteActions.RIGHT : RemoteActions.LEFT;
+            state.selected = action === leading ? nextPlay : nextCancel;
+            state.selected.focus();
+        }
+        return true;
+    }
+
+    getSleepCheckpoint() { return this._sleep?.checkpoint(); }
+
+    checkSleep(ended = false) { return this._sleep?.check(ended) ?? true; }
+
+    _renderSleep({ value, seconds, warning }) {
+        const { sleepStatus, sleepText, sleepAnnouncement } = this._els;
+        if (!sleepStatus || (value === 'off' && sleepStatus.hidden)) return;
+        sleepStatus.hidden = value === 'off';
+        sleepStatus.classList.toggle('vplayer__sleep--fullscreen', this._isFullscreen);
+        sleepStatus.classList.toggle('vplayer__sleep--warning', !!warning);
+        const text = value === 'off' ? '' : value === 'end' ? t('sleepEnd') :
+            t(warning ? 'sleepWarning' : 'sleepRemaining', { time: formatters().elapsed(seconds) });
+        if (sleepText.textContent !== text) sleepText.textContent = text;
+        const announcement = warning ? t('sleepWarningAnnouncement') : '';
+        if (sleepAnnouncement.textContent !== announcement) sleepAnnouncement.textContent = announcement;
+    }
+
+    stopExpiredRecovery(fullscreen = false) {
+        this._isFullscreen = fullscreen;
+        this._expireSleep();
+    }
+
+    dismissSleepNotice() {
+        if (!this._sleepExpired) return;
+        this._sleepExpired = false;
+        this._removeKeyHandler();
+        this._renderSleep({ value: 'off' });
+    }
+
+    _expireSleep() {
+        this._onSleep?.();
+        this.stop();
+        if (this._accountCurrent?.() === false) return;
+        this._sleepExpired = true;
+        const { sleepStatus, sleepText, sleepBack, sleepAnnouncement } = this._els;
+        if (!sleepStatus) return;
+        sleepStatus.classList.toggle('vplayer__sleep--fullscreen', this._isFullscreen);
+        sleepStatus.hidden = false;
+        sleepText.textContent = sleepAnnouncement.textContent = t('sleepStopped');
+        sleepBack.hidden = !this._isFullscreen;
+        if (this._isFullscreen) {
+            this._installKeyHandler();
+            if (!document.hidden && !this._quick?.active && !this._information) sleepBack.focus();
+        }
     }
 
     _isWebOSHttp() {
@@ -915,7 +1129,7 @@ class VideoPlayer {
         const info = this._currentInfo;
         const canReopen = () => this.isActive() && this._currentInfo === info &&
             !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false;
-        if (!canReopen() || this._reopenAttempt) return;
+        if (!this.checkSleep() || !canReopen() || this._reopenAttempt) return;
         if (!info.authorizeReopen) {
             this._reloadCurrentSource(count);
             return;
@@ -923,7 +1137,7 @@ class VideoPlayer {
         const request = this._reopenAttempt = {};
         const current = () => this._reopenAttempt === request && canReopen();
         const settle = decision => {
-            if (!current()) return;
+            if (!this.checkSleep() || !current()) return;
             this._reopenAttempt = null;
             if (decision.format) {
                 this._reloadCurrentSource(count);
@@ -1124,7 +1338,7 @@ class VideoPlayer {
 
     openQuickSettings() {
         if (!this._quick || this._quick.active || !this._reader.getSnapshot()?.ready ||
-            !this.isActive() || !this._isFullscreen || this._selectionActive || this._information ||
+            !this.isActive() || !this._isFullscreen || this._selectionActive || this._nextPrompt || this._information ||
             this._informationSettlement || this._navigation.backRepairDelay?.() || this._terminalFailure ||
             this._retryOnOK || this._els.video.error || document.hidden || this._accountCurrent?.() === false ||
             this._canOpenPlaybackLayer?.() === false) return false;
@@ -1141,6 +1355,7 @@ class VideoPlayer {
             onClose: restoreFocus => {
                 const complete = this._quickAfterClose;
                 this._quickAfterClose = null;
+                if (this._sleepExpired && !document.hidden) this._els.sleepBack?.focus();
                 if (!current()) return;
                 this._showOverlay();
                 if (restoreFocus) {
@@ -1201,6 +1416,20 @@ class VideoPlayer {
                 },
             });
         }
+        if (this._sleep) {
+            const label = value => {
+                const key = value === 'off' ? 'sleepOff' : value === 'end' ? 'sleepEnd' : 'sleepMinutes';
+                return this._sleepLabel(key, value, language);
+            };
+            rows.push({
+                id: 'sleep', title: this._sleepLabel('sleepTitle', 0, language),
+                detail: this._sleepLabel('sleepSessionHelp', 0, language),
+                value: this._sleep.value,
+                items: sleepOptions.filter(value => !this._isLive || value !== 'end')
+                    .map(value => ({ value, label: label(value) })),
+                confirm: value => ({ ok: this.checkSleep() && this._sleep?.start(value, this._isLive) === true }),
+            });
+        }
         for (const kind of ['audio', 'captions']) {
             const tracks = this._tracks?.options(kind);
             if (!tracks) continue;
@@ -1218,9 +1447,13 @@ class VideoPlayer {
         return rows;
     }
 
+    _sleepLabel(key, value, language) {
+        return t(key, { minutes: Number.isFinite(value) ? formatters(language).number(value) : '' }, language);
+    }
+
     openStreamInformation() {
         if (!this._reader?.getSnapshot()?.ready || !this.isActive() || !this._isFullscreen ||
-            this._accountCurrent?.() === false || this._selectionActive || this._quick?.active || this._information ||
+            this._accountCurrent?.() === false || this._selectionActive || this._nextPrompt || this._quick?.active || this._information ||
             this._informationSettlement || this._retryOnOK || this._els.video.error ||
             this._canOpenPlaybackLayer?.() === false) return false;
         const { infoPanel, infoClose, infoTitle } = this._els;

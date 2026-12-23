@@ -182,10 +182,10 @@ export class App {
 
     // ─── Page navigation ─────────────────────────────────────────
 
-    async _restorePlayback({ liveState, liveReference, streamInfo, listPage, listState, itemInfo }) {
+    async _restorePlayback({ liveState, liveReference, sleepCheckpoint, streamInfo, listPage, listState, itemInfo }) {
         // Rebuild Back destinations without mounting or fetching the intermediate pages.
         WebOSBackHandler.pushPageState(PAGES.HOME);
-        if (liveState) return this._showLiveTV(false, liveState, liveReference);
+        if (liveState) return this._showLiveTV(false, liveState, liveReference, sleepCheckpoint);
         if (listPage) {
             this._savedPageId = listPage;
             this._savedPageState = listState;
@@ -234,13 +234,13 @@ export class App {
         });
     }
 
-    async _showLiveTV(skipPush, restoreState, recoveryReference) {
+    async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint) {
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
         this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
             bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge));
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
-        await this._currentPage.mount(this._container, restoreState, recoveryReference);
+        await this._currentPage.mount(this._container, restoreState, recoveryReference, sleepCheckpoint);
     }
 
     _posterGridMetrics() {

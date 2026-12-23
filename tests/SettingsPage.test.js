@@ -389,7 +389,7 @@ test('playback shows one seek-pair picker and commits both allowed values under 
     const page = new SettingsPage({ reader, writer: { commit } });
     WebOSBackHandler.pushPageState(PAGES.SETTINGS);
     await page.mount(f.element());
-    assert.equal(page.rowButtons.length, 5);
+    assert.equal(page.rowButtons.length, 7);
     page.rowButtons[1].click();
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(!page.picker.choices.some(choice => choice.value === '30/15'));
@@ -402,7 +402,7 @@ test('playback shows one seek-pair picker and commits both allowed values under 
     f.pop();
     snapshot.effective['player.resume'] = 'auto';
     page.refresh();
-    assert.equal(page.rowButtons.length, 4);
+    assert.equal(page.rowButtons.length, 6);
     page.destroy();
 });
 

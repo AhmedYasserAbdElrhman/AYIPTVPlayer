@@ -50,6 +50,13 @@ const TEXT = {
     'settings.player.resume.value.ask': ['Ask', 'السؤال أولًا'],
     'settings.player.resume.value.auto': ['Resume automatically', 'استئناف تلقائي'],
     'settings.player.resume.value.start-over': ['Start over', 'البدء من جديد'],
+    'settings.player.nextEpisode.name': ['Next episode', 'الحلقة التالية'],
+    'settings.player.nextEpisode.help': ['After the current episode ends, offer the next episode in its season.', 'بعد انتهاء الحلقة الحالية، اعرض الحلقة التالية من الموسم نفسه.'],
+    'settings.player.nextEpisode.value.off': ['Off', 'إيقاف'],
+    'settings.player.nextEpisode.value.ask': ['Ask', 'السؤال أولًا'],
+    'settings.player.nextEpisode.value.auto': ['Automatic after 10 seconds', 'تلقائي بعد ١٠ ثوانٍ'],
+    'settings.player.sleep.name': ['Default sleep timer', 'مؤقت النوم الافتراضي'],
+    'settings.player.sleep.help': ['Applies when a viewing session starts. End of this video applies to movies and episodes.', 'يُطبَّق عند بدء جلسة المشاهدة. ينطبق خيار نهاية هذا الفيديو على الأفلام والحلقات.'],
     'settings.player.resumePromptSeconds.name': ['Resume question timeout', 'مهلة سؤال الاستئناف'],
     'settings.player.resumePromptSeconds.help': ['Until answered pauses playback while the question is open.', 'الخيار «حتى الإجابة» يوقف التشغيل مؤقتًا أثناء عرض السؤال.'],
     'settings.player.resumePromptSeconds.value.until-answered': ['Until answered', 'حتى الإجابة'],
@@ -330,6 +337,10 @@ export default class SettingsPage {
     }
 
     _value(item, value) {
+        if (item.id === 'player.sleep') {
+            const key = value === 'off' ? 'sleepOff' : value === 'end' ? 'sleepEnd' : 'sleepMinutes';
+            return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
+        }
         if (item.section === 'player' && typeof value === 'number') return this._seconds(value);
         return typeof value === 'boolean' ? this.t(value ? 'on' : 'off') :
             this.t('settings.' + item.id + '.value.' + value, String(value));

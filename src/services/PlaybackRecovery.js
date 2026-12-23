@@ -1,3 +1,4 @@
+import { validSleepCheckpoint } from './SleepTimer.js';
 import Settings from '../config/settings.js';
 import { accountScope } from './AccountScope.js';
 import { isMediaId, matchesPlaybackReference, resolvePlaybackReference } from './PlaybackReference.js';
@@ -93,6 +94,11 @@ function stagePlayback(page, fromDetails, listPage, listState) {
     } else return;
 
     if (session) {
+        const sleep = page.getSleepCheckpoint?.();
+        if (sleep) {
+            if (!validSleepCheckpoint(sleep, state.savedAt, !!state.liveState)) return false;
+            state.sleep = { value: sleep.value, deadline: sleep.deadline };
+        }
         const entry = WatchHistoryService.getById(state.historyId);
         if (!entry) return false;
         if (entry.contentType === 'live') {
@@ -129,6 +135,7 @@ export function takePlayback() {
 
         const entry = WatchHistoryService.getById(state.historyId);
         if (!entry) return null;
+        if (session && state.sleep !== undefined && !validSleepCheckpoint(state.sleep, Date.now(), entry.contentType === 'live')) return null;
         const ext = session ? entry.reference?.extension : entry.url.match(/\.([a-z0-9]+)$/i)?.[1];
         if (!ext) return null;
         const episode = entry.contentType === 'episode';
@@ -145,7 +152,8 @@ export function takePlayback() {
         }
         if (state.liveState) {
             if (!live || String(state.liveState.playingId) !== String(entry.contentId)) return null;
-            return session ? { liveState: cleanNavigation(state.liveState), liveReference: state.reference }
+            return session ? { liveState: cleanNavigation(state.liveState), liveReference: state.reference,
+                ...(state.sleep && { sleepCheckpoint: state.sleep }) }
                 : { liveState: state.liveState };
         }
         if (!Number.isFinite(state.currentTime) || state.currentTime < 0) return null;
@@ -156,6 +164,7 @@ export function takePlayback() {
             seriesId: entry.seriesId, seriesName: entry.seriesName,
             season: entry.season, episodeIdx: entry.episodeIdx, episodeNumber: entry.episodeNumber,
             startPaused: !live, startTime: state.currentTime,
+            ...(session && state.sleep && { sleepCheckpoint: state.sleep }),
         };
         if (state.replay) {
             const { contentId, season, episodeIdx, episodeNumber, ext, historyKey } = state.replay;

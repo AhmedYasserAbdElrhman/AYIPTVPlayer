@@ -43,6 +43,8 @@ function defaults() {
         choice('player.fit', 'account', 4, 'contain', ['contain', 'cover', 'fill'], 'video-fit'),
         choice('player.resume', 'account', 5, 'ask', ['ask', 'auto', 'start-over'], 'resume'),
         choice('player.resumePromptSeconds', 'account', 6, 8, [8, 15, 30, 'until-answered'], 'resume'),
+        choice('player.nextEpisode', 'account', 8, 'off', ['off', 'ask', 'auto'], 'next-episode'),
+        choice('player.sleep', 'account', 9, 'off', ['off', 15, 30, 45, 60, 90, 'end'], 'sleep-timer', undefined, 'next'),
     ];
     const live = [
         choice('live.output', 'account', 1, 'auto', ['auto', 'hls', 'ts'], 'live-output', undefined, 'next'),

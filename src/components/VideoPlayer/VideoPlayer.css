@@ -354,3 +354,49 @@
 .vplayer--quick-controls .vplayer__overlay:not(.vplayer__overlay--visible) {
     visibility: hidden;
 }
+
+.vplayer__next-prompt:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+    display: grid;
+    place-items: center;
+    background: rgba(0, 0, 0, .72);
+}
+
+.vplayer__next-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+}
+
+.vplayer__sleep:not([hidden]) {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-start: 12px;
+    z-index: 6;
+    padding: .6em 1em;
+    border: 1px solid currentColor;
+    border-radius: .4em;
+    background: #161616;
+    color: #fff;
+}
+
+.vplayer__sleep.vplayer__sleep--fullscreen {
+    position: fixed;
+    inset-block-start: 5vh;
+    inset-inline-start: 5vw;
+    z-index: 201;
+}
+
+.vplayer__sleep--warning .vplayer__sleep-text { font-weight: 700; }
+
+.vplayer__sleep-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.vplayer__sleep-back { margin-inline-start: 16px; }

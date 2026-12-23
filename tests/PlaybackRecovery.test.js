@@ -363,3 +363,30 @@ test('scoped Live history and recovery never derive the recorded URL before tune
     assert.equal(takePlayback().streamInfo.url, undefined);
     assert.equal(build.mock.callCount(), 0);
 });
+
+test('scoped sleep checkpoint preserves the deadline and suppresses expired cold replay', async t => {
+    const { AccountScope, configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { entry } = fixture(t, 'movie');
+    WatchHistoryService.getById.mock.restore();
+    const scope = new AccountScope({ storage: localStorage });
+    scope.bind({ ownerId: 'owner', styleId: 'style', sourceId: 'source', generation: 4 }, () => true);
+    configureAccountScope(scope);
+    t.after(() => configureAccountScope(null));
+    const page = new PlayerPage();
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(page._player, 'isActive', () => true);
+    t.mock.method(page._player, 'getCurrentTime', () => 40);
+    const sleep = { value: 15, deadline: now + 60_000 };
+    t.mock.method(page, 'getSleepCheckpoint', () => sleep);
+    page._recordHistory({
+        contentId: entry.contentId, contentType: 'movie', url: VodService.getStreamUrl(entry.contentId, 'mp4'),
+    });
+    assert.equal(savePlayback(page), true);
+    now += 10_000;
+    assert.deepEqual(takePlayback()?.streamInfo.sleepCheckpoint, sleep);
+    assert.equal(savePlayback(page), true);
+    now = sleep.deadline;
+    assert.equal(takePlayback(), null);
+    assert.equal(takePlayback(), null);
+});

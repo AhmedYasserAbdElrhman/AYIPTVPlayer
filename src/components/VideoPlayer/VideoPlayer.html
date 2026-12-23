@@ -45,8 +45,24 @@
         </div>
     </div>
 
+    <div class="vplayer__next-prompt" role="dialog" aria-modal="true" aria-labelledby="next-episode-title" hidden>
+        <div class="vplayer__stream-card">
+            <h2 id="next-episode-title">{{t:nextEpisodeTitle}}</h2>
+            <p class="vplayer__next-countdown" hidden></p>
+            <div class="vplayer__next-actions">
+                <button class="settings-control vplayer__next-play" type="button">{{t:nextEpisodePlay}}</button>
+                <button class="settings-control vplayer__next-cancel" type="button">{{t:nextEpisodeCancel}}</button>
+            </div>
+        </div>
+    </div>
+
     <div class="vplayer__error" role="status">
         <span class="vplayer__error-icon">✕</span>
         <span class="vplayer__error-text">{{t:playbackError}}</span>
     </div>
+</div>
+<div class="vplayer__sleep" hidden>
+    <span class="vplayer__sleep-text"></span>
+    <span class="vplayer__sleep-announcement" role="status"></span>
+    <button class="settings-control vplayer__sleep-back" type="button" hidden>{{t:back}}</button>
 </div>

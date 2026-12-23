@@ -1527,3 +1527,139 @@ test('cold replay refreshes a missing-title label from the provider number witho
     assert.equal(page._historyEntry.contentId, movie.contentId);
     assert.equal(load.mock.callCount(), 1);
 });
+
+const automationEpisode = {
+    contentId: '7', contentType: 'episode', seriesId: '3', season: '1', episodeIdx: 0,
+    url: 'https://example.invalid/episode.mp4', title: 'Synthetic series',
+    episodes: [{ id: '7', season: 1 }, { id: '8', season: 1 }],
+};
+
+test('genuine episode end offers Play now once and commits playback after the managed layer closes', async t => {
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/next.mp4');
+    const { page, node, video, back, history, pop, load } = await mount(t, {
+        stream: automationEpisode, values: { 'player.nextEpisode': 'ask' }, navigation: WebOSBackHandler,
+    });
+    video.send('ended');
+    assert.equal(history.state.layerId, undefined);
+    video.ended = true;
+    video.send('ended');
+    const layer = history.state.layerId;
+    assert.ok(layer);
+    video.send('ended');
+    assert.equal(history.state.layerId, layer);
+    assert.equal(node('next-prompt').hidden, false);
+    assert.equal(page._player.openQuickSettings(), false);
+    node('next-play').click();
+    node('next-play').click();
+    assert.equal(back.mock.callCount(), 1);
+    assert.equal(url.mock.callCount(), 0);
+    pop();
+    await Promise.resolve();
+    assert.equal(url.mock.callCount(), 1);
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(page._historyEntry.contentId, '8');
+});
+
+test('automatic next waits ten seconds and Back cancels it without leaving the player', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/next.mp4');
+    const { key, back, pop, node, video, runTimer, history } = await mount(t, {
+        stream: automationEpisode, values: { 'player.nextEpisode': 'auto' }, navigation: WebOSBackHandler,
+    });
+    video.ended = true;
+    video.send('ended');
+    assert.equal(node('next-countdown').textContent, 'Playing in 10s');
+    now += 9_000;
+    runTimer(1000);
+    assert.equal(node('next-countdown').textContent, 'Playing in 1s');
+    key('Escape');
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    assert.equal(history.state.page, 'player');
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(url.mock.callCount(), 0);
+    assert.equal(node('next-prompt').hidden, true);
+});
+
+test('timer and VOD end stop playback once, save progress and take precedence over automatic next', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/next.mp4');
+    const { page, root, video, save, load, history } = await mount(t, {
+        stream: automationEpisode, values: { 'player.nextEpisode': 'auto', 'player.sleep': 15 },
+        navigation: WebOSBackHandler,
+    });
+    const deadline = page.getSleepCheckpoint().deadline;
+    now = deadline - 1;
+    page._player.checkSleep();
+    assert.equal(root.querySelector('.vplayer__sleep-text').textContent, 'Playback stops in 0:01');
+    now = deadline;
+    video.currentTime = video.duration;
+    video.ended = true;
+    video.send('ended');
+    video.send('ended');
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(url.mock.callCount(), 0);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(page.getRecoveryState(), null);
+    assert.equal(root.querySelector('.vplayer__sleep-text').textContent, 'Playback stopped by sleep timer');
+});
+
+test('sleep deadline survives a Live source change and must be checked before foreground resume', async t => {
+    let now = 10_000;
+    t.mock.method(Date, 'now', () => now);
+    const { page, play, load, root } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: { 'player.sleep': 15 },
+    });
+    const original = page.getSleepCheckpoint();
+    now += 60_000;
+    page._player.load({ url: 'https://example.invalid/channel.m3u8', mode: 'fullscreen', live: true });
+    assert.deepEqual(page.getSleepCheckpoint(), original);
+    document.hidden = true;
+    page.onBackground();
+    now = original.deadline;
+    document.hidden = false;
+    page.onForeground();
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(load.mock.callCount(), 3);
+    assert.equal(root.querySelector('.vplayer__sleep-text').textContent, 'Playback stopped by sleep timer');
+});
+
+test('sleep modes use the session picker and omit end of video on Live', async t => {
+    const { page } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: { 'player.sleep': 'off' }, language: 'ar',
+    });
+    const sleep = page._player._quickRows('ar', () => true).find(row => row.id === 'sleep');
+    assert.deepEqual(sleep.items.map(item => item.value), ['off', 15, 30, 45, 60, 90]);
+    assert.equal(sleep.title, 'مؤقت النوم');
+    assert.equal(sleep.confirm(30).ok, true);
+    assert.equal(page.getSleepCheckpoint().value, 30);
+});
+
+for (const suspend of [false, true]) {
+    test('automatic selection ' + (suspend ? 'is invalidated by suspension after its timer fires' : 'starts one episode at the deadline'), async t => {
+        let now = 10_000;
+        t.mock.method(Date, 'now', () => now);
+        const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/next.mp4');
+        const { page, pop, back, runTimer, video, load } = await mount(t, {
+            stream: automationEpisode, values: { 'player.nextEpisode': 'auto' }, navigation: WebOSBackHandler,
+        });
+        video.ended = true;
+        video.send('ended');
+        now += 10_000;
+        runTimer(1000);
+        assert.equal(back.mock.callCount(), 1);
+        if (suspend) {
+            document.hidden = true;
+            page.onBackground();
+            document.hidden = false;
+            page.onForeground();
+        }
+        pop();
+        await Promise.resolve();
+        assert.equal(url.mock.callCount(), suspend ? 0 : 1);
+        assert.equal(load.mock.callCount(), suspend ? 1 : 2);
+    });
+}
