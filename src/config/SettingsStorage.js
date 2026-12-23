@@ -26,7 +26,7 @@ class SettingsStorage {
      * Loads settings from storage, decrypting credentials.
      * @returns {Promise<Object|null>}
      */
-    static async load() {
+    static async load(canRestore = () => true) {
         if (typeof localStorage === 'undefined') return null;
 
         try {
@@ -36,16 +36,18 @@ class SettingsStorage {
 
             const data = JSON.parse(stored);
 
+            if (!canRestore(data.accountSession)) return null;
             if (data._version != null && ![1, STORAGE_VERSION].includes(data._version)) return null;
             if (data._version === STORAGE_VERSION) {
                 if (typeof data.credentials !== 'string') return null;
                 const credentials = await this._decrypt(data.credentials);
-                if (localStorage.getItem(STORAGE_KEY) !== stored) return null;
+                if (!canRestore(data.accountSession) || localStorage.getItem(STORAGE_KEY) !== stored) return null;
                 this._loadedAnchor = stored;
                 data.credentials = credentials;
             } else if (connectionData(data.credentials)) {
                 // Complete the legacy upgrade once, before restoring a session.
-                await this.save(data, () => localStorage.getItem(STORAGE_KEY) === stored);
+                await this.save(data, () => canRestore(data.accountSession) && localStorage.getItem(STORAGE_KEY) === stored);
+                if (!canRestore(data.accountSession)) return null;
             } else if (data.credentials != null) return null;
 
             delete data._version;
@@ -70,6 +72,24 @@ class SettingsStorage {
         if (data._version !== STORAGE_VERSION || typeof data.credentials !== 'string') return null;
         if (this._loadedAnchor !== value) throw new Error('Settings changed');
         return { accountSession: data.accountSession, anchor: data.credentials, server: data.server };
+    }
+
+    /** Metadata only. Startup can reject a saved owner before decrypting its credentials. */
+    static canRestoreSavedSession(canRestore) {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw !== null && canRestore(JSON.parse(raw)?.accountSession);
+    }
+
+    static bindVerifiedSession(session) {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const state = this.readProtectedState();
+        if (!state || state.accountSession != null || this.hasPendingLegacyLogout() ||
+            localStorage.getItem(STORAGE_KEY) !== raw) throw new Error('Settings changed');
+        const bound = JSON.stringify({ ...JSON.parse(raw), accountSession: session });
+        localStorage.setItem(STORAGE_KEY, bound);
+        if (localStorage.getItem(STORAGE_KEY) !== bound) throw new Error('Settings binding unavailable');
+        this._loadedAnchor = bound;
+        return this.readProtectedState();
     }
 
     static async prepareSave(data) {

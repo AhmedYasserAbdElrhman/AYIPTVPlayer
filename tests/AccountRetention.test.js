@@ -101,7 +101,9 @@ async function application(t) {
     let key;
     let now = 1000;
     let verification;
+    let encrypt = () => {};
     let calls = 0;
+    let decryptions = 0;
     let reject = false;
     let scope;
     globalThis.localStorage = storage;
@@ -113,8 +115,14 @@ async function application(t) {
         Settings._initialized = false;
         delete globalThis.localStorage;
     });
-    t.mock.method(CryptoHelper, 'encrypt', async () => 'synthetic-active-ciphertext');
-    t.mock.method(CryptoHelper, 'decrypt', async () => JSON.stringify({ username: 'test-account', password: 'test-secret' }));
+    t.mock.method(CryptoHelper, 'encrypt', async () => {
+        await encrypt();
+        return 'synthetic-active-ciphertext';
+    });
+    t.mock.method(CryptoHelper, 'decrypt', async () => {
+        ++decryptions;
+        return JSON.stringify({ username: 'test-account', password: 'test-secret' });
+    });
     t.mock.method(client, 'execute', async () => {
         ++calls;
         if (verification) await verification;
@@ -134,8 +142,8 @@ async function application(t) {
     return {
         map, storage, auth, Settings, progress, restart, captureAccountGuard,
         scope: () => scope, now: value => { now = value; },
-        pause: value => { verification = value; }, denyLogin: value => { reject = value; },
-        calls: () => calls, currentKey: () => key, loseKey: () => { key = undefined; },
+        pause: value => { verification = value; }, interceptEncryption: callback => { encrypt = callback; }, denyLogin: value => { reject = value; },
+        calls: () => calls, decryptions: () => decryptions, currentKey: () => key, loseKey: () => { key = undefined; },
         start: () => new SplashPage().run(),
         login: host => auth.login(host, '80', 'test-account', 'test-secret'),
         style: () => scope.bridge.reader.getSnapshot().effective['appearance.highContrast'],
@@ -275,4 +283,191 @@ test('offline expiry with a denied purge preserves another owner’s credentials
     assert.equal(f.map.get('iptv_settings'), credentials);
     assert.equal(f.map.has('iptv_appearance.' + a.styleId), false);
     assert.equal(f.style(), true);
+});
+
+test('verified legacy v2 startup binds its exact unchanged ciphertext and scoped sign-out works after restart', async t => {
+    const f = await application(t);
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const envelope = {
+        _version: 2, server: { host: 'provider-a.invalid', port: '80', useSSL: false },
+        credentials: 'untouched-legacy-ciphertext', ui: { theme: 'dark' },
+    };
+    f.map.set('iptv_settings', JSON.stringify(envelope));
+    assert.ok(await f.start());
+    const bound = JSON.parse(f.map.get('iptv_settings'));
+    assert.equal(bound.credentials, envelope.credentials);
+    assert.deepEqual(bound.accountSession, f.scope().capture());
+    assert.deepEqual(bound.accountSession, f.Settings.accountSession);
+    const { accountSession } = bound;
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(f.scope().capture(), accountSession);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    assert.equal(f.map.has('iptv_settings'), false);
+    configureAccountScope(null);
+});
+
+test('interrupted return is verified early, but expired or invalid-clock credentials are never decrypted or sent', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const original = f.scope().capture();
+    assert.equal((await f.setStyle()).ok, true);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    const set = f.storage.setItem;
+    let interrupt = true;
+    f.storage.setItem = (key, value) => {
+        if (interrupt && key === 'iptv_account_retention' && JSON.parse(value).records.length === 0) {
+            throw new Error('interrupted after installing envelope');
+        }
+        set(key, value);
+    };
+    await assert.rejects(f.login('provider-a.invalid'));
+    assert.notEqual(JSON.parse(f.map.get('iptv_settings')).accountSession.activationId, original.activationId);
+    const pending = f.map.get('iptv_account_retention');
+    const interruptedEnvelope = f.map.get('iptv_settings');
+    const calls = f.calls();
+    const decryptions = f.decryptions();
+    for (const invalidTime of [NaN, 999]) {
+        f.now(invalidTime);
+        f.restart();
+        assert.equal(await f.start(), null);
+        assert.equal(f.calls(), calls);
+        assert.equal(f.decryptions(), decryptions);
+        assert.equal(f.Settings.validate().valid, false);
+    }
+
+    interrupt = false;
+    f.now(1000 + RETENTION_MS - 1);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.scope().capture().ownerId, original.ownerId);
+    assert.equal(f.style(), true);
+    assert.equal(f.map.get('iptv_settings'), interruptedEnvelope);
+
+    f.map.set('iptv_account_retention', pending);
+    const remove = f.storage.removeItem;
+    f.storage.removeItem = key => {
+        if (key === 'iptv_settings') throw new Error('denied');
+        remove(key);
+    };
+    f.now(1000 + RETENTION_MS);
+    const earlyCalls = f.calls();
+    const earlyDecryptions = f.decryptions();
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.calls(), earlyCalls);
+    assert.equal(f.decryptions(), earlyDecryptions);
+    assert.equal(f.Settings.validate().valid, false);
+    assert.equal(f.map.get('iptv_settings'), interruptedEnvelope);
+});
+
+test('readable expiry journal write denial quarantines only the expired owner and preserves another owner’s startup', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const a = f.scope().capture();
+    assert.equal((await f.setStyle()).ok, true);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    await f.login('provider-b.invalid');
+    const b = f.scope().capture();
+    const library = f.scope().bridge.appearanceLibrary;
+    library.preview(library.list()[0].id);
+    assert.equal((await library.copy()).ok, true);
+    const credentials = f.map.get('iptv_settings');
+    f.now(1000 + RETENTION_MS);
+    const set = f.storage.setItem;
+    let failState = 'deleting';
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_account_retention' && (JSON.parse(value).records[0]?.state ?? 'removed') === failState) {
+            throw new Error('denied');
+        }
+        set(key, value);
+    };
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.scope().capture().ownerId, b.ownerId);
+    assert.equal(f.map.get('iptv_settings'), credentials);
+    assert.equal(f.map.has('iptv_appearance.' + a.styleId), true);
+    assert.deepEqual(f.scope().bridge.appearanceLibrary.list(), []);
+    f.now(1000 + RETENTION_MS - 1);
+    assert.deepEqual(f.scope().bridge.appearanceLibrary.list(), []);
+    f.now(1000 + RETENTION_MS);
+    failState = 'removed';
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.scope().capture().ownerId, b.ownerId);
+    assert.equal(f.map.get('iptv_settings'), credentials);
+    assert.equal(f.map.has('iptv_appearance.' + a.styleId), false);
+    assert.equal(f.style(), true);
+
+    const read = f.storage.getItem;
+    f.storage.getItem = key => {
+        if (key === 'iptv_account_retention') throw new Error('unreadable');
+        return read(key);
+    };
+    const calls = f.calls();
+    const decryptions = f.decryptions();
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.calls(), calls);
+    assert.equal(f.decryptions(), decryptions);
+});
+
+for (const pendingWork of ['association lookup', 'credential staging']) {
+    test('expiry during ' + pendingWork + ' starts fresh using the same verified response', async t => {
+        const f = await application(t);
+        await f.login('provider-a.invalid');
+        const a = f.scope().capture();
+        assert.equal((await f.setStyle()).ok, true);
+        assert.equal(f.auth.logout({ clearCredentials: true }), true);
+        f.now(1000 + RETENTION_MS - 1);
+        const crossDeadline = () => f.now(1000 + RETENTION_MS);
+        const scope = f.scope();
+        if (pendingWork === 'association lookup') {
+            const resolve = scope.resolve.bind(scope);
+            t.mock.method(scope, 'resolve', async (...args) => {
+                const identity = await resolve(...args);
+                crossDeadline();
+                return identity;
+            });
+        } else f.interceptEncryption(crossDeadline);
+        const calls = f.calls();
+        await f.login('provider-a.invalid');
+        assert.equal(f.calls(), calls + 1);
+        assert.notEqual(f.scope().capture().ownerId, a.ownerId);
+        assert.equal(f.style(), false);
+        assert.equal(f.map.has('iptv_appearance.' + a.styleId), false);
+    });
+}
+
+test('foreground maintenance replaces the previous timer and backs off a denied overdue purge', async () => {
+    const { createRetentionMaintenance } = await import('../src/integrations/settings/DataActions.js');
+    let now = 1000;
+    let deadline = 1200;
+    let pendingPurge = false;
+    let refreshes = 0;
+    const timers = new Map();
+    const maintenance = createRetentionMaintenance({
+        retention: { recover: () => ({ ok: true, pendingPurge }), nextDeadline: () => deadline },
+        clock: () => now,
+        refreshPreview: () => { ++refreshes; },
+        schedule(callback, delay) {
+            const id = Symbol();
+            timers.set(id, { callback, delay });
+            return id;
+        },
+        cancel: id => timers.delete(id),
+    });
+    maintenance.run();
+    const [backgroundTimer] = timers.keys();
+    assert.deepEqual(Array.from(timers.values(), timer => timer.delay), [200]);
+    now = 1300;
+    pendingPurge = true;
+    maintenance.run();
+    assert.equal(timers.has(backgroundTimer), false);
+    assert.deepEqual(Array.from(timers.values(), timer => timer.delay), [60_000]);
+    assert.equal(refreshes, 2);
+    pendingPurge = false;
+    deadline = null;
+    maintenance.run();
+    assert.equal(timers.size, 0);
 });

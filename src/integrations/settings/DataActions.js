@@ -94,3 +94,30 @@ export function createDataActions({ storage, removeCredentials }) {
 
     return Object.freeze({ read, write, removeCredentials, clearTransient, purge });
 }
+
+/** Startup, foreground and timer callbacks share one bounded maintenance schedule. */
+export function createRetentionMaintenance({
+    retention, clock, refreshPreview, schedule = setTimeout, cancel = clearTimeout,
+}) {
+    let timer;
+    let generation = 0;
+
+    function run() {
+        cancel(timer);
+        const currentGeneration = ++generation;
+        const result = retention.recover();
+        refreshPreview();
+        const deadline = retention.nextDeadline();
+        const retry = !result.ok || result.pendingPurge;
+        if (deadline === null && !retry) return;
+        const remaining = deadline === null ? Infinity : Math.max(0, deadline - clock());
+        const retryDelay = 60_000;
+        const delay = retry && remaining === 0 ? retryDelay
+            : Math.min(remaining, retry ? retryDelay : 2_147_483_647);
+        timer = schedule(() => {
+            if (generation === currentGeneration) run();
+        }, delay);
+    }
+
+    return Object.freeze({ run });
+}

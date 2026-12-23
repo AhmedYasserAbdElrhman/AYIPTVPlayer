@@ -66,7 +66,7 @@ class SplashPage {
         const attempt = this._restoreAttempt = new AbortController();
         try {
             if (!XtreamAuth.prepareAccountAccess()) return null;
-            await Settings.init();
+            await Settings.init(session => XtreamAuth.mayLoadSavedAccount(session));
             if (attempt.signal.aborted || !this._hasSavedCredentials()) return null;
 
             this.setStatus('Authenticating…');

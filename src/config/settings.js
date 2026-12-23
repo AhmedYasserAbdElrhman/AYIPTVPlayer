@@ -42,9 +42,9 @@ class Settings {
      * Loads settings from encrypted storage.
      * Must be called once during startup before reading credentials.
      */
-    async init() {
+    async init(canRestore) {
         if (this._initialized) return;
-        await this._loadFromStorage();
+        await this._loadFromStorage(canRestore);
         this._initialized = true;
     }
 
@@ -59,6 +59,13 @@ class Settings {
         this.credentials = { ...credentials };
         publish(confirmedState);
         this._notify('connection', this.export());
+    }
+
+    bindVerifiedSession(session) {
+        const confirmed = SettingsStorage.bindVerifiedSession(session);
+        ++this._saveRevision;
+        this.accountSession = session;
+        return confirmed;
     }
 
     /**
@@ -180,8 +187,8 @@ class Settings {
      * Loads settings from encrypted storage.
      * @private
      */
-    async _loadFromStorage() {
-        const data = await SettingsStorage.load();
+    async _loadFromStorage(canRestore) {
+        const data = await SettingsStorage.load(canRestore);
         if (data) {
             this._importing = true;
             this.import(data);

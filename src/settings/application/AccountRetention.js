@@ -5,6 +5,21 @@ const done = Object.freeze({ ok: true });
 
 /** The port performs synchronous, verified storage mutations in one application document. */
 export function createAccountRetention({ clock, port }) {
+    const observedExpiry = new Set();
+    const isOpen = (record, time) => !observedExpiry.has(record.activationId) && isRetentionOpen(record, time);
+
+    function writeExpiry(before, after) {
+        try {
+            port.write(after);
+            return after;
+        } catch {
+            const readable = port.read();
+            const actual = JSON.stringify(readable);
+            if (actual === JSON.stringify(after)) return readable;
+            if (actual === JSON.stringify(before)) return null;
+            throw new Error('Unexpected retention state');
+        }
+    }
     function get(records, identity) {
         const found = records.find(record => record.ownerId === identity.ownerId);
         if (found && !sameOwner(found, identity)) throw new Error('Owner mismatch');
@@ -49,17 +64,26 @@ export function createAccountRetention({ clock, port }) {
             if (retentionDeadline(time) === null) return unavailable;
             for (const record of records) {
                 if (time < record.logoutAt) continue;
-                if (record.state === 'retained' && time < record.deadline) continue;
+                if (isOpen(record, time)) continue;
+                observedExpiry.add(record.activationId);
                 if (record.state !== 'deleting') {
-                    records = records.map(item => item === record ? { ...item, state: 'deleting' } : item);
-                    port.write(records);
+                    const marked = writeExpiry(records, records.map(item => item.ownerId === record.ownerId
+                        ? { ...item, state: 'deleting' } : item));
+                    if (!marked) {
+                        pendingPurge = true;
+                        continue;
+                    }
+                    records = marked;
                 }
                 if (!port.purge(record)) {
                     pendingPurge = true;
                     continue;
                 }
-                records = records.filter(item => item.ownerId !== record.ownerId);
-                port.write(records);
+                const cleared = writeExpiry(records, records.filter(item => item.ownerId !== record.ownerId));
+                if (cleared) {
+                    records = cleared;
+                    observedExpiry.delete(record.activationId);
+                } else pendingPurge = true;
             }
             return pendingPurge ? Object.freeze({ ok: true, pendingPurge }) : done;
         } catch { return unavailable; }
@@ -72,7 +96,7 @@ export function createAccountRetention({ clock, port }) {
             const records = port.read();
             expected = get(records, identity);
             valid = !records.some(record => record.state === 'signing-out') &&
-                (!expected || (expected.activationId !== identity.activationId && isRetentionOpen(expected, clock())));
+                (!expected || (expected.activationId !== identity.activationId && isOpen(expected, clock())));
         } catch { /* The claim stays invalid. */ }
 
         function current() {
@@ -81,7 +105,7 @@ export function createAccountRetention({ clock, port }) {
                 const records = port.read();
                 const found = get(records, identity);
                 return !records.some(record => record.state === 'signing-out') &&
-                    JSON.stringify(found) === JSON.stringify(expected) && (!found || isRetentionOpen(found, clock()));
+                    JSON.stringify(found) === JSON.stringify(expected) && (!found || isOpen(found, clock()));
             } catch { return false; }
         }
 
@@ -94,7 +118,28 @@ export function createAccountRetention({ clock, port }) {
                 return true;
             } catch { return false; }
         }
-        return Object.freeze({ current, activate });
+        function expired() {
+            const time = clock();
+            return !!expected && (observedExpiry.has(expected.activationId) ||
+                (retentionDeadline(time) !== null && time >= expected.deadline));
+        }
+        return Object.freeze({ current, activate, expired });
+    }
+
+    function canRestore(identity) {
+        try {
+            const time = clock();
+            if (retentionDeadline(time) === null) return false;
+            const records = port.read();
+            if (records.some(record => record.state === 'signing-out')) return false;
+            // An unbound legacy envelope can only enter before retention records exist.
+            if (identity == null) return records.length === 0;
+            const identifiers = [identity.ownerId, identity.styleId, identity.sourceId, identity.activationId];
+            if (!identifiers.every(id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id)) ||
+                !Number.isSafeInteger(identity.generation) || identity.generation < 1) return false;
+            const record = get(records, identity);
+            return !record || (identity.activationId !== record.activationId && isOpen(record, time));
+        } catch { return false; }
     }
 
     function donors(recipient) {
@@ -102,7 +147,7 @@ export function createAccountRetention({ clock, port }) {
             const time = clock();
             const records = port.read();
             if (records.some(record => record.state === 'signing-out')) return [];
-            return records.filter(record => record.ownerId !== recipient.ownerId && isRetentionOpen(record, time))
+            return records.filter(record => record.ownerId !== recipient.ownerId && isOpen(record, time))
                 .map(({ ownerId, styleId, sourceId, generation, activationId, deadline }) =>
                     Object.freeze({ ownerId, styleId, sourceId, generation, activationId, deadline }));
         } catch { return []; }
@@ -112,10 +157,11 @@ export function createAccountRetention({ clock, port }) {
         try {
             const time = clock();
             if (retentionDeadline(time) === null) return null;
-            const deadlines = port.read().filter(record => record.state === 'retained').map(record => record.deadline);
+            const deadlines = port.read().filter(record => record.state === 'retained' &&
+                !observedExpiry.has(record.activationId)).map(record => record.deadline);
             return deadlines.length ? Math.min(...deadlines) : null;
         } catch { return null; }
     }
 
-    return Object.freeze({ begin, recover, admit, isEligible, donors, nextDeadline });
+    return Object.freeze({ begin, recover, admit, canRestore, isEligible, donors, nextDeadline });
 }

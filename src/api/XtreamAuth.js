@@ -68,10 +68,32 @@ class XtreamAuth {
 
         // The verification response, including provider identity, must precede expiry and matching.
         if (scope?.retention && !this.prepareAccountAccess()) throw new Error('Pending sign-out cleanup');
+        return this._activateVerified({
+            connection, authResponse, scope, restoring, initialState, persisted, current, ensureCurrent,
+        });
+    }
+
+    async _activateVerified(context, retry = true) {
+        const { scope, restoring, persisted, current } = context;
+        let admission;
+        try {
+            return await this._publishVerified(context, claim => { admission = claim; });
+        } catch (error) {
+            if (!retry || restoring || !scope?.retention || !current() || !persisted() ||
+                (!admission?.expired() && error?.code !== 'account-directory-changed') ||
+                !this.prepareAccountAccess()) throw error;
+            // Local staging crossed expiry. Reuse the current verified response against the fresh directory.
+            return this._activateVerified(context, false);
+        }
+    }
+
+    async _publishVerified({ connection, authResponse, scope, restoring, initialState, persisted, current, ensureCurrent },
+        captureAdmission) {
         let binding = null;
         let admission = null;
         let legacy = null;
         let durable = null;
+        let bindLegacy = false;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
@@ -81,6 +103,7 @@ class XtreamAuth {
             const state = initialState;
             const identity = await scope.resolve(connection, authResponse.userInfo.username, () => current() && persisted());
             ensureCurrent();
+            if (scope.retention) scope.confirmsIdentity(identity);
             const saved = state?.accountSession;
             if (restoring && saved && (saved.ownerId !== identity.ownerId || saved.styleId !== identity.styleId
                 || saved.sourceId !== identity.sourceId || !Number.isSafeInteger(saved.generation)
@@ -96,10 +119,12 @@ class XtreamAuth {
             }
             binding = Object.freeze({ ...identity, activationId, generation: restoring && saved ? prior : prior + 1 });
             admission = scope.admit(binding);
+            captureAdmission(admission);
             requireEligible();
             // Only verified restoration of the previous saved context can claim legacy data.
             // Other paths resume existing owner journals but have no proof to start a migration.
             const legacyVerified = restoring && !!state && !saved;
+            bindLegacy = legacyVerified && !!scope.retention;
             if (legacyVerified) legacy = scope.legacyPreferences?.(binding, Settings.ui);
             await scope.migration.run({
                 session: binding, connection, current: mayPublish, legacyVerified,
@@ -122,7 +147,7 @@ class XtreamAuth {
                 && candidate.generation === binding.generation && scope.isCurrent(binding),
         });
         const publish = confirmedState => {
-            if (scope && !restoring) expectedState = confirmedState;
+            if (scope && confirmedState) expectedState = confirmedState;
             if (admission && !admission.activate()) {
                 this._retireSession();
                 Settings.forgetConnection();
@@ -137,7 +162,7 @@ class XtreamAuth {
             this._invalidateCaches();
         };
         requireEligible();
-        if (restoring) publish();
+        if (restoring) publish(bindLegacy ? Settings.bindVerifiedSession(binding) : undefined);
         else {
             try { await Settings.commitConnection(connection, binding, mayPublish, publish); }
             catch { throw new Error('Cannot save verified connection'); }
@@ -228,6 +253,11 @@ class XtreamAuth {
         this._invalidateCaches();
     }
 
+    mayLoadSavedAccount(session) {
+        const retention = accountScope()?.retention;
+        return !retention || retention.canRestore(session);
+    }
+
     prepareAccountAccess() {
         try {
             const retention = accountScope()?.retention;
@@ -287,6 +317,11 @@ class XtreamAuth {
             // Settings.init() already loaded this account. Re-saving it would
             // start two more encryption jobs while Home is being mounted.
             if (signal?.aborted || !this.prepareAccountAccess() || !Settings.validate().valid) return null;
+            const retention = accountScope()?.retention;
+            if (retention && !SettingsStorage.canRestoreSavedSession(session => retention.canRestore(session))) {
+                Settings.forgetConnection();
+                return null;
+            }
             return await this._authenticate(Settings.export(true), true, signal);
         } catch (error) {
             if (!signal?.aborted) console.warn('[XtreamAuth] Failed to restore session');

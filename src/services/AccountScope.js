@@ -1,4 +1,8 @@
 import { ACCOUNT_DIRECTORY as DIRECTORY } from '../integrations/settings/DataActions.js';
+function directoryChanged() {
+    return Object.assign(new Error('Owner directory changed'), { code: 'account-directory-changed' });
+}
+
 const isOpaque = id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id);
 
 let configuredScope = null;
@@ -65,7 +69,8 @@ export class AccountScope {
                     found = identity;
                 }
             }
-            if (!current() || this.storage.getItem(DIRECTORY) !== raw) throw new Error();
+            if (!current()) throw new Error();
+            if (this.storage.getItem(DIRECTORY) !== raw) throw directoryChanged();
             if (found) return Object.freeze(found);
 
             const identity = { ownerId: this._issueId(), styleId: this._issueId(), sourceId: this._issueId() };
@@ -75,14 +80,24 @@ export class AccountScope {
             }
             const association = JSON.stringify({ identity, matchingValue });
             const matchingReference = await this._protect(association);
-            if (typeof matchingReference !== 'string' || matchingReference === association
-                || !current() || this.storage.getItem(DIRECTORY) !== raw) throw new Error();
+            if (typeof matchingReference !== 'string' || matchingReference === association || !current()) throw new Error();
+            if (this.storage.getItem(DIRECTORY) !== raw) throw directoryChanged();
             directory.owners.push({ identity, matchingReference });
             this.storage.setItem(DIRECTORY, JSON.stringify(directory));
             return Object.freeze(identity);
-        } catch {
+        } catch (error) {
+            if (error?.code === 'account-directory-changed') throw error;
             throw new Error('Cannot verify account ownership');
         }
+    }
+
+    confirmsIdentity(identity) {
+        const raw = this.storage.getItem(DIRECTORY);
+        if (raw === null) throw directoryChanged();
+        const directory = JSON.parse(raw);
+        if (directory?.version !== 1 || !Array.isArray(directory.owners)) throw new Error('Cannot verify account ownership');
+        if (!directory.owners.some(({ identity: known }) => known?.ownerId === identity.ownerId &&
+            known.styleId === identity.styleId && known.sourceId === identity.sourceId)) throw directoryChanged();
     }
 
     issueSessionId() {

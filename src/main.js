@@ -16,6 +16,7 @@ import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import Settings from './config/settings.js';
+import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
@@ -64,6 +65,13 @@ class App {
 
         // The production entry point supplies no scope until the T6/T11a gate.
         configureAccountScope(this._scope);
+        if (this._scope?.retention) {
+            const scope = this._scope;
+            this._retentionMaintenance = createRetentionMaintenance({
+                retention: scope.retention, clock: scope.clock,
+                refreshPreview: () => scope.bridge?.appearanceLibrary?.currentPreview(),
+            });
+        }
         XtreamAuth.onConnectionChanged = () => {
             WebOSBackHandler.resetNavigation();
             WatchHistoryService.invalidate();
@@ -79,9 +87,9 @@ class App {
 
         const session = await this._splash.run();
         this._applyAppearance();
-        this._maintainRetention();
+        this._retentionMaintenance?.run();
         document.addEventListener('visibilitychange', () => {
-            if (!document.hidden) this._maintainRetention();
+            if (!document.hidden) this._retentionMaintenance?.run();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
                 this._currentPage?.onBackground?.();
@@ -110,21 +118,6 @@ class App {
         if (session) {
             EpisodeCheckTask.run().catch(() => {});
         }
-    }
-
-    _maintainRetention() {
-        clearTimeout(this._retentionTimer);
-        const scope = accountScope();
-        if (!scope?.retention) return;
-        const result = scope.retention.recover();
-        scope.bridge?.appearanceLibrary?.currentPreview();
-        const deadline = scope.retention.nextDeadline();
-        const retry = !result.ok || result.pendingPurge;
-        if (deadline === null && !retry) return;
-        const remaining = deadline === null ? Infinity : Math.max(0, deadline - scope.clock());
-        this._retentionTimer = setTimeout(
-            () => this._maintainRetention(), Math.min(remaining, retry ? 60_000 : 2_147_483_647),
-        );
     }
 
     _applyAppearance() {
@@ -210,7 +203,7 @@ class App {
             this._currentPage?.showLogoutFailure?.();
             return;
         }
-        this._maintainRetention();
+        this._retentionMaintenance?.run();
         this._applyAppearance();
         history.replaceState({ page: PAGES.LOGIN }, '');
         await this._showLogin(true);
@@ -224,7 +217,7 @@ class App {
             const { session } = e.detail;
             if (!session || session !== XtreamAuth.getSession()) return;
             this._applyAppearance();
-            this._maintainRetention();
+            this._retentionMaintenance?.run();
             await this._showHome(session);
         });
 
