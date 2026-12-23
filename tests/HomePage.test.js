@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import HomePage from '../src/pages/home/home.js';
+import WatchHistoryEntry from '../src/models/WatchHistoryEntry.js';
 import RecentCard from '../src/components/RecentCard/RecentCard.js';
 import FavouritesService from '../src/services/FavouritesService.js';
 import LiveService from '../src/api/LiveService.js';
@@ -310,4 +311,21 @@ test('Arabic recent movies format release years only in the card display', t => 
     assert.equal(rendered.id, item.id);
     assert.equal(rendered.name, item.name);
     assert.equal(item.meta, '2026');
+});
+
+test('Home uses the stored episode number for a recent series at a different index', t => {
+    const page = home();
+    const previous = globalThis.document;
+    globalThis.document = { documentElement: { lang: 'ar' } };
+    t.after(() => { globalThis.document = previous; });
+    const create = t.mock.method(RecentCard, 'create', () => ({}));
+    t.mock.method(FavouritesService, 'has', () => false);
+    const entry = new WatchHistoryEntry({
+        id: 'series:12', contentId: '88', contentType: 'episode', seriesId: '12',
+        season: '1', episodeIdx: 0, episodeNumber: 5,
+    });
+    HomePage.prototype._createRecentCard.call(page, entry.toRecentCard());
+    assert.equal(create.mock.calls[0].arguments[0].meta, 'م١ · ح٥');
+    assert.equal(entry.episodeIdx, 0);
+    assert.equal(entry.getProgressKey(), 'episode:12:1:88');
 });

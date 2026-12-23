@@ -1511,3 +1511,19 @@ test('cold replay displays a provider title when the existing season read return
     assert.match(node('subtitle').textContent, /Episode 5/);
     assert.equal(load.mock.callCount(), 1);
 });
+
+test('cold replay refreshes a missing-title label from the provider number without reloading', async t => {
+    let resolve;
+    t.mock.method(SeriesService, 'getInfo', () => new Promise(done => { resolve = done; }));
+    const { node, load, page } = await mount(t, {
+        language: 'ar',
+        stream: { ...movie, contentType: 'episode', seriesId: '12', season: '1', episodeIdx: 0, startPaused: true },
+    });
+    assert.match(node('subtitle').textContent, /الحلقة ١/);
+    resolve({ episodes: { 1: [{ id: movie.contentId, sort: 5 }] } });
+    await Promise.resolve();
+    assert.match(node('subtitle').textContent, /الحلقة ٥/);
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(page._historyEntry.contentId, movie.contentId);
+    assert.equal(load.mock.callCount(), 1);
+});

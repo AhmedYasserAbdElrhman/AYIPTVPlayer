@@ -22,7 +22,9 @@ function element() {
             classes.clear();
             value.split(' ').forEach(name => classes.add(name));
         },
+        get innerHTML() { return this.markup; },
         set innerHTML(html) {
+            this.markup = html;
             this.children = [];
             const id = html.match(/<button [^>]*id="([^"]+)"/)?.[1];
             if (id) this.appendChild(Object.assign(element(), { id }));
@@ -275,4 +277,15 @@ test('Arabic Details mirrors season arrows and scrolls long provider titles with
     focused(el.seasons.children[1]);
     assert.equal(el.seasons.children[1].dataset.season, '2');
     assert.equal(el.seasons.children[1].textContent, 'الموسم ٢');
+});
+
+test('Continue and the episode row display provider sort when episode_num is absent', t => {
+    const season = { 1: [{ id: '88', sort: 5 }] };
+    const { page, el, press, requests } = setup(t, season, { season: 1, episodeIdx: 0 });
+    globalThis.document.documentElement = { lang: 'ar' };
+    page._renderSeriesDetails(page._info);
+    assert.equal(el.episodes.children[0].children[0].textContent, '٥');
+    assert.match(el.actions.innerHTML, /الحلقة ٥/);
+    press('Enter');
+    assert.deepEqual(requests.map(({ contentId, episodeIdx }) => [contentId, episodeIdx]), [['88', 0]]);
 });

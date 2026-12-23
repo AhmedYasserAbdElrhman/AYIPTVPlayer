@@ -65,10 +65,11 @@ class WatchHistoryEntry {
      */
     toRecentCard(progress) {
         const isSeries = this.contentType === 'episode';
+        const number = this.episodeNumber ?? ((this.episodeIdx ?? 0) + 1);
         return {
             id: this.id,
             name: isSeries ? (this.seriesName || this.name) : this.name,
-            meta: isSeries ? ('S' + this.season + ' · E' + ((this.episodeIdx ?? 0) + 1)) : this.meta,
+            meta: isSeries ? ('S' + this.season + ' · E' + number) : this.meta,
             type: isSeries ? 'series' : this.contentType,
             thumbnail: this.thumbnail,
             progress: progress?.percentage || 0,

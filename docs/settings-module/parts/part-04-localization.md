@@ -52,3 +52,11 @@ node --test tests/*.test.js
 ```
 
 The last checkpoint is green focused and full Node verification. Next action is independent re-review of the correction SHA, both isolated builds, and browser and physical LG checks.
+
+### Episode display number re-review checkpoint
+
+Re-review found inconsistent episode labels when the provider's episode number differs from the catalogue position. The clean correction is verified. Next action is to reproduce the three display paths before changing them.
+
+Home uses the stored episode number in recent series cards. Continue uses the same catalogue number and sort fallback as the episode row. Cold replay updates the subtitle from a matching season response when it supplies a title or number. The existing provider title is retained when the response supplies only a number. The episode ID, saved progress position and decoder load are preserved.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** All three focused regressions first reproduced episode 1 at index 0 when episode 5 was available. The corrected focused suite passed 112/112 and the full suite passed 358/358 with no failures, skips or cancellations. The cold replay fixture verified one video load. The last checkpoint is green Node verification and whitespace checks. Next action is independent re-review and both isolated package builds.

@@ -411,7 +411,8 @@ class MediaDetailsPage {
         this._resetBtn = null;
         this._el.actions.innerHTML = '';
         if (resume) {
-            const title = resume.title || resume.name || t('episode', { number: formatters().digits(resume.episode_num ?? this._watchPosition.episodeIdx + 1) });
+            const number = resume.episode_num ?? resume.sort ?? (this._watchPosition.episodeIdx + 1);
+            const title = resume.title || resume.name || t('episode', { number: formatters().digits(number) });
             this._el.actions.innerHTML =
                 '<button class="details-play details-play--continue" id="details-continue">' +
                 PLAY_SVG + '<span>' + t('continue') + ' · ' +

@@ -465,7 +465,8 @@ class PlayerPage {
     async _restoreEpisodeControls(contentId) {
         try {
             const info = await SeriesService.getInfo(this._seriesId);
-            if (!this.isAccountCurrent() || String(this._historyEntry?.contentId) !== String(contentId)) return;
+            const playing = this._historyEntry;
+            if (!this.isAccountCurrent() || String(playing?.contentId) !== String(contentId)) return;
             const episodes = info?.episodes?.[this._season];
             const index = episodes?.findIndex(ep => String(ep.id) === String(contentId)) ?? -1;
             if (index < 0) return;
@@ -473,9 +474,12 @@ class PlayerPage {
             this._episodeIdx = index;
             const episode = episodes[index];
             const title = episode.title || episode.name;
-            if (title) {
+            const number = episode.episode_num ?? episode.sort;
+            if (title || number != null) {
                 this._player.setSubtitle(this._displaySubtitle({
-                    contentType: 'episode', season: this._season, episodeTitle: title,
+                    contentType: 'episode', season: this._season, subtitle: playing.meta,
+                    episodeNumber: number ?? playing.episodeNumber, episodeIdx: index,
+                    ...(title && { episodeTitle: title }),
                 }));
             }
             this._player.setEpisodeNavigation(true);
