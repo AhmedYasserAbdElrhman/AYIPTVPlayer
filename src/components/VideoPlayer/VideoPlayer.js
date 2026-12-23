@@ -80,6 +80,14 @@ class VideoPlayer {
         this._onEnded = () => this._handleEnded();
         this._onError = () => this._handleError();
         this._onLoadedMeta = () => this._onMetadataReady();
+        this._onDurationChange = () => {
+            if (!this._reader) return;
+            this._updateTimelineDuration();
+            this._restorePosition();
+        };
+        this._onProgress = () => {
+            if (this._reader) this._restorePosition();
+        };
         this._onWaiting = () => {
             if (!this.isActive() || this._paused || this._retryOnOK || this._els.video.error || this._retryTimer !== null) return;
             clearTimeout(this._loadingTimer);
@@ -112,7 +120,7 @@ class VideoPlayer {
             }
             this._cancelStartup();
             this._retryCount = 0;
-            this._savedTime = 0;
+            if (!this._reader || !this._pendingRestoreTime) this._savedTime = 0;
         };
     }
 
@@ -318,7 +326,8 @@ class VideoPlayer {
     getCurrentTime() {
         const video = this._els.video;
         // Skip progress saves while the native player reports an unconfirmed position.
-        return !video || video.seeking || video.error ? 0 : video.currentTime;
+        return !video || video.seeking || video.error || (this._reader && this._pendingRestoreTime > 0)
+            ? 0 : video.currentTime;
     }
 
     getRecoveryTime() {
@@ -379,6 +388,8 @@ class VideoPlayer {
         v.addEventListener('ended', this._onEnded);
         v.addEventListener('error', this._onError);
         v.addEventListener('loadedmetadata', this._onLoadedMeta);
+        v.addEventListener('durationchange', this._onDurationChange);
+        v.addEventListener('progress', this._onProgress);
         v.addEventListener('waiting', this._onWaiting);
         v.addEventListener('canplay', this._onCanPlay);
 
@@ -427,6 +438,8 @@ class VideoPlayer {
         v.removeEventListener('ended', this._onEnded);
         v.removeEventListener('error', this._onError);
         v.removeEventListener('loadedmetadata', this._onLoadedMeta);
+        v.removeEventListener('durationchange', this._onDurationChange);
+        v.removeEventListener('progress', this._onProgress);
         v.removeEventListener('waiting', this._onWaiting);
         v.removeEventListener('canplay', this._onCanPlay);
     }
@@ -437,6 +450,7 @@ class VideoPlayer {
         const video = this._els.video;
         this._progressStart = 0;
         this._pendingRestoreTime = this._savedTime;
+        if (this._reader) this._resetTimeline();
         this._retryOnOK = false;
         this._cancelStartup();
         clearTimeout(this._loadingTimer);
@@ -709,14 +723,19 @@ class VideoPlayer {
         const video = this._els.video;
         const currentInfo = this._currentInfo;
         const notify = () => {
-            if (!this.isActive() || this._currentInfo !== currentInfo || this._isLive ||
-                video.error || video.seeking || !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
-                (video.currentSrc && video.currentSrc !== video.src)) return;
+            if (this._seekReadyCheck !== notify || !this.isActive() || this._currentInfo !== currentInfo ||
+                this._information || this._isLive || video.error || video.seeking ||
+                !(video.readyState >= 3) || !Number.isFinite(video.duration) ||
+                !this._hasCurrentMediaSource()) return;
             callback(video.duration, video.seekable);
         };
         const events = ['canplay', 'progress', 'durationchange'];
+        this._seekReadyCheck = notify;
         events.forEach(event => video.addEventListener(event, notify));
-        return () => events.forEach(event => video.removeEventListener(event, notify));
+        return () => {
+            if (this._seekReadyCheck === notify) this._seekReadyCheck = null;
+            events.forEach(event => video.removeEventListener(event, notify));
+        };
     }
 
     isPlaying() {
@@ -728,8 +747,15 @@ class VideoPlayer {
         if (this.isActive()) this._showOverlay();
     }
 
+    _hasCurrentMediaSource() {
+        const video = this._els.video;
+        return !video.currentSrc || video.currentSrc === video.src;
+    }
+
     _restorePosition() {
-        if (this._pendingRestoreTime > 0) this.seekTo(this._pendingRestoreTime);
+        if (this.isActive() && this._pendingRestoreTime > 0 && this._hasCurrentMediaSource()) {
+            this.seekTo(this._pendingRestoreTime, { exact: true });
+        }
     }
 
     _syncPlayState(playing) {
@@ -803,7 +829,9 @@ class VideoPlayer {
         if (code === 3) msg = 'Decode error';
         if (code === 4) msg = retryLimit ? 'Could not load video' : 'Source not supported';
 
-        if (retryLimit && !this._isLive && !video.seeking) this._savedTime = video.currentTime || this._savedTime;
+        if (retryLimit && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
+            this._savedTime = video.currentTime || this._savedTime;
+        }
         if (this._paused) {
             this._els.errorText.textContent = 'Playback paused. Press OK to retry.';
             this._els.errorWrap.classList.add('vplayer__error--active');
@@ -865,19 +893,41 @@ class VideoPlayer {
         }
     }
 
+    _resetTimeline() {
+        this._lastTimeSec = -1;
+        this._els.timeTotal.textContent = '--:--';
+        this._els.timeCurrent.textContent = '0:00';
+        this._els.progressFill.style.width = '0%';
+    }
+
+    _updateTimelineDuration() {
+        if (!this.isActive() || this._isLive || !this._hasCurrentMediaSource()) return;
+        const duration = this._els.video.duration;
+        if (Number.isFinite(duration) && duration > 0) {
+            this._els.timeTotal.textContent = this._formatTime(duration);
+            this._updateProgress();
+        } else {
+            this._resetTimeline();
+        }
+    }
+
     _onMetadataReady() {
         if (!this.isActive() || this._retryOnOK || this._els.video.error) return;
         this._cancelRetry();
         this._els.errorWrap.classList.remove('vplayer__error--active');
         // A paused metadata-only load may not emit canplay until the first OK.
         if (this._paused) this._showLoading(false);
+        if (this._reader) {
+            this._updateTimelineDuration();
+            this._restorePosition();
+            return;
+        }
         const v = this._els.video;
         if (!this._isLive && v.duration && isFinite(v.duration)) {
             this._els.root.classList.remove('vplayer--live');
             this._els.timeTotal.textContent = this._formatTime(v.duration);
-            if (this._reader) this._restorePosition();
-            else if (this._savedTime > 0) this.seekTo(this._savedTime);
-        } else if (this._isLive || !this._reader) {
+            if (this._savedTime > 0) this.seekTo(this._savedTime);
+        } else {
             // Live stream — hide progress/time, show LIVE badge
             this._isLive = true;
             this._els.root.classList.add('vplayer--live');
@@ -965,6 +1015,9 @@ class VideoPlayer {
         }
         if (this.isActive()) this._showOverlay();
         state.afterClose?.();
+        // Let the History handler finish removing the Info layer before readiness can open a prompt.
+        const check = this._seekReadyCheck;
+        if (check) Promise.resolve().then(check);
     }
 
     _infoText(english, arabic) {

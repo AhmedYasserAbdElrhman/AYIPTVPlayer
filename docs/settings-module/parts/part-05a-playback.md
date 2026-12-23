@@ -2,7 +2,7 @@
 
 ## Status and provenance
 
-Candidate for independent review · 23 December 2026. Branch `codex/settings-part-05a-playback` at approved parent `08d93be6af8a5712cb27cfe65e6a887cb6583b0a`. The parent includes [Part 02 navigation](part-02-navigation.md), including its correction at `d15cd70`, and [Part 03a appearance](part-03a-appearance.md). Author `play_author` gpt-6.2-sol medium. Reviewer `play_review` gpt-6.2-sol high. Usage unavailable. No model escalation.
+Corrected candidate for independent re-review · 23 December 2026. Branch `codex/settings-part-05a-playback` at approved parent `08d93be6af8a5712cb27cfe65e6a887cb6583b0a`. The parent includes [Part 02 navigation](part-02-navigation.md), including its correction at `d15cd70`, and [Part 03a appearance](part-03a-appearance.md). Author `play_author` gpt-6.2-sol medium. Reviewer `play_review` gpt-6.2-sol high. Usage unavailable. No model escalation.
 
 ## Scope and outcomes
 
@@ -47,3 +47,15 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified checkpoint is green full and focused Node suites and the source whitespace check. The candidate SHA is reported separately after the authorized local commit. The next action is independent review of the exact baseline-to-candidate diff, followed by default and opt-in builds run by the Orchestrator. Check read-only information timing, combined Back with an in-flight prompt or info layer, and scope disablement before integration. Perform browser and authorized device acceptance against a synthetic account when the device stage is approved.
+
+### Correction checkpoint
+
+Independent review of `343882a9d6c026f85d5a1a6a0c9ef9c0ce254cc2` identified three playback defects. Four focused regressions reproduced them on the reviewed revision.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| P1 · Resume could stack above Info during media readiness. Backgrounding could leave a hidden Info layer consuming input. | Readiness waits while Info is open or closing. The current readiness observer is checked after its History layer has closed. Backgrounding invalidates the deferred observer. The real Back handler tests cover dismissal, background, one active layer, and return to player input. |
+| P2 · Paused recovery could seek to the nearest available boundary and lose its original target. | Recovery keeps the exact target through metadata, progress, duration changes and retries until the range admits it. An unconfirmed target stays available to recovery and is excluded from watched progress. The short-range fixture expands in steps and confirms one successful seek while paused. |
+| P2 · Unknown VOD duration could leave stale timeline state after a source change. | Each scoped load clears the previous fill and timestamps. Metadata and duration changes report the active source's duration when known. The source-change fixture verifies the placeholder and later update. |
+
+**AUTOMATED** — Corrected focused suite 96/96 and full suite 262/262, zero skips or cancellations. The last verified checkpoint includes source whitespace verification. The next action is independent re-review of the correction and isolated package verification on the reported correction SHA. No browser, physical LG or provider was used for this correction.

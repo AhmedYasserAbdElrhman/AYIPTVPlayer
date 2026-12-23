@@ -270,8 +270,8 @@ class PlayerPage {
             if (policy.resume === 'auto') return;
 
             const resumePlaying = policy.prompt === 'until-answered' && this._player.isPlaying();
-            if (policy.prompt === 'until-answered') this._player.pause();
             this._player.holdControls(true);
+            if (policy.prompt === 'until-answered') this._player.pause();
             const resume = await this._resumeAlert.show(this._rootEl, position, policy.prompt);
             if (!current()) return;
             this._resumeAttempt = null;

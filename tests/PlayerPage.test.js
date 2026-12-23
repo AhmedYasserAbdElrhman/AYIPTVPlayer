@@ -5,6 +5,7 @@ import TemplateEngine from '../src/utils/templateEngine.js';
 import WatchHistoryService from '../src/services/WatchHistoryService.js';
 import PlaybackProgressService from '../src/services/PlaybackProgressService.js';
 import SeriesService from '../src/api/SeriesService.js';
+import WebOSBackHandler from '../src/utils/WebOSBackHandler.js';
 
 const movie = { contentId: '123', contentType: 'movie', url: 'https://example.invalid/movie.mp4' };
 
@@ -36,11 +37,25 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     const timers = new Map();
     const back = t.mock.fn();
     const document = Object.assign(new Element(), { hidden, createElement: () => new Element() });
+    const window = Object.assign(new Element(), { location: { href: 'https://example.invalid/' } });
+    const entries = [];
+    let entry = -1;
+    const history = {
+        get state() { return entries[entry]; },
+        pushState(state) { entries.splice(++entry, entries.length, state); },
+        back,
+    };
+    window.history = history;
     const globals = {
-        document, window: { history: { back } },
-        requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+        document, window, history, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     };
     Object.assign(globalThis, globals);
+    if (navigation) {
+        navigation.install();
+        navigation.pushPageState('details');
+        navigation.pushPageState('player');
+    }
+    const pop = () => window.send('popstate', { state: entries[--entry] });
     let publish;
     const reader = values && {
         getSnapshot: () => ({ ready: true, effective: values }),
@@ -50,6 +65,7 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     const page = new PlayerPage({ reader, navigation });
     t.after(() => {
         if (!page._isDestroyed) page.destroy();
+        navigation?.uninstall();
         for (const name of Object.keys(globals)) delete globalThis[name];
     });
     t.mock.method(TemplateEngine, 'load', async () => {});
@@ -86,7 +102,7 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
         else root.send('canplay'); // Simulate capture of a non-bubbling media event.
     }
     await Promise.resolve();
-    return { page, root, node, video, key, timers, runTimer, back, save, seek, play, controls, load, update };
+    return { page, root, node, video, key, timers, runTimer, back, save, seek, play, controls, load, update, pop, history };
 }
 
 for (const action of ['Yes', 'No', 'Back', 'history Back', 'timeout']) {
@@ -581,7 +597,7 @@ test('scoped automatic resume waits for canplay and never shows a question', asy
     assert.equal(root.child, undefined);
 });
 
-test('scoped start over leaves progress intact and paused recovery wins over auto resume', async t => {
+test('paused recovery wins over scoped auto resume', async t => {
     const { root, video, seek } = await mount(t, {
         savedTime: 62, values: { 'player.resume': 'auto' }, stream: { ...movie, startPaused: true, startTime: 25 },
     });
@@ -695,4 +711,96 @@ test('backgrounding an untimed question leaves the video paused and releases the
     assert.equal(video.paused, true);
     assert.equal(root.child, null);
     assert.equal(seek.mock.callCount(), 0);
+});
+
+test('History keeps Info and the resume prompt exclusive through asynchronous dismissal', async t => {
+    const { page, node, root, video, key, back, pop, history } = await mount(t, {
+        ready: false, savedTime: 62, values: {}, navigation: WebOSBackHandler,
+    });
+    assert.equal(page._player.openStreamInformation(), true);
+    const infoLayer = history.state.layerId;
+    video.send('canplay');
+    await Promise.resolve();
+    assert.equal(root.child, undefined);
+    assert.equal(history.state.layerId, infoLayer);
+    key('Escape');
+    video.send('progress');
+    assert.equal(back.mock.callCount(), 1);
+    assert.equal(node('stream-info').hidden, true);
+    assert.equal(history.state.layerId, infoLayer);
+    pop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(root.child);
+    assert.notEqual(history.state.layerId, infoLayer);
+    assert.equal(page._player.openStreamInformation(), false);
+    key('Escape');
+    assert.equal(page._player.openStreamInformation(), false);
+    pop();
+    await Promise.resolve();
+    assert.equal(root.child, null);
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(history.state.page, 'player');
+    assert.equal(back.mock.callCount(), 2);
+    key('Enter');
+    assert.equal(video.paused, true);
+});
+
+test('backgrounding during deferred resume closes only Info and returns controls to the player', async t => {
+    const { page, root, video, key, back, pop, history } = await mount(t, {
+        ready: false, savedTime: 62, values: {}, navigation: WebOSBackHandler,
+    });
+    assert.equal(page._player.openStreamInformation(), true);
+    video.send('canplay');
+    await Promise.resolve();
+    document.hidden = true;
+    page.onBackground();
+    assert.equal(back.mock.callCount(), 1);
+    pop();
+    document.hidden = false;
+    page.onForeground();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(history.state.page, 'player');
+    assert.equal(root.child, undefined);
+    assert.equal(video.paused, true);
+    key('Enter');
+    assert.equal(video.paused, false);
+});
+
+test('paused scoped recovery waits for the exact position while the seekable range expands', async t => {
+    const { page, video, seek, play } = await mount(t, {
+        ready: false, values: {}, stream: { ...movie, startPaused: true, startTime: 60 },
+    });
+    let end = 10;
+    video.seekable = { length: 1, start: () => 0, end: () => end };
+    video.send('loadedmetadata');
+    video.send('canplay');
+    assert.equal(video.currentTime, 0);
+    assert.equal(page._player.getRecoveryTime(), 60);
+    end = 50;
+    video.send('progress');
+    assert.equal(video.currentTime, 0);
+    end = 80;
+    video.send('progress');
+    video.send('canplay');
+    assert.equal(video.currentTime, 60);
+    assert.equal(video.paused, true);
+    assert.equal(play.mock.callCount(), 0);
+    assert.equal(seek.mock.calls.filter(call => call.result === true).length, 1);
+});
+
+test('switching VOD clears the old timeline until the new duration is known', async t => {
+    const { page, video, node } = await mount(t, { values: {} });
+    video.currentTime = 120;
+    page._player.seekTo(120);
+    assert.equal(node('time-total').textContent, '5:00');
+    video.duration = NaN;
+    page._player.load({ ...movie, mode: 'fullscreen' });
+    video.send('loadedmetadata');
+    assert.equal(node('time-current').textContent, '0:00');
+    assert.equal(node('time-total').textContent, '--:--');
+    assert.equal(node('progress-fill').style.width, '0%');
+    video.duration = 420;
+    video.send('durationchange');
+    assert.equal(node('time-total').textContent, '7:00');
 });
