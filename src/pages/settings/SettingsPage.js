@@ -1,4 +1,5 @@
 import { PAGES } from '../../config/AppConstants.js';
+import { videoFitText } from '../../services/PlaybackPolicy.js';
 import SettingPicker, { dismissEditing } from '../../components/SettingPicker/SettingPicker.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -35,11 +36,11 @@ const TEXT = {
     'settings.player.controlsSeconds.value.always': ['Always show', 'إظهار دائمًا'],
     'settings.player.seekSeconds.name': ['Seek steps', 'خطوات التقديم والترجيع'],
     'settings.player.seekSeconds.help': ['Choose the timeline and channel-button steps together. The large step is at least as long as the timeline step.', 'اختر خطوتَي شريط التقدم وزر القنوات معًا. الخطوة الكبيرة تساوي خطوة الشريط أو تزيد عنها.'],
-    'settings.player.fit.name': ['Video fit', 'ملاءمة الفيديو'],
-    'settings.player.fit.help': ['Contain preserves the whole image. Fill crops the edges. Stretch can distort the image.', 'الاحتواء يحافظ على الصورة كاملة. الملء يقتطع الحواف. التمديد قد يشوّه الصورة.'],
-    'settings.player.fit.value.contain': ['Contain', 'احتواء'],
-    'settings.player.fit.value.cover': ['Crop to fill', 'ملء مع اقتصاص'],
-    'settings.player.fit.value.fill': ['Stretch', 'تمديد'],
+    'settings.player.fit.name': videoFitText.name,
+    'settings.player.fit.help': videoFitText.help,
+    'settings.player.fit.value.contain': videoFitText.contain,
+    'settings.player.fit.value.cover': videoFitText.cover,
+    'settings.player.fit.value.fill': videoFitText.fill,
     'settings.player.resume.name': ['Resume playback', 'استئناف التشغيل'],
     'settings.player.resume.help': ['When opening a film or episode with saved progress.', 'عند فتح فيلم أو حلقة لها موضع محفوظ.'],
     'settings.player.resume.value.ask': ['Ask', 'السؤال أولًا'],

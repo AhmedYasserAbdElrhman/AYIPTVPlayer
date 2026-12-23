@@ -7,6 +7,7 @@ import './pages/settings/settings.css';
 import './pages/livetv/livetv.css';
 import './pages/movies/media.css';
 import './components/VideoPlayer/VideoPlayer.css';
+import './components/QuickSettings/QuickSettings.css';
 import './components/MediaCard/MediaCard.css';
 import './pages/details/details.css';
 import './pages/player/player.css';
@@ -43,6 +44,13 @@ import PlaybackProgressService from './services/PlaybackProgressService.js';
 import EpisodeNotificationsService from './services/EpisodeNotificationsService.js';
 import ImageCache from './utils/ImageCache.js';
 import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
+
+function saveDefaultFit(bridge) {
+    if (!bridge) return undefined;
+    return (value, expectedRevision) => bridge.writer.commit({
+        scope: 'account', expectedRevision, values: { 'player.fit': value },
+    });
+}
 
 // The default package keeps its existing unscoped contrast preference.
 function legacySettings(current) {
@@ -209,7 +217,7 @@ class App {
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
         this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
-            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending);
+            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge));
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._currentPage.mount(this._container, restoreState, recoveryReference);
     }
@@ -244,7 +252,7 @@ class App {
         this._currentPage = new PlayerPage({
             reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
             liveSession: bridge ? () => XtreamAuth.getSession() : undefined,
-            activatePending: bridge?.activatePending,
+            activatePending: bridge?.activatePending, saveFit: saveDefaultFit(bridge),
         });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo);

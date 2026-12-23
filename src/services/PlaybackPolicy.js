@@ -7,6 +7,26 @@ const playbackIds = new Set([
 const definitions = createCatalog().definitions.filter(item => playbackIds.has(item.id));
 export const playbackCapabilities = Object.freeze(Object.fromEntries(definitions.map(item => [item.id, true])));
 
+const fitLabels = {
+    contain: ['Contain', 'احتواء'],
+    cover: ['Crop to fill', 'ملء مع اقتصاص'],
+    fill: ['Stretch', 'تمديد'],
+};
+
+export const videoFitText = {
+    name: ['Video fit', 'ملاءمة الفيديو'],
+    help: [
+        'Contain preserves the whole image. Crop to fill cuts off the edges. Stretch can distort the image.',
+        'الاحتواء يحافظ على الصورة كاملة. الملء يقتطع الحواف. التمديد قد يشوّه الصورة.',
+    ],
+    ...fitLabels,
+};
+
+export function videoFitOptions(language) {
+    const fit = definitions.find(definition => definition.id === 'player.fit');
+    return fit.allowed.map(value => ({ value, label: fitLabels[value][language.startsWith('ar') ? 1 : 0] }));
+}
+
 export function playbackPolicy(effective = {}) {
     const setting = name => {
         const item = definitions.find(definition => definition.id === 'player.' + name);

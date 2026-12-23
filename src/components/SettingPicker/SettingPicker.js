@@ -22,7 +22,7 @@ export default class SettingPicker {
         this.navigation = navigation;
         this.keydown = event => this._onKey(event);
         this.focusin = event => {
-            if (this.root && !this.root.contains(event.target)) this._focus(this.focused || this.cancel);
+            if (this.root && !this.root.hidden && !this.root.contains(event.target)) this._focus(this.focused || this.cancel);
         };
     }
 
@@ -244,7 +244,7 @@ export default class SettingPicker {
             background.removeAttribute('aria-hidden');
         }
         if (restoreFocus) {
-            invoker?.focus({ preventScroll: true });
+            if (!background?.hidden) invoker?.focus({ preventScroll: true });
             onClose?.();
         }
     }

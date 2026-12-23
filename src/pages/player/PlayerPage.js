@@ -45,7 +45,7 @@ const PROGRESS_INTERVAL = 10_000; // save progress every 10s
 class PlayerPage {
     static PAGE_ID = 'player';
 
-    constructor({ reader, navigation, liveSession, activatePending } = {}) {
+    constructor({ reader, navigation, liveSession, activatePending, saveFit } = {}) {
         this._liveSession = liveSession;
         this._activatePending = activatePending;
         this._reader = reader;
@@ -54,7 +54,7 @@ class PlayerPage {
         this._accountCurrent = captureAccountGuard();
         this._resumeAlert = new ResumeAlert(navigation);
         this._player = new VideoPlayer({
-            reader, navigation,
+            reader, navigation, saveFit,
             onRemoteAction: (action, event) => this._resumeAlert.handleAction(action, event),
         });
         this._isDestroyed = false;
@@ -70,6 +70,7 @@ class PlayerPage {
         this._terminalHandler = () => {
             this._cancelResume();
             this._player.closeStreamInformation();
+            this._player.closeQuickSettings();
         };
 
         // Episode navigation state
@@ -180,6 +181,7 @@ class PlayerPage {
         this._pendingLiveTune = null;
         if (this._player.pause() && this._progressKey?.startsWith('live:')) this._resumeLive = true;
         this._player.closeStreamInformation();
+        this._player.closeQuickSettings();
         this._saveCurrentProgress(true);
     }
 

@@ -52,7 +52,7 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit) {
         this._activatePending = activatePending;
         this._reader = reader;
         this._liveSession = liveSession;
@@ -100,7 +100,7 @@ class LiveTVPage {
         this._searchTid = null;
 
         // Components
-        this._player = new VideoPlayer({ reader, navigation: reader ? WebOSBackHandler : undefined });
+        this._player = new VideoPlayer({ reader, saveFit, navigation: reader ? WebOSBackHandler : undefined });
         this._vlist = null;   // VirtualList instance
         this._imgObs = null;   // IntersectionObserver for lazy images
         this._destroyed = false;
@@ -174,6 +174,7 @@ class LiveTVPage {
         this._cancelTune();
         if (this._player.pause()) this._resumeLive = true;
         this._player.closeStreamInformation();
+        this._player.closeQuickSettings();
     }
 
     onForeground() {

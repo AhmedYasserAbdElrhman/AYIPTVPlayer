@@ -22,21 +22,48 @@ class Element extends EventTarget {
         };
         this.style = {};
         this.nodes = {};
+        this.dataset = {};
+        this.children = [];
     }
     querySelector(selector) { return this.nodes[selector] ??= new Element(); }
-    focus() { document.activeElement = this; }
+    focus() {
+        document.activeElement = this;
+        this.send('focus');
+    }
     blur() { if (document.activeElement === this) document.activeElement = null; }
     appendChild(el) { this.child = el; el.parentNode = this; }
-    remove() { this.parentNode.child = null; this.parentNode = null; }
+    append(...nodes) {
+        for (const node of nodes) {
+            node.parentNode = this;
+            this.children.push(node);
+        }
+    }
+    set innerHTML(value) { this.firstElementChild = value ? new Element() : null; }
+    set textContent(value) { this.text = value; this.children = []; }
+    get textContent() { return this.text; }
+    contains(node) {
+        return this === node || !!node && (
+            this.children.some(child => child.contains(node)) ||
+            Object.values(this.nodes).some(child => child.contains(node)));
+    }
+    getAttribute(name) { return this[name] ?? null; }
+    matches() { return false; }
+    click() { this.send('click'); }
+    remove() {
+        if (!this.parentNode) return;
+        if (this.parentNode.child === this) this.parentNode.child = null;
+        this.parentNode.children = this.parentNode.children.filter(node => node !== this);
+        this.parentNode = null;
+    }
     setAttribute(name, value) { this[name] = value; }
     removeAttribute(name) { delete this[name]; }
     send(type, data = {}) { return this.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), data)); }
 }
 
-async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false, values, navigation, backPage = 'details' } = {}) {
+async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = false, values, navigation, saveFit, language = 'en', backPage = 'details' } = {}) {
     const timers = new Map();
     const back = t.mock.fn();
-    const document = Object.assign(new Element(), { hidden, createElement: () => new Element() });
+    const document = Object.assign(new Element(), { hidden, documentElement: { lang: language }, createElement: () => new Element() });
     const window = Object.assign(new Element(), { location: { href: 'https://example.invalid/' } });
     const entries = [];
     let entry = -1;
@@ -47,7 +74,7 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     };
     window.history = history;
     const globals = {
-        document, window, history, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+        document, window, history, getComputedStyle: el => ({ direction: el.dir || 'ltr' }), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     };
     Object.assign(globalThis, globals);
     if (navigation) {
@@ -58,17 +85,18 @@ async function mount(t, { savedTime = 0, stream = movie, ready = true, hidden = 
     const pop = () => window.send('popstate', { state: entries[--entry] });
     let publish;
     const reader = values && {
-        getSnapshot: () => ({ ready: true, effective: values }),
+        getSnapshot: () => ({ ready: true, effective: values, revisions: { account: 3 } }),
         subscribe(callback) { publish = callback; return () => { publish = undefined; }; },
     };
     const update = next => { values = next; publish?.(); };
-    const page = new PlayerPage({ reader, navigation });
+    const page = new PlayerPage({ reader, navigation, saveFit });
     t.after(() => {
         if (!page._isDestroyed) page.destroy();
         navigation?.uninstall();
         for (const name of Object.keys(globals)) delete globalThis[name];
     });
     t.mock.method(TemplateEngine, 'load', async () => {});
+    t.mock.method(TemplateEngine, 'fetch', async () => 'template');
     t.mock.method(WatchHistoryService, 'add', () => {});
     t.mock.method(PlaybackProgressService, 'get', () => savedTime ? { currentTime: savedTime } : null);
     const save = t.mock.method(PlaybackProgressService, 'saveImmediate', () => {});
@@ -1130,4 +1158,191 @@ test('a late Info pop leaves a foreground Live access check in progress', async 
     admit({ format: 'hls' });
     await Promise.resolve();
     assert.equal(play.mock.callCount(), 2);
+});
+
+test('Quick settings repeats 20 cycles without retiring playback or retaining modal resources', async t => {
+    const { page, key, node, load, controls, pop, history, timers, video, play } = await mount(t, {
+        values: {}, navigation: WebOSBackHandler,
+    });
+    const samples = new Map();
+    t.mock.method(globalThis, 'setInterval', fn => { samples.set(fn, true); return fn; });
+    const clearInterval = globalThis.clearInterval;
+    t.mock.method(globalThis, 'clearInterval', id => {
+        if (!samples.delete(id) && typeof id !== 'function') clearInterval(id);
+    });
+    video.currentTime = 80;
+    const gear = node('quick-btn');
+    const quick = page._player._quick;
+    let peakTimers = 0;
+    for (let cycle = 0; cycle < 20; cycle++) {
+        key('ArrowRight');
+        key('ArrowRight');
+        if (cycle % 2) gear.click();
+        else key('Enter');
+        await Promise.resolve();
+        assert.equal(quick.active, true);
+        assert.equal(history.state.page, 'player');
+        assert.equal(quick.state.buttons.length, 2);
+        assert.equal(samples.size, 1);
+        assert.equal(node('overlay').inert, true);
+        assert.equal([...timers.values()].includes(4000), false);
+        key('ChannelUp');
+        key('Enter');
+        await Promise.resolve();
+        assert.equal(WebOSBackHandler._layers.length, 2);
+        if (cycle % 2) key('Escape');
+        pop();
+        assert.equal(quick.active, true);
+        await Promise.resolve();
+        if (cycle % 2) quick.state.close.click();
+        pop();
+        assert.equal(quick.active, false);
+        assert.equal(WebOSBackHandler._layers.length, 0);
+        assert.equal(document.activeElement, gear);
+        assert.equal(controls.children.length, 0);
+        assert.equal(samples.size, 0);
+        peakTimers = Math.max(peakTimers, timers.size);
+    }
+    assert.ok(peakTimers <= 2);
+    assert.equal(page._player._els.video, video);
+    assert.equal(video.paused, false);
+    assert.equal(video.currentTime, 80);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(play.mock.callCount(), 1);
+});
+
+test('Arabic Quick settings previews and restores fit on background, then explicitly saves the default', async t => {
+    const saveFit = t.mock.fn(async () => ({ ok: true }));
+    const { page, key, node, pop, video, play, load } = await mount(t, {
+        values: {}, language: 'ar', navigation: WebOSBackHandler, saveFit,
+        stream: { ...movie, startPaused: true },
+    });
+    const quick = page._player._quick;
+    node('quick-btn').click();
+    await Promise.resolve();
+    assert.equal(quick.state.root.dir, 'rtl');
+    assert.match(quick.state.buttons[0].children[0].textContent, /[؀-ۿ]/);
+    key('Enter');
+    await Promise.resolve();
+    key('ArrowDown');
+    assert.equal(video.style.objectFit, 'cover');
+    assert.equal(saveFit.mock.callCount(), 0);
+    document.hidden = true;
+    page.onBackground();
+    assert.equal(video.style.objectFit, 'contain');
+    pop();
+    await Promise.resolve();
+    pop();
+    document.hidden = false;
+    page.onForeground();
+    assert.equal(quick.active, false);
+
+    node('quick-btn').click();
+    await Promise.resolve();
+    key('ArrowDown');
+    key('Enter');
+    await Promise.resolve();
+    key('ArrowDown');
+    key('Enter');
+    await Promise.resolve();
+    assert.deepEqual(saveFit.mock.calls.map(call => call.arguments), [['cover', 3]]);
+    pop();
+    pop();
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(play.mock.callCount(), 0);
+    assert.equal(video.paused, true);
+});
+
+test('Quick settings holds delayed resume until the panel closes', async t => {
+    const { page, key, node, root, pop, video, history } = await mount(t, {
+        ready: false, savedTime: 62, values: {}, navigation: WebOSBackHandler,
+    });
+    node('quick-btn').click();
+    await Promise.resolve();
+    const quickLayer = history.state.layerId;
+    video.send('canplay');
+    await Promise.resolve();
+    assert.equal(root.child, undefined);
+    key('Escape');
+    pop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(root.child);
+    assert.notEqual(history.state.layerId, quickLayer);
+    pop();
+});
+
+test('terminal error cancels the queued fit preview and nested layer before notification', async t => {
+    const { key, node, root, pop, video, history } = await mount(t, {
+        values: {}, navigation: WebOSBackHandler,
+    });
+    const failure = t.mock.fn();
+    root.addEventListener('player:error', failure);
+    node('quick-btn').click();
+    await Promise.resolve();
+    key('Enter');
+    await Promise.resolve();
+    key('ArrowDown');
+    assert.equal(video.style.objectFit, 'cover');
+    video.error = { code: 3 };
+    video.send('error');
+    assert.equal(video.style.objectFit, 'contain');
+    assert.equal(failure.mock.callCount(), 0);
+    pop();
+    await Promise.resolve();
+    pop();
+    await Promise.resolve();
+    assert.equal(history.state.layerId, undefined);
+    assert.equal(failure.mock.callCount(), 1);
+});
+
+test('fullscreen Live Quick settings consumes remote and native Back without retuning', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { page, root, video, node, key, pop, history, load } = await mount(t, {
+        stream: { ...movie, contentType: 'live' }, values: {}, navigation: WebOSBackHandler,
+    });
+    const live = new LiveTVPage();
+    live._player = page._player;
+    live._player.enterMini();
+    live._container = new Element();
+    live._cache();
+    live._el.playerMount = root;
+    live._el.chList.querySelectorAll = () => [];
+    live._playingId = 7;
+    live._region = 4;
+    t.mock.method(live, '_focusTo', () => {});
+    live._bind();
+    const switchChannel = t.mock.method(live, '_switchChannel');
+    WebOSBackHandler.pushPageState('livetv');
+    live._goFullscreen();
+
+    key('ArrowRight');
+    key('ArrowRight');
+    key('ArrowRight');
+    key('Enter');
+    await Promise.resolve();
+    assert.equal(page._player._quick.active, true);
+    key('ChannelUp');
+    key('ArrowDown');
+    key('Back');
+    pop();
+    assert.equal(page._player._quick.active, false);
+    assert.equal(document.activeElement, node('quick-btn'));
+    assert.equal(history.state.fullscreen, true);
+    assert.equal(switchChannel.mock.callCount(), 0);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(video.paused, false);
+});
+
+test('closing Quick settings keeps an already queued retry for the current item', async t => {
+    const { key, node, pop, video, load, runTimer } = await mount(t, {
+        values: {}, navigation: WebOSBackHandler,
+    });
+    node('quick-btn').click();
+    await Promise.resolve();
+    video.error = { code: 2 };
+    video.send('error');
+    key('Escape');
+    pop();
+    runTimer(2000);
+    assert.equal(load.mock.callCount(), 2);
 });

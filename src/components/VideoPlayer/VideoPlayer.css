@@ -304,6 +304,7 @@
 }
 
 .vplayer__info-btn,
+.vplayer__quick-btn,
 .vplayer__stream-close {
     min-height: 48px;
     padding: 0 18px;
@@ -315,6 +316,7 @@
 }
 
 .vplayer__info-btn:focus,
+.vplayer__quick-btn:focus,
 .vplayer__stream-close:focus {
     outline: var(--focus-width, 3px) solid var(--player-focus, #fff);
     outline-offset: 3px;
@@ -341,4 +343,14 @@
 .vplayer__stream-values {
     white-space: pre-line;
     line-height: 1.5;
+}
+
+.vplayer__quick-btn {
+    min-width: 75px;
+    min-height: 75px;
+    font-size: calc(32px * var(--text-scale, 1));
+}
+
+.vplayer--quick-controls .vplayer__overlay:not(.vplayer__overlay--visible) {
+    visibility: hidden;
 }
