@@ -1277,8 +1277,11 @@ class VideoPlayer {
 
     _reloadCurrentSource(count) {
         if (count) this._infoRetries++;
+        const info = this._currentInfo;
+        const restoreFocus = this._liveReleased && this._isFullscreen;
         this._els.errorWrap.classList.remove('vplayer__error--active');
-        this._loadSource(this._activeLiveUrl ?? this._currentInfo.url);
+        this._loadSource(this._activeLiveUrl ?? info.url);
+        if (restoreFocus && this._currentInfo === info) this.showControls();
     }
 
     _handleError(timedOut = false) {

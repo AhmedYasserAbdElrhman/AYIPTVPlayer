@@ -192,7 +192,10 @@ class LiveTVPage {
     onForeground() {
         if (!this._player.checkSleep()) return;
         if (this._returnTune) {
-            if (!this._waitOnReturn()) this._resumeReturnedTune();
+            if (this._waitOnReturn()) {
+                const status = this._autoCandidate?.resume ? this._outputDecision : { reason: 'wait-for-ok' };
+                this._offerReturnedTune(status);
+            } else this._resumeReturnedTune();
             return;
         }
         if (!this._resumeLive) return;
@@ -210,6 +213,11 @@ class LiveTVPage {
         return this._liveSession && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
     }
 
+    _offerReturnedTune(status) {
+        this._setOutputInfo(status, { resume: true });
+        if (this._el.outputAuto) this._focusTo(7, 0);
+    }
+
     async _resumeReturnedTune() {
         const waiting = this._returnTune;
         if (globalThis.document?.hidden || !this.isAccountCurrent() || this._tuneRequest) return;
@@ -223,8 +231,11 @@ class LiveTVPage {
             this._player.stopExpiredRecovery();
             return;
         }
-        if (await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep, { returning: waiting })
-            && waiting.fullscreen) this._goFullscreen();
+        const loaded = await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep, { returning: waiting });
+        if (loaded && waiting.fullscreen) this._goFullscreen();
+        if (!this._isFS && this._region === 7 && !this._autoCandidate && !globalThis.document?.hidden) {
+            this._focusTo(4, this._chIdx);
+        }
     }
 
     _applyRestoredState() {
@@ -748,8 +759,8 @@ class LiveTVPage {
     async _useAutoOnce() {
         const candidate = this._autoCandidate;
         if (!candidate) return;
-        if (this._region === 7) this._focusTo(4, this._chIdx);
         if (candidate.resume) return this._resumeReturnedTune();
+        if (this._region === 7) this._focusTo(4, this._chIdx);
         const loaded = await this._requestTune(candidate.stream, candidate.record, true, candidate.fullscreen, candidate.sleepCheckpoint);
         if (loaded && candidate.fullscreen) this._goFullscreen();
     }
@@ -767,7 +778,13 @@ class LiveTVPage {
         const result = await LiveService.getPlaybackChannel(stream.stream_id, { session, current });
         if (!current()) return false;
         this._tuneRequest = null;
-        if (options.returning && this._returnTune === options.returning) this._returnTune = null;
+        if (options.returning && this._returnTune === options.returning) {
+            if (result.retryable) {
+                this._offerReturnedTune(result);
+                return false;
+            }
+            this._returnTune = null;
+        }
         if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint, options.acceptedChannelOutput);
         if (options.acceptedChannelOutput !== undefined) this._stop();
         this._setOutputInfo(result, result.retryable && autoOnce ? previous.candidate : null);
@@ -1156,8 +1173,7 @@ class LiveTVPage {
                 if (this._player.isActive()) this._goFullscreen();
                 break;
             case 7:
-                this._useAutoOnce();
-                break;
+                return this._useAutoOnce();
             case 6:
                 this._stop();
                 break;

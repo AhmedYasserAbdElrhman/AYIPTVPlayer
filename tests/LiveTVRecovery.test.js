@@ -110,3 +110,38 @@ test('an interrupted cold Live admission retains the channel for the next suspen
     assert.equal(lookup.mock.callCount(), 1);
     assert.equal(page._returnTune, wait);
 });
+
+test('cold Live retains and refocuses Reconnect after temporary admission failure and another wake', async t => {
+    globalThis.document = { hidden: false, documentElement: {} };
+    t.after(() => { delete globalThis.document; });
+    const { default: service } = await import('../src/api/LiveService.js');
+    const session = {};
+    const reader = { getSnapshot: () => ({ ready: true, effective: { 'live.onReturn': 'wait' } }) };
+    const page = new LiveTVPage(undefined, reader, () => session);
+    const returned = { stream: { stream_id: 10 }, fullscreen: true, reference: { channel: 10 } };
+    page._returnTune = returned;
+    page._viewStreams = [{ stream_id: 20 }];
+    page._el = { outputAuto: {}, outputStatus: {} };
+    t.mock.method(page, '_focusTo', region => { page._region = region; });
+    const ids = [];
+    t.mock.method(service, 'getPlaybackChannel', async id => {
+        ids.push(id);
+        return { reason: 'catalogue-unavailable', retryable: true };
+    });
+    page.onForeground();
+    assert.equal(page._region, 7);
+    await page._enter();
+    assert.deepEqual(ids, [10]);
+    assert.equal(page.getState().playingId, 10);
+    assert.equal(page._el.outputAuto.hidden, false);
+    assert.equal(page._region, 7);
+    page._region = 4;
+    globalThis.document.hidden = true;
+    page.onBackground();
+    globalThis.document.hidden = false;
+    page.onForeground();
+    assert.equal(page._region, 7);
+    assert.deepEqual(ids, [10]);
+    await page._enter();
+    assert.deepEqual(ids, [10, 10]);
+});

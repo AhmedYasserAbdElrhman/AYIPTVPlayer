@@ -353,3 +353,23 @@ test('returning Live waits with the source released until a user resumes', t => 
     player.resume();
     assert.equal(loads.length, 2);
 });
+
+test('successful fullscreen Live reconnect restores playback control focus', async t => {
+    const { player, video, loads } = setup(t);
+    player._isLive = true;
+    player._isFullscreen = true;
+    player._paused = true;
+    player._currentInfo.authorizeReopen = async () => ({ format: 'hls' });
+    video.removeAttribute = () => { delete video.src; };
+    const focused = [];
+    player._els.liveReconnect = { hidden: true, focus: () => focused.push('reconnect') };
+    t.mock.method(player, 'showControls', () => focused.push('playback'));
+    player.waitForLive();
+    focused.length = 0;
+    player._confirmLiveReturn();
+    assert.deepEqual(focused, []);
+    await Promise.resolve();
+    assert.equal(player._els.liveReconnect.hidden, true);
+    assert.deepEqual(loads, [undefined, episode]);
+    assert.deepEqual(focused, ['playback']);
+});

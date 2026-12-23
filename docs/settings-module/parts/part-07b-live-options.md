@@ -51,3 +51,9 @@ Review of `27cb90003f52b3252a3aebc8aa8061bab7cb4e75` found gaps in explicit reop
 - Both player routes pass the device capability through alternate selection and later reconnect admission. The production capability remains HLS-only. The exercised TS route used a synthetic reader and catalogue.
 
 **AUTOMATED / SIMULATED · Node v20.12.2.** Four focused fixtures reproduced the findings before correction. The focused suite passed 224/224 and the full suite passed 393/393, without skips or cancellations. The added integration fixture passes the verified synthetic alternate through both player routes and their subsequent admission checks. Last verified checkpoint includes the two green Node suites, whitespace and sensitive-pattern checks. Next action is independent re-review of the correction SHA and isolated default and opted-in builds. Physical LG evidence remains pending.
+
+### Reconnect focus re-review checkpoint
+
+Re-review of `7dccbd5981d3353663186b141e108c20c94751e3` found two L07 interaction gaps. A transient catalogue failure now retains the embedded recovery reference and Reconnect action. Foreground restores focus to that action after another hide, so OK still requests the retained channel when the channel is outside the current filter. In-place fullscreen reconnect returns focus to the player controls after fresh admission and the source reload.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** Both regressions failed before the correction. The focused run passed 226/226 and the full suite passed 395/395 with zero failures, skips or cancellations. Last verified checkpoint includes both Node suites, whitespace and sensitive-pattern checks. Next action is independent re-review of the correction SHA, then default and opted-in package builds. Physical LG focus and connection timing remain pending.
