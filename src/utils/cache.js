@@ -54,6 +54,11 @@ class Cache {
         return entry.data;
     }
 
+    groupIdentity(keys) {
+        const identity = this._store.get(keys[0])?.group;
+        return identity && keys.every(key => this._store.get(key)?.group === identity) ? identity : null;
+    }
+
     lastGood(key) {
         return this._store.get(key)?.data ?? null;
     }
@@ -108,7 +113,8 @@ class Cache {
                 const data = await fetchGroup(controller.signal);
                 if (!active()) throw new Error('Cache refresh superseded');
                 const now = Date.now();
-                for (const key of keys) this.set(key, data.get(key), ttl, now);
+                const identity = {};
+                for (const key of keys) this.set(key, data.get(key), ttl, now, identity);
                 return data;
             } finally {
                 for (const key of keys) if (owns(key)) this._pending.delete(key);
@@ -125,16 +131,18 @@ class Cache {
      * @param {any} data
      * @param {number} [ttl] - Custom TTL in ms, uses default if omitted
      * @param {number} [now] - Shared observation time when storing a group
+     * @param {Object} [group] - Identity shared only by entries written together
      * 
      * @example
      * cache.set('live_categories', categories);
      * cache.set('epg_data', epgData, 60000); // 1 minute TTL
      */
-    set(key, data, ttl = this._defaultTTL, now = Date.now()) {
+    set(key, data, ttl = this._defaultTTL, now = Date.now(), group) {
         this._store.set(key, {
             data,
             expiresAt: now + ttl,
             createdAt: now,
+            group,
         });
     }
 

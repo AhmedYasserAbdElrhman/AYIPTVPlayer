@@ -71,6 +71,16 @@ Under the 6-hour and 24-hour settings, a missing or expired member refreshes the
 
 **SIMULATED.** Regression coverage includes object-valued category and stream names, typed artwork and playback fields, one millisecond before and at the timed boundary, group failure after a valid replacement list, concurrent browsing and Live admission, preservation of locked category metadata, 24-hour refresh, and a transient admission that does not replace the browse list.
 
+### Xtream recovery review corrections
+
+The author reproduced both remaining Xtream findings on `0b3aa35c0585374e0af90d2bc3b438162d9281cf`. Successful paired refreshes stamp the list and categories with one cache identity. The timed policy requires that shared identity for a warm hit and failure fallback. If Session playback admission wrote one member or the members were loaded separately, timed reads must obtain a successful pair before publishing or falling back.
+
+Scoped Live restoration treats the saved channel ID as an intent. Before opening a source, it separately requests current provider categories and channels, bypasses browser caching, and requires a unique channel in a known unlocked provider group. A temporarily unavailable check keeps a reconnect intent. An explicit denial, stale owner or reference mismatch does not reopen playback. The restored output container must match the saved reference. Waiting for OK opens no connection. Hide aborts the pending check and keeps the recovery intent, while Back and teardown cancel it. The sleep checkpoint bounds both the wait and admission, and completion rechecks the deadline before opening a source.
+
+**AUTOMATED · Node v20.12.2.** The focused run passed 203/203 and the full suite passed 492/492, both with zero skips or cancellations. The previous focused command also included `tests/PlaybackRecovery.test.js`, `tests/AccountIsolation.test.js` and `tests/VideoPlayer.test.js`. Scope, whitespace and staged sensitive-data checks passed.
+
+**SIMULATED.** Regression coverage includes fresh provider locks behind warm browse data, failure after timed expiry, Session updates that invalidate paired fallback, fresh paired recovery after failure, hide and Back with late completion, explicit reconnect, sleep expiry during admission and the saved output container. All provider data, input, elapsed time and storage used for these checks were simulated.
+
 ## Next agent
 
-The last author checkpoint is the green 150-test focused and 488-test full suite on the second correction, with staged ownership, whitespace and sensitive-data checks. Review the new correction against `34a57810b9677f317a8be72aa82b60476b90fc18`, then repeat both isolated builds for the exact candidate. The first candidate's build evidence applies only to that candidate. Record combined verification and the stable Xtream prerequisite before assigned T14 work. The correction SHA is supplied separately.
+The last author checkpoint is the passing focused and full suites on the Xtream recovery correction, with staged ownership, whitespace and sensitive-data checks. Review the new commit against `0b3aa35c0585374e0af90d2bc3b438162d9281cf` and repeat the isolated default and scoped builds for the exact candidate. Record combined verification and the stable Xtream prerequisite before assigned T14 work. The correction SHA is supplied separately.

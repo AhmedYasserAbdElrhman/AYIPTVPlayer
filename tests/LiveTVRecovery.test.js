@@ -52,18 +52,21 @@ test('suspending while the replacement catalogue loads keeps the pending live se
     assert.deepEqual(page.getState(), state);
 });
 
-test('a removed restored channel leaves the list safe with a localized reason', t => {
+test('a removed restored channel leaves the list safe with a localized reason', async t => {
+    const { default: service } = await import('../src/api/LiveService.js');
+    t.mock.method(service, 'getRecoveryChannel', async () => ({ reason: 'channel-unavailable' }));
     globalThis.localStorage = { getItem: () => null };
     t.after(() => { delete globalThis.localStorage; });
     const page = fixture(t, [10, 20]);
-    page._liveSession = () => ({});
+    const session = {};
+    page._liveSession = () => session;
     const status = t.mock.method(page, '_setOutputInfo', () => {});
     page._restoreState = { activeCat: '4', region: 4, focusedId: 20, playingId: 30, fullscreen: true };
-    page._applyRestoredState();
+    await page._applyRestoredState();
     assert.equal(page._playingId, null);
     assert.equal(page._isFS, false);
     assert.equal(page._viewStreams[page._chIdx].stream_id, 20);
-    assert.deepEqual(status.mock.calls[0].arguments, [{ reason: 'channel-unavailable' }, null]);
+    assert.deepEqual(status.mock.calls.at(-1).arguments, [{ reason: 'channel-unavailable' }, null]);
 });
 
 test('channel switching wraps in the filtered list and skips singleton loads', async t => {
@@ -167,13 +170,16 @@ test('a hidden Live category does not remove an admitted channel from recovery',
     t.mock.method(favourites, 'getAll', () => saved);
     t.mock.method(service, 'getPlaybackStreams', async () => channels);
     t.mock.method(service, 'getCategories', async () => groups);
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    t.mock.method(client, 'execute', async ({ action }) => action === 'get_live_categories' ? groups : channels);
     const unavailable = t.mock.method(page, '_setOutputInfo', () => {});
     t.mock.method(page, '_renderCats', () => {
         page._catEls = ['__all__', ...page._cats.map(group => String(group.category_id))]
             .map(cid => ({ dataset: { cid }, style: {} }));
         page._catNameLC = page._catEls.map(el => el.dataset.cid);
     });
-    page._liveSession = () => ({});
+    const session = {};
+    page._liveSession = () => session;
     page._browse = { values: { 'browse.hiddenCategories.live': '4' } };
     page._el.count = {};
     page._restoreState = { activeCat: '4', region: 4, playingId: 10, focusedId: 20, fullscreen: true };
@@ -187,11 +193,14 @@ test('a hidden Live category does not remove an admitted channel from recovery',
     assert.deepEqual(page._play.mock.calls[0].arguments.slice(0, 4), [channels[0], false, false, true]);
     assert.equal(page._isFS, true);
     for (const playingId of [30, 40]) {
+        page._isFS = false;
         page._restoreState = { playingId, region: 4 };
         await page._loadData();
     }
     assert.equal(page._play.mock.callCount(), 1);
-    assert.equal(unavailable.mock.callCount(), 2);
+    assert.deepEqual(unavailable.mock.calls.map(call => call.arguments[0]?.reason), [
+        'channel-loading', 'channel-loading', 'channel-unavailable', 'channel-loading', 'channel-unavailable',
+    ]);
 });
 
 test('legacy Live catalogue retains provider groups and channels before existing tune checks', async t => {
@@ -210,4 +219,127 @@ test('legacy Live catalogue retains provider groups and channels before existing
     assert.equal(page._cats, groups);
     assert.equal(page._viewStreams, channels);
     assert.equal(page._play.mock.callCount(), 0);
+});
+
+test('restored scoped Live playback never opens a source from a warm or failed timed browse refresh', async t => {
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: service } = await import('../src/api/LiveService.js');
+    const session = {};
+    configureAccountScope({
+        capture: () => session, isCurrent: value => value === session, dispose() {},
+        bridge: { reader: { getSnapshot: () => ({ ready: true, effective: { 'catalogue.refresh': '6-hours', 'network.apiRetries': 0 } }) } },
+    });
+    globalThis.document = { hidden: false, documentElement: {} };
+    const originalFetch = globalThis.fetch;
+    service.clearCache();
+    t.after(() => {
+        service.clearCache(); configureAccountScope(null);
+        delete globalThis.document; globalThis.fetch = originalFetch;
+    });
+    const before = [{ stream_id: 10, category_id: 4, name: 'Fixture channel' }];
+    let now = 100;
+    t.mock.method(Date, 'now', () => now);
+    const groups = [{ category_id: 4 }];
+    let phase = 'warm';
+    const fetch = globalThis.fetch = t.mock.fn(async url => {
+        const category = url.includes('get_live_categories');
+        if (phase === 'warm') return new Response(JSON.stringify(category ? groups : before));
+        if (phase === 'locked') return new Response(JSON.stringify(category ? [{ category_id: 4, locked: 1 }] : before));
+        return new Response(null, { status: 503 });
+    });
+    await service.getStreams();
+
+    for (const status of ['locked', 'offline']) {
+        phase = status;
+        if (status === 'offline') now += 6 * 3_600_000;
+        const page = fixture(t, []);
+        page._liveSession = () => session;
+        page._reader = { getSnapshot: () => ({ ready: true, effective: {} }) };
+        page._browse = { values: {} };
+        page._el.count = {};
+        page._restoreState = { playingId: 10, region: 4, fullscreen: true };
+        t.mock.method(page, '_renderCats', () => {});
+        await page._loadData();
+        assert.equal(page._play.mock.callCount(), 0);
+        assert.equal(page._isFS, false);
+    }
+    assert.equal(fetch.mock.callCount(), 8);
+    assert.ok(fetch.mock.calls.every(call => call.arguments[1].cache === 'no-store'));
+});
+
+test('hide cancels a fresh restoration and preserves intent while Back cancels the resumed lookup', async t => {
+    globalThis.document = { hidden: false, documentElement: {} };
+    t.after(() => { delete globalThis.document; });
+    const { default: service } = await import('../src/api/LiveService.js');
+    const page = fixture(t, [10]);
+    const session = {};
+    page._liveSession = () => session;
+    page._reader = { getSnapshot: () => ({ ready: true, effective: {} }) };
+    const requests = [];
+    t.mock.method(service, 'getRecoveryChannel', (id, options) => new Promise(resolve => requests.push({ id, options, resolve })));
+    page._restoreState = { playingId: 10, region: 4, fullscreen: true };
+    const started = page._applyRestoredState();
+    assert.equal(requests.length, 1);
+    globalThis.document.hidden = true;
+    page.onBackground();
+    assert.equal(requests[0].options.signal.aborted, true);
+    assert.equal(page.getState().playingId, 10);
+    requests[0].resolve({ channel: { stream_id: 10 } });
+    await started;
+    assert.equal(page._play.mock.callCount(), 0);
+
+    globalThis.document.hidden = false;
+    page.onForeground();
+    assert.equal(requests.length, 2);
+    page.onHistoryBack({ fullscreen: false });
+    assert.equal(requests[1].options.signal.aborted, true);
+    requests[1].resolve({ channel: { stream_id: 10 } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.getState().playingId, null);
+    assert.equal(page._play.mock.callCount(), 0);
+    assert.equal(page._isFS, false);
+});
+
+test('wait-for-OK restoration requires the fresh output container and honors sleep expiry', async t => {
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: service } = await import('../src/api/LiveService.js');
+    const binding = { ownerId: 'fixture-owner', sourceId: 'fixture-source', styleId: 'fixture-style', generation: 1 };
+    configureAccountScope({ capture: () => binding, isCurrent: entry => entry === binding,
+        storage: { getItem: () => null }, dispose() {} });
+    globalThis.document = { hidden: false, documentElement: {} };
+    t.after(() => { configureAccountScope(null); delete globalThis.document; });
+    let now = 100;
+    t.mock.method(Date, 'now', () => now);
+    const requests = [];
+    t.mock.method(service, 'getRecoveryChannel', (id, options) => new Promise(resolve => requests.push({ id, options, resolve })));
+    const session = { userInfo: { allowedOutputFormats: ['hls'] } };
+    const channel = { stream_id: 10, name: 'Fixture channel', container_extension: 'm3u8', category_id: 4 };
+    for (const [extension, expire, shouldLoad] of [['ts', false, false], ['m3u8', true, false], ['m3u8', false, true]]) {
+        const page = fixture(t, [10]);
+        page._play.mock.restore();
+        page._liveSession = () => session;
+        page._reader = { getSnapshot: () => ({ ready: true, effective: { 'live.onReturn': 'wait' } }) };
+        page._el.infoName = {};
+        page._el.playerPanel = { classList: { add() {} } };
+        page._el.chList.querySelectorAll = () => [];
+        const load = t.mock.method(page._player, 'load', () => {});
+        const expired = t.mock.method(page._player, 'stopExpiredRecovery', () => {});
+        const reference = { type: 'live', ownerId: binding.ownerId, sourceId: binding.sourceId, mediaId: '10', extension };
+        page._restoreState = { playingId: 10, region: 4, fullscreen: true };
+        page._recoveryReference = reference;
+        page._restoreSleep = { value: 15, deadline: now + 100 };
+        const count = requests.length;
+        await page._applyRestoredState();
+        assert.equal(requests.length, count);
+        assert.equal(page.getRecoveryReference(), reference);
+        const confirmed = page._resumeReturnedTune();
+        assert.equal(requests.length, count + 1);
+        if (expire) now += 100;
+        requests.at(-1).resolve({ channel });
+        await confirmed;
+        assert.equal(load.mock.callCount(), shouldLoad ? 1 : 0);
+        assert.equal(expired.mock.callCount(), expire ? 1 : 0);
+        assert.equal(page._isFS, shouldLoad);
+        if (shouldLoad) assert.match(load.mock.calls[0].arguments[0].url, /\.m3u8$/);
+    }
 });

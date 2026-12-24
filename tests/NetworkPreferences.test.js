@@ -278,3 +278,29 @@ test('timed catalogue reads publish only complete pairs and keep fresh Live admi
     assert.deepEqual(await LiveService.getCategories(), [{ category_id: '7', locked: 0 }]);
     assert.equal(fetch.mock.callCount(), 7);
 });
+
+test('a Session admission write cannot masquerade as a successful pair after switching to timed refresh', async t => {
+    const values = { 'catalogue.refresh': '6-hours', 'network.apiRetries': 0 };
+    setup(t, values);
+    t.mock.method(Date, 'now', () => 100);
+    const category = url => url.includes('get_live_categories');
+    const before = [{ stream_id: 1, category_id: 7 }];
+    const earlierGroups = [{ category_id: 7, locked: 0 }];
+    const incoming = [{ stream_id: 2, category_id: 7 }];
+    const fetch = globalThis.fetch = t.mock.fn(async url => response(category(url) ? earlierGroups : before));
+    assert.deepEqual(await LiveService.getStreams(), before);
+    values['catalogue.refresh'] = 'session';
+    fetch.mock.mockImplementation(async () => response(incoming));
+    assert.deepEqual(await LiveService.getPlaybackStreams(), incoming);
+    values['catalogue.refresh'] = '6-hours';
+    fetch.mock.mockImplementation(async url => category(url)
+        ? new Response(null, { status: 503 }) : response(incoming));
+    const results = await Promise.allSettled([LiveService.getStreams(), LiveService.getCategories()]);
+    assert.deepEqual(results.map(result => result.reason?.statusCode), [503, 503]);
+
+    const freshGroups = [{ category_id: 7, locked: 1 }];
+    fetch.mock.mockImplementation(async url => response(category(url) ? freshGroups : incoming));
+    assert.deepEqual(await LiveService.getStreams(), incoming);
+    assert.deepEqual(await LiveService.getCategories(), freshGroups);
+    assert.equal(fetch.mock.callCount(), 7);
+});

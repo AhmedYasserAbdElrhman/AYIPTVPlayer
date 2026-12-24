@@ -31,8 +31,9 @@ export default async function loadCatalogue(cache, key, endpoint, { forceRefresh
     const policy = filtered ? undefined : catalogueFreshness();
     const timed = !!pair && Number.isFinite(policy);
     const ttl = filtered ? undefined : Infinity;
-    const previous = policy === undefined || (timed && !pair.every(([member]) => cache.lastGood(member) !== null))
-        ? null : cache.lastGood(key);
+    const keys = timed ? pair.map(([member]) => member) : [];
+    const previousGroup = timed ? cache.groupIdentity(keys) : null;
+    const previous = policy === undefined || (timed && !previousGroup) ? null : cache.lastGood(key);
     const admission = fresh && timed;
     const requestKey = admission ? key + ':admission' : key;
     // Live browsing and admission may share a pending transfer only if it is provider-fresh.
@@ -50,9 +51,9 @@ export default async function loadCatalogue(cache, key, endpoint, { forceRefresh
     };
     try {
         if (timed && !fresh) {
-            if (!forceRefresh) {
-                const values = new Map(pair.map(([member]) => [member, cache.get(member, policy)]));
-                if (pair.every(([member]) => values.get(member) !== null)) return values.get(key);
+            if (!forceRefresh && previousGroup) {
+                const values = new Map(keys.map(member => [member, cache.get(member, policy)]));
+                if (keys.every(member => values.get(member) !== null)) return values.get(key);
             }
             return (await refreshCatalogue(cache, pair, current)).get(key);
         }
@@ -66,7 +67,8 @@ export default async function loadCatalogue(cache, key, endpoint, { forceRefresh
         });
     } catch (error) {
         if (!fresh && !forceRefresh && current() && !accessDenied(error)) {
-            if (previous !== null && cache.lastGood(key) === previous) return previous;
+            if (previous !== null && cache.lastGood(key) === previous &&
+                (!timed || cache.groupIdentity(keys) === previousGroup)) return previous;
             if (policy === undefined && error instanceof InvalidCatalogue) return [];
         }
         throw error;

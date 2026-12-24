@@ -3,6 +3,7 @@ import { channelOutput, liveChannelEditor } from '../services/LiveChannelOutput.
 import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
+import { providerDenied } from './providerAccess.js';
 import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
@@ -97,19 +98,31 @@ class LiveService {
         }
     }
 
-    async getArchiveChannel(id, { session, current, signal }) {
-        if (!this._canAdmit(id, session, current)) return null;
+    async getArchiveChannel(id, options) {
+        return (await this.getRecoveryChannel(id, options)).channel ?? null;
+    }
+
+    /** Revalidate both provider resources before restoring a suspended Live source. */
+    async getRecoveryChannel(id, { session, current, signal }) {
+        const denied = { reason: 'channel-unavailable' };
+        if (!this._canAdmit(id, session, current) || signal?.aborted) return denied;
         const options = { current, signal, bypassHttpCache: true };
         try {
-            const [categories, channels] = await Promise.all([
+            const [groups, list] = await Promise.allSettled([
                 client.execute(Endpoint.liveCategories(), options),
                 client.execute(Endpoint.liveStreams(), options),
             ]);
-            if (!this._canAdmit(id, session, current) || !Array.isArray(channels)) return null;
-            const matches = channels.filter(channel => isMediaId(channel?.stream_id) && String(channel.stream_id) === String(id));
-            const open = providerOpenCategories(categories);
-            return matches.length === 1 && providerItemAllowed(matches[0], open) ? matches[0] : null;
-        } catch { return null; }
+            if (!this._canAdmit(id, session, current) || signal?.aborted) return denied;
+            for (const result of [groups, list]) {
+                if (providerDenied(result.value) || [401, 403].includes(result.reason?.statusCode)) return denied;
+            }
+            if (groups.status !== 'fulfilled' || list.status !== 'fulfilled' || !Array.isArray(list.value)) {
+                return { reason: 'catalogue-unavailable', retryable: true };
+            }
+            const matches = list.value.filter(channel => isMediaId(channel?.stream_id) && String(channel.stream_id) === String(id));
+            const open = providerOpenCategories(groups.value);
+            return matches.length === 1 && providerItemAllowed(matches[0], open) ? { channel: matches[0] } : denied;
+        } catch { return denied; }
     }
 
     async checkReopen(id, options) {
