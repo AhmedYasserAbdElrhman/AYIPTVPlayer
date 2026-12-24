@@ -10,7 +10,7 @@ Updated README, architecture, dependencies, decisions and progress to record the
 
 ## Implementation and contracts
 
-F01 is off by default; manual Lock/Unlock applies to channels, movies, series and categories. Automatic adult classification is deferred. Every locked path uses a generic card without title, details or artwork. Per-account four-digit PIN, separate one-time Recovery Code, five-attempt/five-minute lockout, and credential-required changes/removal apply. F02 is memory-only, selected-item scoped, and lasts 15 minutes from PIN entry. Existing playback continues through timeout. Option B permits following episodes in the same uninterrupted series session; the grant expires on leaving the series after the window. Hiding, account change and signout revoke grants. T14 must enforce the same rules.
+F01 is off by default; manual Lock/Unlock applies to channels, movies, series and categories. Automatic adult classification is deferred. Every locked path uses a generic card without title, details or artwork. Per-account four-digit PIN, separate one-time Recovery Code, five-attempt/five-minute lockout, and credential-required changes/removal apply. F02 is memory-only, selected-item scoped, and lasts 15 minutes from PIN entry. Existing playback continues through timeout. Option B permits following episodes in the same uninterrupted series session; the grant expires on leaving the series after the window. Hiding the app or sending it to the background, account change and signout revoke grants. T14 must enforce the same rules.
 
 ## Side effects and integration
 
