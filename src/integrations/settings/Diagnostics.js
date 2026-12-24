@@ -42,3 +42,19 @@ export function subscriptionSummary(userInfo, observedAt) {
         observedAt: dateValue(observedAt),
     });
 }
+
+const PROBE_CODES = new Set(['ok', 'timeout', 'network', 'http', 'denied', 'invalid-response']);
+
+/** Both values and field names are allowlisted. Never pass an error body or URL through. */
+export function supportReport(metadata, test) {
+    const generation = metadata?.generation;
+    const version = metadata?.version;
+    return Object.freeze({
+        platform: ['browser', 'webos'].includes(metadata?.platform) ? metadata.platform : null,
+        generation: Number.isInteger(generation) && generation > 0 && generation <= 99 ? generation : null,
+        version: typeof version === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version) ? version : null,
+        code: PROBE_CODES.has(test?.code) ? test.code : null,
+        durationMs: Number.isSafeInteger(test?.durationMs) && test.durationMs >= 0 ? test.durationMs : null,
+        observedAt: dateValue(test?.observedAt),
+    });
+}

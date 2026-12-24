@@ -1,6 +1,7 @@
 import { providerItemAllowed, providerOpenCategories } from '../services/BrowsePolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
+import loadCatalogue from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
@@ -20,14 +21,7 @@ class SeriesService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        const cacheKey = 'series_categories';
-
-        return fetchWithCache(this._cache, cacheKey, async () => {
-            const data = await client.execute(Endpoint.seriesCategories(), {
-                requestId: 'series_categories',
-            });
-            return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: Infinity });
+        return loadCatalogue(this._cache, 'series_categories', Endpoint.seriesCategories(), { forceRefresh });
     }
 
     /**
@@ -37,16 +31,10 @@ class SeriesService {
      * @returns {Promise<Array>}
      */
     async getSeries(categoryId = null, forceRefresh = false) {
-        const cacheKey = categoryId
-            ? `series_cat_${categoryId}`
-            : 'series_all';
-
-        return fetchWithCache(this._cache, cacheKey, async () => {
-            const data = await client.execute(Endpoint.series(categoryId), {
-                requestId: `series_${categoryId || 'all'}`,
-            });
-            return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
+        const cacheKey = categoryId ? `series_cat_${categoryId}` : 'series_all';
+        return loadCatalogue(this._cache, cacheKey, Endpoint.series(categoryId), {
+            forceRefresh, filtered: !!categoryId,
+        });
     }
 
     /** Resolve the current source catalogue before revealing or checking followed series. */

@@ -3,12 +3,10 @@ import { channelOutput, liveChannelEditor } from '../services/LiveChannelOutput.
 import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
+import loadCatalogue from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
-import { fetchWithCache } from '../utils/cacheHelpers.js';
 import Settings from '../config/settings.js';
-
-const INVALID_CATALOGUE = Symbol('invalid Live catalogue');
 
 /**
  * Service for all Live TV related API actions.
@@ -25,14 +23,7 @@ class LiveService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        const cacheKey = 'live_categories';
-
-        return fetchWithCache(this._cache, cacheKey, async () => {
-            const data = await client.execute(Endpoint.liveCategories(), {
-                requestId: 'live_categories',
-            });
-            return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: Infinity });
+        return loadCatalogue(this._cache, 'live_categories', Endpoint.liveCategories(), { forceRefresh });
     }
 
     /**
@@ -43,22 +34,10 @@ class LiveService {
      * @returns {Promise<Array>}
      */
     async getStreams(categoryId = null, forceRefresh = false, fresh = false) {
-        const cacheKey = categoryId
-            ? `live_streams_cat_${categoryId}`
-            : 'live_streams_all';
-
-        const fetch = async () => {
-            const data = await client.execute(Endpoint.liveStreams(categoryId), {
-                requestId: `live_streams_${categoryId || 'all'}`,
-            });
-            return Array.isArray(data) ? data : INVALID_CATALOGUE;
-        };
-        const ttl = categoryId ? undefined : Infinity;
-        const data = await (fresh ? this._cache.load(cacheKey, fetch, forceRefresh, ttl)
-            : fetchWithCache(this._cache, cacheKey, fetch, { forceRefresh, ttl }));
-        if (Array.isArray(data)) return data;
-        if (fresh) throw new TypeError('Invalid Live catalogue response');
-        return [];
+        const cacheKey = categoryId ? `live_streams_cat_${categoryId}` : 'live_streams_all';
+        return loadCatalogue(this._cache, cacheKey, Endpoint.liveStreams(categoryId), {
+            forceRefresh, fresh, filtered: !!categoryId,
+        });
     }
 
     /** Fetch current channel admission data, sharing an in-flight catalogue request. */
@@ -166,8 +145,7 @@ class LiveService {
      */
     getCachedCount() {
         const data = this._cache.get('live_streams_all');
-        if (data === null) return null;
-        return data === INVALID_CATALOGUE ? 0 : data.length;
+        return data ? data.length : null;
     }
 
     clearCache() {

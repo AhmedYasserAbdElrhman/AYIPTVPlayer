@@ -97,7 +97,7 @@ class ImageCache {
             const response = await fetch(url, { signal: transfer.controller.signal });
             if (!response.ok || transfer.controller.signal.aborted) return;
             const blob = await response.blob();
-            if (transfer.controller.signal.aborted) return;
+            if (transfer.controller.signal.aborted || this._inflight.get(url) !== transfer) return;
             objectUrl = URL.createObjectURL(blob);
             if (this._cache.size >= MAX_CACHE_SIZE) {
                 const oldest = this._cache.keys().next().value;
@@ -120,10 +120,11 @@ class ImageCache {
     clear() {
         this._queue.length = 0;
         this._requests = new WeakMap();
-        for (const transfer of this._inflight.values()) transfer.controller.abort();
+        const transfers = [...this._inflight.values()];
         this._inflight.clear();
         for (const objectUrl of this._cache.values()) URL.revokeObjectURL(objectUrl);
         this._cache.clear();
+        for (const transfer of transfers) transfer.controller.abort();
     }
 }
 

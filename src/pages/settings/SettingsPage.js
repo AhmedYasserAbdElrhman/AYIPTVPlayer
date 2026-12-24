@@ -1,3 +1,5 @@
+import DiagnosticsControls from './DiagnosticsControls.js';
+import { diagnosticsText } from './DiagnosticsText.js';
 import GuideControls from './GuideControls.js';
 import { guideText } from './GuideText.js';
 import LibraryControls from './LibraryControls.js';
@@ -175,7 +177,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language) ?? diagnosticsText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -187,12 +189,13 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext }) {
+        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext, diagnostics }) {
         this.reader = reader;
         this.writer = writer;
         this.libraryControls = new LibraryControls(this);
         this.guideControls = new GuideControls(this, guideContext);
         this.guideContext = guideContext;
+        if (diagnostics) this.diagnosticsControls = new DiagnosticsControls(this, diagnostics);
         this.applyAppearance = applyAppearance;
         this.translate = translate;
         this.navigation = navigation;
@@ -245,6 +248,11 @@ export default class SettingsPage {
         if (this.accountControls && !sections.some(section => section.id === 'account')) {
             sections.push({ id: 'account', items: [] });
         }
+        if (this.diagnosticsControls) {
+            for (const id of ['network', 'about']) {
+                if (!sections.some(section => section.id === id)) sections.push({ id, items: [] });
+            }
+        }
         const order = id => {
             const index = SECTION_ORDER.indexOf(id);
             return index < 0 ? SECTION_ORDER.length : index;
@@ -286,7 +294,8 @@ export default class SettingsPage {
     }
 
     _accountItems(section) {
-        return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? []), ...this.guideControls.items(section)];
+        return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? []), ...this.guideControls.items(section),
+            ...(this.diagnosticsControls?.items(section) ?? [])];
     }
 
     _renderRows() {
@@ -490,6 +499,7 @@ export default class SettingsPage {
         const saved = snapshot.saved[item.id];
         let base = snapshot;
         const cueSample = captionStyleIds.includes(item.id) ? this._captionSample(snapshot.effective) : null;
+        const previews = !['locale', 'media', 'privacy', 'guide', 'notifications', 'network'].includes(item.section);
         await this.openPicker({
             title, detail: help, invoker: button,
             sample: cueSample ?? this._choiceSample(item),
@@ -498,12 +508,12 @@ export default class SettingsPage {
             preview: cueSample ? value => {
                 captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
                 return { ok: true };
-            } : item.effectiveAt === 'now' && !['locale', 'media', 'privacy', 'guide', 'notifications'].includes(item.section) ? value => {
+            } : item.effectiveAt === 'now' && previews ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
             } : undefined,
-            cancelPreview: ['locale', 'media', 'privacy', 'guide', 'notifications'].includes(item.section) ? undefined : () => {
+            cancelPreview: !previews ? undefined : () => {
                 this.writer.cancelPreview();
                 this.applyAppearance?.();
             },
@@ -629,6 +639,7 @@ export default class SettingsPage {
     }
 
     onBackground() {
+        this.diagnosticsControls?.cancel(true);
         this.libraryControls.backgrounded = true;
         if (this.accountControls?.closeLibrary) {
             if (this.picker.opening) this.picker.destroy();
@@ -638,6 +649,7 @@ export default class SettingsPage {
     }
 
     destroy() {
+        this.diagnosticsControls?.cancel();
         document.removeEventListener('keydown', this.keydown, true);
         this.unsubscribe?.();
         this.unwatchPage?.();

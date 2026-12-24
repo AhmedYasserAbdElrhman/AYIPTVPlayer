@@ -104,7 +104,13 @@ function defaults() {
         choice('notifications.enabled', 'account', 1, true, [true, false], 'episode-check'),
         choice('notifications.check', 'account', 2, 'startup', ['startup', 'daily', 'manual'], 'episode-check'),
     ];
-    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, ...library, ...guide, ...notifications, offer];
+    const network = [
+        choice('network.apiTimeoutSeconds', 'account', 1, 10, [10, 20, 30], 'provider-api'),
+        choice('network.apiRetries', 'account', 2, 2, [0, 1, 2], 'provider-api'),
+        { ...choice('catalogue.refresh', 'account', 3, 'session', ['session', '6-hours', '24-hours', 'manual'], 'catalogue'),
+            section: 'network' },
+    ];
+    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, ...library, ...guide, ...notifications, ...network, offer];
 }
 
 function scalar(value) {

@@ -1,4 +1,5 @@
 import client from './XtreamClient.js';
+import loadCatalogue from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
@@ -18,14 +19,7 @@ class VodService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        const cacheKey = 'vod_categories';
-
-        return fetchWithCache(this._cache, cacheKey, async () => {
-            const data = await client.execute(Endpoint.vodCategories(), {
-                requestId: 'vod_categories',
-            });
-            return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: Infinity });
+        return loadCatalogue(this._cache, 'vod_categories', Endpoint.vodCategories(), { forceRefresh });
     }
 
     /**
@@ -35,16 +29,10 @@ class VodService {
      * @returns {Promise<Array>}
      */
     async getStreams(categoryId = null, forceRefresh = false) {
-        const cacheKey = categoryId
-            ? `vod_streams_cat_${categoryId}`
-            : 'vod_streams_all';
-
-        return fetchWithCache(this._cache, cacheKey, async () => {
-            const data = await client.execute(Endpoint.vodStreams(categoryId), {
-                requestId: `vod_streams_${categoryId || 'all'}`,
-            });
-            return Array.isArray(data) ? data : [];
-        }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
+        const cacheKey = categoryId ? `vod_streams_cat_${categoryId}` : 'vod_streams_all';
+        return loadCatalogue(this._cache, cacheKey, Endpoint.vodStreams(categoryId), {
+            forceRefresh, filtered: !!categoryId,
+        });
     }
 
     /**

@@ -164,7 +164,7 @@ export default class SettingPicker {
         this.busy = true;
         this.keep.setAttribute('aria-disabled', 'true');
         clearTimeout(this.timer);
-        this.status.textContent = this.t('saving');
+        this.status.textContent = this.options.pendingLabel || this.t('saving');
         const root = this.root;
         let result;
         try {

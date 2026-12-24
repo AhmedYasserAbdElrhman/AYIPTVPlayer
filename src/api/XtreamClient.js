@@ -2,6 +2,7 @@ import Settings from '../config/settings.js';
 import { Router } from './router.js';
 import { captureAccountGuard } from '../services/AccountScope.js';
 import readCatalogue from './readCatalogue.js';
+import { requestPolicy } from '../services/NetworkPreferences.js';
 
 const CATALOGUE_ACTIONS = new Set(['get_live_streams', 'get_vod_streams', 'get_series']);
 
@@ -49,6 +50,7 @@ class XtreamClient {
     async _performRequest(urlRequest, options = {}, catalogue = false) {
         const { requestId = Symbol(), current = captureAccountGuard(), signal } = options;
         if (signal?.aborted) throw new XtreamApiError('Request was aborted');
+        const policy = options.connection ? Settings.api : requestPolicy(Settings.api);
         const invocation = {};
         this.abort(requestId);
         this._abortControllers.set(requestId, invocation);
@@ -57,15 +59,18 @@ class XtreamClient {
         const onAbort = () => { if (ownsRequest()) this.abort(requestId); };
         signal?.addEventListener('abort', onAbort, { once: true });
         try {
-            return await this._attemptRequest(urlRequest, catalogue, isCurrent, invocation, !!options.connection, options.bypassHttpCache);
+            return await this._attemptRequest(urlRequest, {
+                catalogue, isCurrent, invocation, verifying: !!options.connection,
+                bypassHttpCache: options.bypassHttpCache, policy,
+            });
         } finally {
             signal?.removeEventListener('abort', onAbort);
             if (ownsRequest()) this._abortControllers.delete(requestId);
         }
     }
 
-    async _attemptRequest(urlRequest, catalogue, isCurrent, invocation, verifying, bypassHttpCache) {
-        const { timeout, retryAttempts, retryDelay } = Settings.api;
+    async _attemptRequest(urlRequest, { catalogue, isCurrent, invocation, verifying, bypassHttpCache, policy }) {
+        const { timeout, retryAttempts, retryDelay } = policy;
 
         let lastError = null;
         let ispBypassed = false;
@@ -87,7 +92,7 @@ class XtreamClient {
                 const response = await fetch(urlRequest.url, fetchOptions);
 
                 clearTimeout(timeoutId);
-                if (!isCurrent()) throw new XtreamApiError('Request was aborted');
+                if (!isCurrent() || controller.signal.aborted) throw new XtreamApiError('Request was aborted');
 
                 if (!response.ok) {
                     throw new XtreamApiError(
@@ -118,7 +123,7 @@ class XtreamClient {
 
             } catch (error) {
                 clearTimeout(timeoutId);
-                if (!isCurrent() || error.name === 'AbortError') {
+                if (!isCurrent() || controller.signal.aborted || error?.name === 'AbortError') {
                     throw new XtreamApiError('Request timed out or was aborted');
                 }
 

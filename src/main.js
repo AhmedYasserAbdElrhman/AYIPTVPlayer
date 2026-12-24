@@ -36,6 +36,8 @@ import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js
 import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
+import { createDiagnosticsActions } from './services/DiagnosticsActions.js';
+import { networkCapabilities } from './services/NetworkPreferences.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { createScopedViewingActions } from './services/ScopedViewingData.js';
@@ -49,6 +51,7 @@ import PlayerPage from './pages/player/PlayerPage.js';
 import TemplateEngine from './utils/templateEngine.js';
 import { layoutMetrics } from './utils/LayoutMetrics.js';
 import templates from 'virtual:templates';
+import appinfo from '../webos/appinfo.json' with { type: 'json' };
 import WebOSBackHandler from './utils/WebOSBackHandler.js';
 import { PAGES, EVENTS, SELECTORS } from './config/AppConstants.js';
 import WatchHistoryService from './services/WatchHistoryService.js';
@@ -350,7 +353,10 @@ export class App {
 
     _showSettings(homeReturn, skipPush = false) {
         const scope = accountScope();
-        const bridge = scope ? scope.bridge : legacySettings(XtreamAuth.captureSessionGuard());
+        const current = XtreamAuth.captureSessionGuard();
+        const bridge = scope ? scope.bridge : legacySettings(current);
+        const diagnostics = scope && bridge ? createDiagnosticsActions(scope,
+            () => current() && XtreamAuth.isAuthenticated(), appinfo.version) : undefined;
         this._homeReturn = homeReturn;
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
@@ -361,7 +367,7 @@ export class App {
                 if (kind === 'progress') PlaybackProgressService.invalidate();
             }),
             eraseLocal: () => this._currentPage === page && this._eraseLocal(),
-            readSummary: scope && bridge ? XtreamAuth.captureAccountSummary() : null,
+            readSummary: scope && bridge ? XtreamAuth.captureAccountSummary() : null, diagnostics,
             reviewSignOut: language => signOutReview(scope, language),
             signOut: minute => this._currentPage === page && this._signOut(minute),
         });
@@ -780,7 +786,7 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
     const scope = enabled ? createRetainedAccountScope({
         settingsOptions: { capabilities: {
             ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,
-            ...mediaCapabilities, ...browseCapabilities(),
+            ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
             'guide.mode': true, 'guide.zone': true, 'guide.offsetMinutes': true, 'guide.freshness': true,
             'guide.catchup': typeof verifyCatchup === 'function',
             'notifications.enabled': true, 'notifications.check': true,

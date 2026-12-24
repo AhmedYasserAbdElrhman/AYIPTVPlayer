@@ -24,6 +24,7 @@ class Cache {
     /**
      * Retrieves a cached value if it exists and hasn't expired.
      * @param {string} key
+     * @param {number} [ttl] - Override the lifetime of this read without discarding the last good value
      * @returns {any|null} Cached data or null if missing/expired
      * 
      * @example
@@ -32,7 +33,7 @@ class Cache {
      *     return categories; // skip API call
      * }
      */
-    get(key) {
+    get(key, ttl) {
         const entry = this._store.get(key);
 
         if (!entry) {
@@ -40,8 +41,11 @@ class Cache {
             return null;
         }
 
-        if (Date.now() > entry.expiresAt) {
-            this._store.delete(key);
+        const now = Date.now();
+        const expired = ttl === undefined ? now > entry.expiresAt
+            : (ttl !== Infinity && (now < entry.createdAt || now - entry.createdAt >= ttl));
+        if (expired) {
+            if (ttl === undefined) this._store.delete(key);
             this._misses++;
             return null;
         }
@@ -50,20 +54,32 @@ class Cache {
         return entry.data;
     }
 
-    // Home and a newly opened catalogue can request the same list concurrently.
-    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL) {
-        if (!forceRefresh && this._pending.has(key)) return this._pending.get(key);
+    lastGood(key) {
+        return this._store.get(key)?.data ?? null;
+    }
 
-        const request = fetchFn();
-        this._pending.set(key, request);
-        try {
-            const data = await request;
-            // A refresh or logout may have superseded this request.
-            if (this._pending.get(key) === request) this.set(key, data, ttl);
-            return data;
-        } finally {
-            if (this._pending.get(key) === request) this._pending.delete(key);
-        }
+    // Ordinary reads and provider-only refreshes can share the same active transfer.
+    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL, { shareRefresh = false, current } = {}) {
+        const pending = this._pending.get(key);
+        if (pending && (!forceRefresh || (shareRefresh && pending.shareRefresh))) return pending.promise;
+        pending?.controller?.abort();
+
+        const controller = current ? new AbortController() : null;
+        const invocation = { controller, shareRefresh };
+        const owns = () => this._pending.get(key) === invocation;
+        this._pending.set(key, invocation);
+        const promise = (async () => {
+            try {
+                const data = await fetchFn(controller?.signal);
+                if (current && (!owns() || !current())) throw new Error('Cache read superseded');
+                if (owns()) this.set(key, data, ttl);
+                return data;
+            } finally {
+                if (owns()) this._pending.delete(key);
+            }
+        })();
+        invocation.promise = promise;
+        return promise;
     }
 
     /**
@@ -116,8 +132,11 @@ class Cache {
      * @returns {boolean} True if entry existed and was removed
      */
     delete(key) {
+        const pending = this._pending.get(key);
         this._pending.delete(key);
-        return this._store.delete(key);
+        const deleted = this._store.delete(key);
+        pending?.controller?.abort();
+        return deleted;
     }
 
     /**
@@ -133,11 +152,11 @@ class Cache {
     deleteByPrefix(prefix) {
         let count = 0;
 
+        for (const key of this._pending.keys()) {
+            if (key.startsWith(prefix) && this.delete(key)) count++;
+        }
         for (const key of this._store.keys()) {
-            if (key.startsWith(prefix)) {
-                this._store.delete(key);
-                count++;
-            }
+            if (key.startsWith(prefix) && this.delete(key)) count++;
         }
 
         return count;
@@ -147,10 +166,12 @@ class Cache {
      * Clears all cached entries.
      */
     clear() {
+        const pending = this._pending;
+        this._pending = new Map();
         this._store.clear();
-        this._pending.clear();
         this._hits = 0;
         this._misses = 0;
+        for (const invocation of pending.values()) invocation.controller?.abort();
     }
 
     /**

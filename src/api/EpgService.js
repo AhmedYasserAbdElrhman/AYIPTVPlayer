@@ -81,7 +81,9 @@ class EpgService {
     clearCache() {
         this._epoch++;
         this._cache.clear();
+        const keys = [...this._requests.keys()];
         this._requests.clear();
+        for (const key of keys) client.abort('guide:' + key);
     }
 }
 
