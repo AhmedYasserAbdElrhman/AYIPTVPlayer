@@ -1,3 +1,4 @@
+import { familyText } from '../../i18n/FamilyText.js';
 import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { translate as t } from '../../i18n/translate.js';
 /**
@@ -72,6 +73,20 @@ const RecentCard = {
     create(item, opts = {}) {
         const card = document.createElement('button');
         card.className = 'recent-card focusable';
+        if (item.familyProtected) {
+            card.dataset.itemId = item.id || '';
+            card.dataset.familyProtected = 'true';
+            const thumb = document.createElement('div');
+            thumb.className = 'recent-card__thumb family-protected__icon';
+            thumb.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('div');
+            label.className = 'recent-card__info';
+            label.textContent = familyText('protectedItem');
+            card.appendChild(thumb);
+            card.appendChild(label);
+            if (opts.onClick) card.addEventListener('click', () => opts.onClick(item.id));
+            return card;
+        }
         if (item.isFavourite) card.classList.add('recent-card--fav');
         card.dataset.itemId = item.id || '';
 

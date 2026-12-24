@@ -1,3 +1,4 @@
+import { familySavedTarget } from './FamilyTargets.js';
 import { viewingPrivacy } from './ViewingPrivacy.js';
 import { validSleepCheckpoint } from './SleepTimer.js';
 import Settings from '../config/settings.js';
@@ -119,6 +120,8 @@ function stagePlayback(page, fromDetails, listPage, listState) {
         }
         const entry = WatchHistoryService.getById(state.historyId);
         if (!entry) return false;
+        const family = accountScope()?.family;
+        if (family?.status().enabled && !familyRecoveryAllowed(family, entry, page.getFamilyRecoveryTarget?.())) return false;
         if (entry.contentType === 'live') {
             if (!matchesPlaybackReference(entry.reference, entry, session) ||
                 !matchesPlaybackReference(actualReference, entry, session)) return false;
@@ -137,7 +140,27 @@ function stagePlayback(page, fromDetails, listPage, listState) {
     return true;
 }
 
-export function takePlayback() {
+function familyRecoveryAllowed(family, entry, verified) {
+    const saved = familySavedTarget(family, entry);
+    const same = verified?.sourceId === saved.sourceId && verified.type === saved.type && verified.id === saved.id;
+    return !family.isLocked(same ? verified : saved);
+}
+
+/** Read only opaque intent before the authenticated caller verifies catalogue membership. */
+export function familyRecoveryIntent(family) {
+    try {
+        const slot = access();
+        if (!slot?.current() || !viewingPrivacy().history || viewingPrivacy().hideRecent) return null;
+        const state = JSON.parse(slot.storage.getItem(slot.key));
+        if (!state || !slot.session || Object.keys(slot.session).some(field => slot.session[field] !== state.binding?.[field])) return null;
+        const age = Date.now() - state.savedAt;
+        if (!Number.isFinite(age) || age < 0 || age >= MAX_AGE) return null;
+        const entry = WatchHistoryService.getById(state.historyId);
+        return entry ? familySavedTarget(family, entry) : null;
+    } catch { return null; }
+}
+
+export function takePlayback(verifiedFamilyTarget) {
     try {
         const slot = access();
         if (!slot) return null;
@@ -157,6 +180,8 @@ export function takePlayback() {
 
         const entry = WatchHistoryService.getById(state.historyId);
         if (!entry) return null;
+        const family = accountScope()?.family;
+        if (family?.status().enabled && !familyRecoveryAllowed(family, entry, verifiedFamilyTarget)) return null;
         if (session && state.sleep !== undefined && !validSleepCheckpoint(state.sleep, Date.now(), entry.contentType === 'live')) return null;
         const ext = session ? entry.reference?.extension : entry.url.match(/\.([a-z0-9]+)$/i)?.[1];
         if (!ext) return null;

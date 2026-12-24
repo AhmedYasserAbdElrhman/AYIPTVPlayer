@@ -1,0 +1,53 @@
+# Part 12 — Family protection
+
+## Status and provenance
+
+Author candidate, 24 December 2026. Branch `codex/settings-part-12-family` starts from the clean 492-test integration revision `654a3f0eb5311551560faca5b48a8b2c60cd7e4c`. Author `family_author` (gpt-6.2-sol, medium). Assigned reviewer `family_review` (gpt-6.2-sol, high). Model usage is unavailable. No model escalation. The [approved decisions](../decisions.md) and [extension records](part-00h-extension-records.md) govern F01 and F02.
+
+The integration baseline contains [account ownership](part-06-account-isolation.md), [retention](part-11a-retention.md), [privacy](part-11c-privacy.md), [player automation](part-05b-player-automation.md), [Live admission](part-07b-live-options.md), [library behavior](part-09-library.md), and [guide and episode checks](part-10-guide.md).
+
+## Scope and outcomes
+
+| Case | Behavior |
+| --- | --- |
+| F01 · `family.lock` | Off for a new owner. The scoped Settings composition offers account-local setup in English and Arabic. Manage locks selects a channel, movie, series, or category, then verifies the change. A four-digit PIN opens an item. A PIN or separate recovery code is required for credential changes, removing a manual lock, or turning off protection. Setup and PIN changes display a new recovery code once. Five attempts block further attempts for five minutes, including after reload. Automatic classification remains deferred. |
+| F02 · `family.unlock` | The requested item receives a memory-only grant for 15 minutes from PIN submission. A category lock uses the selected item's identity. A playback continuation covers the active item and following eligible episodes in its uninterrupted series. Countdown, source reopen and queued work check that continuation. Back after timeout requires proof to reenter the item. Hiding the app or retiring the binding revokes access. |
+
+The family actions use the existing Settings rail and pointer/remote picker. PIN and recovery entry use a focus-contained History layer with a masked keypad, Back, Cancel and proof feedback. Protected cards stay generic even while the viewer is authorized to enter that item. Catalogues keep provider eligibility and organizational filters separate from family access.
+
+## Implementation and contracts
+
+- [ContentAccess](../../../src/services/ContentAccess.js) captures a verified owner/source binding, storage, clock, and WebCrypto with the existing owner protector. The versioned `iptv_family_protection.<ownerId>` record contains opaque lock identifiers, protected verifiers and durable attempt state. PIN and random 128-bit recovery code verification uses salted WebCrypto PBKDF2 and the existing nonextractable AES-GCM owner key. Plaintext credentials and grants stay out of preferences, storage and logs. Mutations reserve attempts before asynchronous proof, verify the installed record, and recheck navigation, account and source before committing. Corruption and unavailable owner storage deny access.
+- [FamilyTargets](../../../src/services/FamilyTargets.js) builds canonical targets. [FamilyCatalogue](../../../src/api/FamilyCatalogue.js) resolves provider-eligible, unambiguous rows and verified group membership. The authenticated route refreshes movie or series category membership when category locks apply. Live tune and archive use their established provider checks and recheck family permission before source construction.
+- [FamilyControls](../../../src/pages/settings/FamilyControls.js), [FamilyPrompt](../../../src/components/FamilyPrompt/FamilyPrompt.js), its [styles](../../../src/components/FamilyPrompt/FamilyPrompt.css) and [family copy](../../../src/i18n/FamilyText.js) implement the Settings actions and proof flow. Library, privacy and subscription controls replace protected labels in their existing selectors. U05 and appearance copy act on their existing preference and visual allowlists. U06 reports that protection must be turned off first. The auth erasure command enforces the same guard.
+- [Movies](../../../src/pages/movies/MoviesPage.js), [Series](../../../src/pages/series/SeriesPage.js), [Live](../../../src/pages/livetv/LiveTVPage.js), [Home](../../../src/pages/home/home.js), [MediaCard](../../../src/components/MediaCard/MediaCard.js) and [RecentCard](../../../src/components/RecentCard/RecentCard.js) project generic protected cards before image work. Search excludes protected item titles, and grid focus uses the generic card label. Live CH switches require permission for the requested channel. [Guide](../../../src/pages/livetv/LiveGuide.js) rechecks before request and display, and clears its channel and program labels on grant expiry. [Episode checks](../../../src/tasks/EpisodeCheckTask.js) recheck fresh provider eligibility and family access before querying and publishing.
+- [App](../../../src/main.js), [Details](../../../src/pages/details/MediaDetailsPage.js), [Player](../../../src/pages/player/PlayerPage.js) and [playback recovery](../../../src/services/PlaybackRecovery.js) guard stale entries, playback intent, URL binding, return, reconnect and replay. Locked titles use generic playback labels. The active continuation cannot authorize another target. Protected playback creates no watch, progress or recovery records. Eligible unprotected recovery consumes its exact scoped marker after provider membership verification. App hide cancels outstanding proof and source work and clears protected viewing surfaces. [AccountScope](../../../src/services/AccountScope.js) revokes on retirement. [DataActions](../../../src/integrations/settings/DataActions.js) verifies owner and source before the existing expiry purge removes the family record.
+
+### T14 source admission contract
+
+Compose the guard from a verified owner and source activation. A canonical target has the guard's `sourceId`, a `type` of `live`, `movie` or `series`, a stable opaque content `id`, and verified `categoryId` when its type has category locks. A category target uses its category ID as `id` and sets `category: true`. For episodes, use the verified series identity and retain the exact episode ID in the playback reference.
+
+Use `captureMask()` for one synchronous card projection and `isLocked(target)` for background suppression. Recheck `allows(target)` before opening details, artwork, guide, or media. Explicit opening can invoke `unlock(target, pin, current)`. Automatic and recorded restoration require current admission, independent of stored UI state. `beginPlayback(target)` returns an in-memory continuation permitting only that target, including the same series identity for eligible next episodes. Release on exit and call `revoke()` on hide, owner and source transition. Reject missing, stale or mismatched source authority before granting access. A future multi-source account composition must preserve one owner's credential while indexing locks per authorized source and must bind its playlist catalogue independently of Xtream provider facts. This implementation supplies the current verified single-source mapping.
+
+## Side effects and integration
+
+Activation uses the existing `VITE_SETTINGS_MODULE=1` retained-account composition. The ordinary default package uses its existing unscoped behavior. Protection records are separate from appearance and preference values. Keep a compatible family reader and enforce its guards if administration UI is gated later. Account expiry uses the existing 336-hour lifecycle. The current document conservatively masks older saved cards until group membership can be verified.
+
+Cross-document atomicity, physical LG keypad/navigation, timing, protected recovery UX on a TV, and direct MPEG-TS remain unverified. The author used synthetic data, a fake clock and Node DOM fixtures. Catch-up still depends on its prior verified source contract.
+
+## Verification and review
+
+**AUTOMATED · Node v20.12.2.** The new focused cases reproduced absent service and route enforcement, unmasked card projection, lingering cancelled proof, and an incorrect recovery screen after a PIN change. The first full run identified an out-of-bound adapter dependency. After correction, the architecture checks passed, the 16-case Part 12 suite passed, the 251-case author focused suite passed, and the full suite passed 508/508 with zero failures, cancellations or skips.
+
+```sh
+node --test tests/ContentAccess.test.js
+node --test tests/ContentAccess.test.js tests/LiveEntryPoints.test.js tests/LiveTVRecovery.test.js tests/PlaybackRecovery.test.js tests/SettingsArchitecture.test.js tests/GuidePreferences.test.js tests/MediaDetails.test.js tests/PlayerPage.test.js tests/AccountRetention.test.js tests/SettingsAccountFlow.test.js tests/HomePage.test.js tests/EpisodePreferences.test.js
+node --test tests/*.test.js
+git --no-optional-locks diff --check
+```
+
+**SIMULATED.** Coverage includes persistent five-attempt throttling, the exact cooldown and 15-minute boundaries, separate source identities, protected artwork and labels, pointer and D-pad input in Arabic, ability to continue the same playing series, stale Details and Back denial, guide expiry, U06 and scoped retention cleanup. The full suite also exercises the default legacy entry paths.
+
+## Next agent
+
+The last verified checkpoint is 16 focused Part 12, 251 combined focused and 508 full tests, plus source diff whitespace inspection. Review the exact candidate against `654a3f0eb5311551560faca5b48a8b2c60cd7e4c`. First trace protected category selection through Home and Live CH, background an active protected series, and verify provider denial and locked recovery stay closed. Independently inspect credential proof and denied writes, protected thumbnail admission and source provenance. The Orchestrator owns isolated builds, independent review, integration and the focused 331-case Xtream regression before T14. The author candidate SHA is reported separately.

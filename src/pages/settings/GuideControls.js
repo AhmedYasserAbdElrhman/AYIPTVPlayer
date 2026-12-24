@@ -1,3 +1,5 @@
+import { familyTarget } from '../../services/FamilyTargets.js';
+import { familyText } from '../../i18n/FamilyText.js';
 import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
 import { formatters, isolate } from '../../i18n/formatters.js';
 
@@ -51,7 +53,8 @@ export default class GuideControls {
         const items = [
             ...subscriptions.map(sub => ({
                 value: sub.seriesId,
-                label: sub.seriesName ? isolate(sub.seriesName) :
+                label: page.family?.isLocked(familyTarget(page.family, 'series', { id: sub.seriesId }))
+                    ? familyText('protectedItem', page.language) : sub.seriesName ? isolate(sub.seriesName) :
                     page.t('notifications.series').replace('{id}', formatters(page.language).digits(sub.seriesId)),
             })),
             { value: 'all', label: page.t('notifications.all') },

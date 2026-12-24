@@ -339,6 +339,7 @@ class XtreamAuth {
     eraseLocal() {
         const scope = accountScope();
         if (!scope?.retention || !this.isAuthenticated()) return { ok: false };
+        if (scope.family?.status().enabled) return { ok: false, code: 'family-protected' };
         ++this._request;
         const result = this._endScopedSession(scope, session => scope.retention.beginErase(session));
         const retired = result.retired === true;

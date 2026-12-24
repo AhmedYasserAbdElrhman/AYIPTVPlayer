@@ -18,6 +18,11 @@ import LoginPage from './pages/login/login.js';
 import HomePage from './pages/home/home.js';
 import { signOutReview } from './pages/settings/AccountText.js';
 import SettingsPage from './pages/settings/SettingsPage.js';
+import FamilyPrompt from './components/FamilyPrompt/FamilyPrompt.js';
+import './components/FamilyPrompt/FamilyPrompt.css';
+import { admitFamilyItem } from './components/FamilyPrompt/familyAdmission.js';
+import { familyTarget, familyPlayTarget, familySavedTarget } from './services/FamilyTargets.js';
+import { familyCatalogue } from './api/FamilyCatalogue.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import LiveService from './api/LiveService.js';
 import { mapRemoteEvent } from './input/RemoteKeyMapper.js';
@@ -25,7 +30,7 @@ import { RemoteActions } from './input/RemoteActions.js';
 import SeriesService from './api/SeriesService.js';
 import { validGuideZone } from './models/EpgEntry.js';
 import { archiveRequest } from './services/GuidePolicy.js';
-import { isMediaId } from './services/PlaybackReference.js';
+import { capturePlaybackReference, isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
@@ -35,14 +40,14 @@ import { browseCapabilities, browseValues, createBrowseVisit } from './services/
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
-import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
+import { createRetentionMaintenance, familyStorageKey } from './integrations/settings/DataActions.js';
 import { createDiagnosticsActions } from './services/DiagnosticsActions.js';
 import { networkCapabilities } from './services/NetworkPreferences.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { createScopedViewingActions } from './services/ScopedViewingData.js';
 import { viewingPrivacy } from './services/ViewingPrivacy.js';
-import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
+import { savePlayback, clearPlayback, familyRecoveryIntent, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
 import SeriesPage from './pages/series/SeriesPage.js';
@@ -90,6 +95,7 @@ function legacySettings(current) {
 export class App {
     constructor(scope = null, createTrackAdapter, verifyCatchup) {
         this._scope = scope;
+        this._familyPrompt = scope?.createFamily && new FamilyPrompt(WebOSBackHandler);
         this._createTrackAdapter = createTrackAdapter;
         this._verifyCatchup = verifyCatchup;
         this._episodes = new EpisodeCheckScheduler({
@@ -138,6 +144,7 @@ export class App {
             });
         }
         XtreamAuth.onConnectionChanged = () => {
+            this._familyPrompt?.cancel({ history: false });
             WebOSBackHandler.resetNavigation();
             this._episodes.stop();
             this._unwatchEpisodeSettings?.();
@@ -163,6 +170,8 @@ export class App {
             if (!document.hidden) this._retentionMaintenance?.run();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
+                this._familyPrompt?.cancel();
+                accountScope()?.family?.revoke();
                 this._episodes.hide();
                 this._notificationDetailsRequest?.abort();
                 this._currentPage?.onBackground?.();
@@ -237,10 +246,12 @@ export class App {
         const sameAccount = XtreamAuth.captureSessionGuard();
         const active = () => current() && sameAccount() && session === XtreamAuth.getSession() &&
             page === this._currentPage && !document.hidden;
-        if (!active() || !bridge?.reader.getSnapshot().effective['guide.catchup']) return null;
+        const family = this._family();
+        const permitted = channel => !family || family.access.allows(familyTarget(family.access, 'live', channel));
+        if (!active() || !permitted(selected) || !bridge?.reader.getSnapshot().effective['guide.catchup']) return null;
         try {
             const channel = await LiveService.getArchiveChannel(selected.stream_id, { session, current: active, signal });
-            if (!active() || !channel || String(channel.stream_id) !== String(selected.stream_id) ||
+            if (!active() || !channel || !permitted(channel) || String(channel.stream_id) !== String(selected.stream_id) ||
                 !archiveRequest(entry, channel, Date.now(), this._catchupContract())) return null;
             return () => {
                 if (!sameAccount() || page !== this._currentPage || document.hidden) return;
@@ -250,12 +261,16 @@ export class App {
     }
 
     async _showCatchup(livePage, entry, channel, session, bridge, sameAccount) {
+        const family = this._family();
+        const target = family && familyTarget(family.access, 'live', channel);
+        if (family && !family.access.allows(target)) return;
         this._savedPageId = PAGES.LIVETV;
         this._savedPageState = { ...livePage.getState(), playingId: null, fullscreen: false };
         clearPlayback();
         this._destroyCurrent();
         const page = this._currentPage = new PlayerPage({
             reader: bridge.reader, navigation: WebOSBackHandler, createTrackAdapter: this._createTrackAdapter,
+            family: family && { access: family.access, target },
         });
         WebOSBackHandler.pushPageState(PAGES.CATCHUP);
         await page.mount(this._container, {
@@ -264,6 +279,7 @@ export class App {
             subtitle: translate('guideWatchArchive'),
             archiveSource: () => {
                 if (page !== this._currentPage || document.hidden || !sameAccount() || session !== XtreamAuth.getSession() ||
+                    (family && !family.access.allows(target)) ||
                     session.userInfo?.isExpired?.() || !bridge.reader.getSnapshot().effective['guide.catchup']) return null;
                 const request = archiveRequest(entry, channel, Date.now(), this._catchupContract());
                 return request && LiveService.getTimeshiftUrl(request.streamId, request.duration, request.start);
@@ -289,17 +305,19 @@ export class App {
 
     // ─── Page navigation ─────────────────────────────────────────
 
-    async _restorePlayback({ liveState, liveReference, sleepCheckpoint, streamInfo, listPage, listState, itemInfo }) {
+    async _restorePlayback({ liveState, liveReference, sleepCheckpoint, streamInfo, listPage, listState, itemInfo }, admitted) {
         // Rebuild Back destinations without mounting or fetching the intermediate pages.
         WebOSBackHandler.pushPageState(PAGES.HOME);
-        if (liveState) return this._showLiveTV(false, liveState, liveReference, sleepCheckpoint);
+        if (liveState) return this._showLiveTV(false,
+            admitted ? { ...liveState, familyCategoryId: admitted.target.categoryId } : liveState,
+            liveReference, sleepCheckpoint);
         if (listPage) {
             this._savedPageId = listPage;
             this._savedPageState = listState;
             WebOSBackHandler.pushPageState(listPage);
         }
         if (itemInfo) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
-        await this._showPlayer(streamInfo, true);
+        await this._showPlayer(streamInfo, true, admitted);
     }
 
     async _showLogin(skipPush) {
@@ -311,9 +329,22 @@ export class App {
         if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
     }
 
-    _showAuthenticated(session) {
-        const recovery = takePlayback();
-        return recovery ? this._restorePlayback(recovery) : this._showStart(session);
+    async _showAuthenticated(session) {
+        const family = this._family();
+        let admitted;
+        if (family) {
+            const intent = familyRecoveryIntent(family.access);
+            if (intent) {
+                admitted = await this._familyAdmission(family, intent, { automatic: true });
+                if (session !== XtreamAuth.getSession()) return;
+                if (!admitted) {
+                    clearPlayback();
+                    return this._showStart(session);
+                }
+            }
+        }
+        const recovery = takePlayback(admitted?.target);
+        return recovery ? this._restorePlayback(recovery, admitted) : this._showStart(session);
     }
 
     async _showStart(session) {
@@ -341,6 +372,7 @@ export class App {
         this._destroyCurrent();
         const reader = accountScope()?.bridge?.reader;
         const page = this._currentPage = new HomePage({
+            family: this._family(),
             browse: reader ? browseValues(reader) : undefined,
             signOut: minute => this._currentPage === page && this._signOut(minute),
         });
@@ -362,6 +394,7 @@ export class App {
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
             account: bridge?.account, library: bridge?.appearanceLibrary, guideContext: this._guideContext(),
+            family: scope?.family ? { access: scope.family, prompt: this._familyPrompt } : null,
             viewingActions: createScopedViewingActions(scope, kind => {
                 if (kind === 'favourites') FavouritesService.refresh();
                 if (kind === 'progress') PlaybackProgressService.invalidate();
@@ -383,7 +416,7 @@ export class App {
         const visit = bridge ? createBrowseVisit(bridge, 'live', XtreamAuth.captureSessionGuard()) : undefined;
         const page = this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
             bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
-            this._createTrackAdapter, visit, this._guideContext());
+            this._createTrackAdapter, visit, this._guideContext(), this._family());
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, recoveryReference, sleepCheckpoint, callback), unavailable);
     }
@@ -411,7 +444,7 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
-        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit);
+        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit, this._family());
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
@@ -421,12 +454,35 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
-        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit);
+        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit, this._family());
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
 
+    _family() {
+        const access = accountScope()?.family;
+        return access?.status().enabled ? { access, prompt: this._familyPrompt } : undefined;
+    }
+
+    async _familyAdmission(family, target, { automatic = false, verifiedItem } = {}) {
+        const { access, prompt } = family;
+        const page = this._currentPage;
+        const sameAccount = XtreamAuth.captureSessionGuard();
+        const current = () => page === this._currentPage && sameAccount() && !document.hidden &&
+            access === accountScope()?.family;
+        try {
+            const entry = verifiedItem ? { target, item: verifiedItem }
+                : (await familyCatalogue(access, target.type, current, {
+                    fresh: target.type !== 'live' && access.hasCategoryLocks(target.type),
+                }))?.entries.get(target.id);
+            if (!entry || !await admitFamilyItem(access, entry.target, prompt, current, { automatic })) return null;
+            return entry;
+        } catch { return null; }
+    }
+
     async _showDetails(itemInfo, skipPush) {
+        const family = this._family();
+        const fromPage = this._currentPage;
         let details = itemInfo;
         if (itemInfo.notificationSeriesId != null) {
             const seriesId = String(itemInfo.notificationSeriesId);
@@ -456,13 +512,43 @@ export class App {
             }
             details = { ...itemInfo, item, type: 'series' };
         }
+        let familyDetails;
+        let navigationInfo = itemInfo;
+        if (family) {
+            const target = familyTarget(family.access, details.type, details.item);
+            const admitted = await this._familyAdmission(family, target, {
+                automatic: skipPush, verifiedItem: itemInfo.notificationSeriesId != null ? details.item : undefined,
+            });
+            if (!admitted) {
+                if (skipPush && this._currentPage === fromPage) WebOSBackHandler.requestBack();
+                return;
+            }
+            familyDetails = { access: family.access, target: admitted.target };
+            details = { ...details, item: admitted.item };
+            navigationInfo = {
+                type: details.type, item: { id: admitted.target.id },
+                notificationSeriesId: itemInfo.notificationSeriesId, detailsFocus: details.detailsFocus,
+            };
+        }
         this._destroyCurrent();
-        this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork']);
-        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
+        this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork'], familyDetails);
+        if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
         await this._currentPage.mount(this._container, details);
     }
 
-    async _showPlayer(streamInfo, recovery = false) {
+    async _showPlayer(streamInfo, recovery = false, priorAdmission) {
+        const family = this._family();
+        let familyPlayback;
+        if (family) {
+            const target = familyPlayTarget(family.access, streamInfo);
+            const admitted = priorAdmission ?? await this._familyAdmission(family, target, { automatic: recovery });
+            if (!admitted || admitted.target.id !== target.id || admitted.target.type !== target.type ||
+                !family.access.allows(admitted.target)) return;
+            if (streamInfo.contentType !== 'live' &&
+                !capturePlaybackReference(streamInfo, accountScope()?.capture(), Settings)) return;
+            if (family.access.isLocked(admitted.target)) clearPlayback();
+            familyPlayback = { access: family.access, target: admitted.target };
+        }
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
@@ -470,7 +556,7 @@ export class App {
             reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
             liveSession: bridge ? () => XtreamAuth.getSession() : undefined,
             activatePending: bridge?.activatePending, saveFit: saveDefaultFit(bridge),
-            createTrackAdapter: this._createTrackAdapter,
+            createTrackAdapter: this._createTrackAdapter, family: familyPlayback,
         });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo, recovery);
@@ -510,6 +596,14 @@ export class App {
     // ─── Global events ───────────────────────────────────────────
 
     _bindGlobalEvents() {
+        if (this._familyPrompt) window.addEventListener('storage', event => {
+            const scope = accountScope();
+            const bound = scope?.capture();
+            if (!bound || event.key !== familyStorageKey(bound.ownerId) || !scope.family?.refresh()) return;
+            this._familyPrompt.cancel({ history: false });
+            clearPlayback();
+            this._showHome(XtreamAuth.getSession());
+        });
         document.addEventListener('keydown', event => {
             if (mapRemoteEvent(event) !== RemoteActions.OTHER) this._episodes.opportunity();
         }, true);
@@ -671,15 +765,18 @@ export class App {
         });
     }
 
-    _openHistoryItem(itemId) {
+    async _openHistoryItem(itemId) {
+        const family = this._family();
         const entry = viewingPrivacy().hideRecent ? null : WatchHistoryService.getById(itemId);
         const scopedLive = accountScope()?.bridge?.reader;
         if (entry) {
+            const admitted = family && await this._familyAdmission(family, familySavedTarget(family.access, entry));
+            if (family && !admitted) return;
             if (scopedLive && entry.contentType === 'live') {
                 if (isMediaId(entry.contentId)) this._showPlayer({
                     title: entry.name, subtitle: 'Live', contentId: entry.contentId,
                     contentType: 'live', thumbnail: entry.thumbnail,
-                });
+                }, false, admitted);
                 return;
             }
             if (entry.contentType !== 'episode' && !entry.getPlaybackUrl()) return;
@@ -710,7 +807,7 @@ export class App {
                     contentId: entry.contentId,
                     contentType: entry.contentType,
                     thumbnail: entry.thumbnail,
-                });
+                }, false, admitted);
             }
             return;
         }
@@ -752,6 +849,7 @@ export class App {
     }
 
     _destroyCurrent() {
+        this._familyPrompt?.cancel({ history: false });
         this._notificationDetailsRequest?.abort();
         this._notificationDetailsRequest = null;
         if (this._currentPage?.destroy) {

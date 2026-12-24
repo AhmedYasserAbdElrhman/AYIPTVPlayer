@@ -40,7 +40,7 @@ export function configureAccountScope(scope) {
 export class AccountScope {
     constructor({
         storage, protect, unprotect, issueId, migration, legacyPreferences, settingsOptions,
-        isEligible = () => true, retention = null, clock,
+        isEligible = () => true, retention = null, clock, createFamily,
     }) {
         this.storage = storage;
         this.migration = migration;
@@ -52,6 +52,7 @@ export class AccountScope {
         this._isEligible = isEligible;
         this.retention = retention;
         this.clock = clock;
+        this.createFamily = createFamily;
         this._active = null;
     }
 
@@ -119,6 +120,7 @@ export class AccountScope {
     bind(session, checkDurable) {
         this.dispose();
         this._active = { session, checkDurable, bridge: null };
+        this._active.family = this.createFamily?.(session, () => this.isCurrent(session));
     }
 
     attachBridge(bridge) {
@@ -126,6 +128,8 @@ export class AccountScope {
     }
 
     get bridge() { return this.capture() ? this._active.bridge : null; }
+
+    get family() { return this._active?.family; }
 
     capture() {
         const session = this._active?.session;
@@ -153,6 +157,7 @@ export class AccountScope {
     }
 
     dispose() {
+        this._active?.family?.revoke();
         this._active?.bridge?.dispose();
         this._active = null;
     }

@@ -1,3 +1,4 @@
+import { familyText } from '../../i18n/FamilyText.js';
 import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
@@ -39,7 +40,8 @@ const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 class MediaDetailsPage {
     static PAGE_ID = 'details';
 
-    constructor(artwork) {
+    constructor(artwork, family) {
+        this._family = family;
         this._artwork = artwork;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
@@ -83,14 +85,22 @@ class MediaDetailsPage {
 
     async mount(container, { item, type, detailsFocus }) {
         this._container = container;
+        if (!this._familyAllowed()) return this._hideProtected();
         this._item = item;
         this._type = type;
         this._favItem = this._buildFavItem();
 
         await TemplateEngine.load('pages/details/details.html', container, () => this._container === container && !this._isDestroyed && this._accountCurrent());
         if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
+        if (!this._familyAllowed()) return this._hideProtected();
         this._cacheDom();
         this._populateInitial();
+        const access = this._family?.access;
+        if (access?.isLocked(this._family.target)) {
+            this._familyExpiry = setTimeout(() => {
+                if (!this._familyAllowed()) this._hideProtected();
+            }, access.remaining(this._family.target));
+        }
         this._bindEvents();
 
         // Focus back button initially
@@ -100,7 +110,45 @@ class MediaDetailsPage {
         await this._loadDetails(detailsFocus);
     }
 
+    _familyAllowed() {
+        return !this._family || this._family.access.allows(this._family.target);
+    }
+
+    onBackground() {
+        if (!this._familyAllowed()) this._hideProtected();
+    }
+
+    _hideProtected() {
+        const container = this._container;
+        if (!container) return;
+        this.destroy();
+        this._item = null;
+        this._info = null;
+        this._favItem = null;
+        const message = document.createElement('div');
+        message.className = 'player-page__live-status';
+        const title = document.createElement('p');
+        title.textContent = familyText('protectedItem');
+        const back = document.createElement('button');
+        back.textContent = t('back');
+        back.addEventListener('click', () => WebOSBackHandler.requestBack());
+        message.append(title, back);
+        container.append(message);
+        back.focus();
+        this._blockedKey = event => {
+            if (event.repeat) return;
+            const action = mapRemoteEvent(event);
+            if (action !== RemoteActions.BACK && action !== RemoteActions.OK) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            WebOSBackHandler.requestBack(event);
+        };
+        document.addEventListener('keydown', this._blockedKey, true);
+    }
+
     destroy() {
+        clearTimeout(this._familyExpiry);
+        if (this._blockedKey) document.removeEventListener('keydown', this._blockedKey, true);
         this._isDestroyed = true;
         if (this._posterImage) {
             this._posterImage.onload = this._posterImage.onerror = null;
@@ -164,7 +212,7 @@ class MediaDetailsPage {
             const img = this._posterImage = document.createElement('img');
             img.decoding = 'async';
             img.onload = () => {
-                if (!this._isDestroyed && this._accountCurrent()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
+                if (!this._isDestroyed && this._accountCurrent() && this._familyAllowed()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
             };
             img.onerror = () => { if (!this._isDestroyed && this._accountCurrent()) showPlaceholder(); };
             img.src = cover;
@@ -208,23 +256,24 @@ class MediaDetailsPage {
     /* ═══════════════ DATA LOADING ═══════════════ */
 
     async _loadDetails(detailsFocus) {
+        if (!this._familyAllowed()) return;
         try {
             if (this._type === 'movie') {
                 const id = this._item.stream_id || this._item.id;
                 const full = await VodService.getInfo(id);
-                if (this._isDestroyed || !this._accountCurrent()) return;
+                if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
                 this._info = full;
                 this._renderMovieDetails(full);
             } else {
                 const id = this._item.series_id || this._item.id;
                 const full = await SeriesService.getInfo(id);
-                if (this._isDestroyed || !this._accountCurrent()) return;
+                if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
                 this._info = full;
                 this._renderSeriesDetails(full, detailsFocus);
             }
         } catch (err) {
             console.error('[MediaDetailsPage] Failed to load details');
-            if (this._isDestroyed || !this._accountCurrent()) return;
+            if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
             // Show basic info from grid item
             if (this._type === 'movie') {
                 this._renderMovieDetails({ info: this._item });
@@ -259,7 +308,7 @@ class MediaDetailsPage {
     }
 
     _playMovie() {
-        if (this._isDestroyed || !this._accountCurrent()) return;
+        if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
         const item = this._item;
         const info = this._info?.info || this._info?.movie_data || {};
         const merged = { ...item, ...info };
@@ -441,7 +490,7 @@ class MediaDetailsPage {
     }
 
     _playEpisode(episode) {
-        if (!this._accountCurrent()) return;
+        if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
@@ -530,6 +579,7 @@ class MediaDetailsPage {
     }
 
     _toggleFav() {
+        if (!this._familyAllowed()) return;
         if (this._isDestroyed || !this._accountCurrent()) return;
         if (!this._favItem) return;
         FavouritesService.toggle(this._favItem);
@@ -636,6 +686,7 @@ class MediaDetailsPage {
     }
 
     _toggleNotify() {
+        if (!this._familyAllowed()) return;
         if (!this._accountCurrent()) return;
         if (this._type !== 'series' || !this._canSubscribe || !this._notifyBtn) return;
         const seriesId = String(this._item.series_id || this._item.id);

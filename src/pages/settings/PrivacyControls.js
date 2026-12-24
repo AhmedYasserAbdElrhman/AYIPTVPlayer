@@ -1,3 +1,5 @@
+import { familyTarget } from '../../services/FamilyTargets.js';
+import { familyText } from '../../i18n/FamilyText.js';
 import { formatters, isolate } from '../../i18n/formatters.js';
 
 const actions = {
@@ -72,6 +74,10 @@ export default class PrivacyControls {
 
     itemLabel({ id, name }) {
         const [type, identifier, season, episode] = id.split(':');
+        const access = this.page.family;
+        if (access?.isLocked(familyTarget(access, type === 'episode' ? 'series' : type, { id: identifier }))) {
+            return familyText('protectedItem', this.page.language);
+        }
         const { digits } = formatters(this.page.language);
         const label = this.t('privacy.' + type + 'Id').replace('{id}', digits(identifier))
             .replace('{season}', digits(season ?? '')).replace('{episode}', digits(episode ?? ''));
@@ -112,6 +118,10 @@ export default class PrivacyControls {
 
     confirmErase(invoker) {
         const { page, t } = this;
+        if (page.family?.status().enabled) {
+            page.status.textContent = t('family.eraseBlocked');
+            return;
+        }
         return page.openPicker({
             title: t('account.eraseLocal'), detail: t('account.eraseLocal.detail'), invoker,
             confirmLabel: t('account.eraseLocal.confirm'),

@@ -1,3 +1,5 @@
+import { familyTarget } from '../../services/FamilyTargets.js';
+import { familyText } from '../../i18n/FamilyText.js';
 import { initialCategory, projectCatalogue } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
@@ -36,7 +38,8 @@ const SEARCH_DELAY = 200;
 class SeriesPage {
     static PAGE_ID = 'series';
 
-    constructor(metrics, browse) {
+    constructor(metrics, browse, family) {
+        this._family = family?.access;
         this._browse = browse;
         this._metrics = metrics ?? layoutMetrics();
         this._scopedLayout = Boolean(metrics);
@@ -326,6 +329,9 @@ class SeriesPage {
     }
 
     _addCat(id, name, count) {
+        const access = this._family;
+        const locked = access && /^\d+$/.test(id) && access.isLocked(familyTarget(access, 'series', { id }, true));
+        if (locked) name = familyText('protectedGroup');
         const el = document.createElement('button');
         el.className = 'cat-item';
         el.dataset.catId = String(id);
@@ -336,7 +342,7 @@ class SeriesPage {
         ns.textContent = name;
         const cs = document.createElement('span');
         cs.className = 'cat-item__count';
-        cs.textContent = formatters().number(count);
+        if (!locked) cs.textContent = formatters().number(count);
         el.appendChild(ns);
         el.appendChild(cs);
 
@@ -368,7 +374,10 @@ class SeriesPage {
     }
 
     _createCard(item, index) {
-        const card = MediaCard.create(item, 'series', this._browse?.values['browse.artwork']);
+        const access = this._family;
+        const locked = access?.isLocked(familyTarget(access, 'series', item));
+        const safe = locked ? { series_id: item.series_id, name: familyText('protectedItem') } : item;
+        const card = MediaCard.create(safe, 'series', this._browse?.values['browse.artwork'], locked);
         const el = card.el;
 
         // Observe image for lazy loading via ImageCache
@@ -426,9 +435,12 @@ class SeriesPage {
         const q = this._searchQ.trim().toLowerCase();
         if (!q) { this._viewItems = this._catItems; }
         else {
+            const access = this._family;
+            const masked = access?.captureMask();
             const out = [];
-            for (let i = 0, n = this._catItems.length; i < n; i++) {
-                if (this._nameLC.get(this._catItems[i]).includes(q)) out.push(this._catItems[i]);
+            for (const item of this._catItems) {
+                if (masked?.(familyTarget(access, 'series', item))) continue;
+                if (this._nameLC.get(item).includes(q)) out.push(item);
             }
             this._viewItems = out;
         }
@@ -579,9 +591,9 @@ class SeriesPage {
 
         // Measure the grid before collapsing the previous card's title.
         this._prev?.classList.remove('focused');
-        this._els.selection.textContent = region === 3
-            ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol)?.name || t('untitled')
-            : '';
+        const selected = region === 3 ? this._vlist.getItemAtGrid(this._gridRow, this._gridCol) : null;
+        this._els.selection.textContent = target?.dataset?.familyProtected ? familyText('protectedItem')
+            : selected?.name || (region === 3 ? t('untitled') : '');
         if (target) {
             target.className += ' focused';
             if (region === 2) this._scrollCat(target);

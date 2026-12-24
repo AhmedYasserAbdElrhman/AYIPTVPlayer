@@ -1,3 +1,6 @@
+import { familyTarget, familySavedTarget } from '../../services/FamilyTargets.js';
+import { familyText } from '../../i18n/FamilyText.js';
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { eligibleItems } from '../../services/BrowsePolicy.js';
 import { countLabel, daysLeft, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
@@ -42,7 +45,9 @@ import EpisodeNotificationsService from '../../services/EpisodeNotificationsServ
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor({ signOut, browse } = {}) {
+    constructor({ signOut, browse, family } = {}) {
+        this._family = family?.access;
+        this._familyCategories = new Map();
         this._signOut = signOut;
         this._scopedBrowse = Boolean(browse);
         this._browse = browse ?? {};
@@ -92,6 +97,7 @@ class HomePage {
         this._startClock();
         this._populateExpiration();
         this._loadRecentItems();
+        this._checkFamilyCategories();
         this._renderNewEpisodes();
         this._loadCounts();
 
@@ -105,6 +111,7 @@ class HomePage {
     }
 
     onForeground() {
+        this._checkFamilyCategories();
         this._renderNewEpisodes();
     }
 
@@ -196,7 +203,7 @@ class HomePage {
         this._favChangedHandler = (e) => {
             this._favouriteItems = e.detail.list;
             this._recentCards.forEach(card => {
-                card.classList.toggle('recent-card--fav', FavouritesService.has(card.dataset.itemId));
+                card.classList.toggle('recent-card--fav', !card.dataset.familyProtected && FavouritesService.has(card.dataset.itemId));
             });
             this._renderFavourites();
         };
@@ -285,7 +292,7 @@ class HomePage {
             e.preventDefault();
             e.stopPropagation();
             const focusedEl = this._rows[this._focusRow]?.[this._focusCol];
-            if (focusedEl?.dataset.itemId) {
+            if (focusedEl?.dataset.itemId && !focusedEl.dataset.familyProtected) {
                 const allItems = this._showFavourites ? this._favouriteItems : this._recentItems;
                 const item = allItems.find(i => i.id === focusedEl.dataset.itemId);
                 if (item) this._toggleFavourite(item);
@@ -549,6 +556,20 @@ class HomePage {
 
     // ─── Recent / Favourites ───────────────────────────────────
 
+    _checkFamilyCategories() {
+        const access = this._family;
+        if (!access) return;
+        const current = () => this._accountCurrent() && !this._isDestroyed && !globalThis.document?.hidden;
+        for (const type of ['live', 'movie', 'series']) {
+            if (!access.hasCategoryLocks(type)) continue;
+            familyCatalogue(access, type, current).then(catalogue => {
+                if (!catalogue || !current()) return;
+                this._familyCategories.set(type, catalogue.entries);
+                this._loadRecentItems();
+            }).catch(() => { /* Keep unverified membership masked. */ });
+        }
+    }
+
     _recentHidden() {
         return this._recentCount === 0 || viewingPrivacy().hideRecent;
     }
@@ -672,6 +693,9 @@ class HomePage {
                 access.has(String(result.seriesId)) && !this._hasCaughtUp(result, policy));
             this._applyEpisodeResults(results.map(result => {
                 const series = access.get(String(result.seriesId));
+                if (this._family?.isLocked(familyTarget(this._family, 'series', series))) {
+                    return { seriesId: result.seriesId, familyProtected: true };
+                }
                 return { ...result, seriesName: series.name || '', thumbnail: series.cover || '' };
             }));
         } catch {
@@ -688,7 +712,7 @@ class HomePage {
         const same = results.length === this._newEpisodeItems.length &&
             results.every((r, i) => {
                 const previous = this._newEpisodeItems[i];
-                return r.seriesId === previous.seriesId && r.episodeId === previous.episodeId &&
+                return r.seriesId === previous.seriesId && r.familyProtected === previous.familyProtected && r.episodeId === previous.episodeId &&
                     r.seriesName === previous.seriesName && r.episodeTitle === previous.episodeTitle &&
                     r.season === previous.season && r.episodeNum === previous.episodeNum &&
                     r.episodeIdx === previous.episodeIdx && r.thumbnail === previous.thumbnail;
@@ -702,7 +726,7 @@ class HomePage {
                 const locale = formatters();
                 const number = locale.digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : ''));
                 const episode = r.episodeTitle ? isolate(r.episodeTitle) : t('episode', { number }).trim();
-                const card = RecentCard.create({
+                const card = RecentCard.create(r.familyProtected ? { familyProtected: true } : {
                     name: r.seriesName || t('seriesTitle'),
                     meta: t('seasonShort', { number: locale.digits(r.season) }) + ' · ' +
                         t('episodeShort', { number }) + ' — ' + episode,
@@ -755,6 +779,15 @@ class HomePage {
     }
 
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
+        const access = this._family;
+        if (access) {
+            const target = familySavedTarget(access, item);
+            const catalogue = this._familyCategories.get(target.type);
+            const verified = catalogue?.get(target.id)?.target;
+            if (catalogue && !verified || access.isLocked(verified ?? target)) {
+                return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
+            }
+        }
         const locale = formatters();
         const episode = item.type === 'series' && /^S(\d+) · E(\d+)$/.exec(item.meta);
         const year = item.type === 'movie' && /^\d{4}$/.test(item.meta);

@@ -39,6 +39,15 @@ export default class LiveGuide {
         }
     }
 
+    recheck() {
+        if (this.layer && !this.allowChannel(this.layer.channel)) {
+            this.layer.list.textContent = '';
+            this.dialog.querySelector('#guide-channel').textContent = '';
+            this._requestClose();
+        }
+        this.select(this.channel);
+    }
+
     _cancelSummary() {
         clearTimeout(this.timer);
         this.request?.abort();
@@ -50,7 +59,7 @@ export default class LiveGuide {
     }
 
     async _loadSummary(force) {
-        if (!this.channel || !this.current() || document.hidden) return;
+        if (!this.channel || !this.allowChannel(this.channel) || !this.current() || document.hidden) return;
         this._cancelSummary();
         const channel = this.channel;
         const request = this.request = new AbortController();
@@ -113,6 +122,7 @@ export default class LiveGuide {
     }
 
     tick() {
+        this.recheck();
         if (this.short && this.current() && !document.hidden) this._paintSummary();
     }
 
@@ -139,7 +149,7 @@ export default class LiveGuide {
 
     async _loadFull(force) {
         const layer = this.layer;
-        if (!layer || layer.closing || !this.current() || document.hidden) return;
+        if (!layer || layer.closing || !this.allowChannel(layer.channel) || !this.current() || document.hidden) return;
         layer.request?.abort();
         const request = layer.request = new AbortController();
         const active = () => this.layer === layer && !layer.closing && layer.request === request && this.current() &&
@@ -267,6 +277,7 @@ export default class LiveGuide {
         document.removeEventListener('keydown', this.keydown, true);
         document.removeEventListener('focusin', this.focusin);
         layer.list.textContent = '';
+        this.dialog.querySelector('#guide-channel').textContent = '';
         this.root.removeAttribute('inert');
         this.root.removeAttribute('aria-hidden');
         this.dialog.hidden = true;

@@ -5,6 +5,7 @@ import Settings from '../config/settings.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { AccountMigration } from './AccountMigration.js';
 import { AccountScope } from './AccountScope.js';
+import { createContentAccess } from './ContentAccess.js';
 
 /**
  * Opt-in composition for App. Use the same Web Storage object as SettingsStorage.
@@ -39,6 +40,9 @@ export function createRetainedAccountScope({
     const migration = new AccountMigration({ storage, proveLegacyKey });
     return new AccountScope({
         storage, ...protection, migration, legacyPreferences, retention, clock,
+        createFamily: (binding, current) => createContentAccess({
+            storage, crypto, ...protection, binding, current, clock,
+        }),
         settingsOptions: {
             catalog: createCatalog(), capabilities: { 'appearance.highContrast': true }, ...settingsOptions,
         },

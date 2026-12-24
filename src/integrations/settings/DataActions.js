@@ -1,4 +1,5 @@
 import { retentionDeadline } from '../../settings/index.js';
+export const familyStorageKey = ownerId => 'iptv_family_protection.' + ownerId;
 
 export const ACCOUNT_DIRECTORY = 'iptv_account_directory';
 export const RETENTION_MODE = 'iptv_account_retention_mode';
@@ -70,6 +71,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 'iptv_preferences.account.' + record.ownerId,
                 'iptv_appearance.' + record.styleId,
                 'iptv_suspended_playback.' + record.ownerId,
+                familyStorageKey(record.ownerId),
             ];
             // An absent directory row proves completion only if its exact keys are already gone.
             if (!rows.length) return keys.every(key => storage.getItem(key) === null);
@@ -80,7 +82,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 if (key !== keys[1] && key !== keys[4]) {
                     const data = JSON.parse(value);
                     if (data?.version !== 1 || data.ownerId !== record.ownerId ||
-                        (key === keys[0] && data.sourceId !== record.sourceId) ||
+                        ([keys[0], keys[5]].includes(key) && data.sourceId !== record.sourceId) ||
                         (key === keys[3] && data.styleId !== record.styleId)) return false;
                 }
             }

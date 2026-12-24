@@ -8,6 +8,8 @@ import { translate as localeText } from '../../i18n/translate.js';
 import { formatters } from '../../i18n/formatters.js';
 import PrivacyControls from './PrivacyControls.js';
 import { privacyText } from './PrivacyText.js';
+import { familyText } from '../../i18n/FamilyText.js';
+import FamilyControls from './FamilyControls.js';
 import AccountControls from './AccountControls.js';
 import { accountText } from './AccountText.js';
 import { PAGES } from '../../config/AppConstants.js';
@@ -22,7 +24,7 @@ import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 
 const CONTRAST = 'appearance.highContrast';
 const SECTION_ORDER = ['appearance', 'typography', 'accessibility', 'locale', 'player', 'live',
-    'media', 'library', 'guide', 'notifications', 'privacy', 'account', 'network', 'about'];
+    'media', 'library', 'guide', 'notifications', 'privacy', 'family', 'account', 'network', 'about'];
 const TEXT = {
     settings: ['Settings', 'الإعدادات'],
     sections: ['Settings sections', 'أقسام الإعدادات'],
@@ -177,7 +179,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language) ?? diagnosticsText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language) ?? diagnosticsText(key, language) ?? familyText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -189,9 +191,11 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext, diagnostics }) {
+        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext, diagnostics, family }) {
         this.reader = reader;
         this.writer = writer;
+        this.family = family?.access;
+        if (family) this.familyControls = new FamilyControls(this, family);
         this.libraryControls = new LibraryControls(this);
         this.guideControls = new GuideControls(this, guideContext);
         this.guideContext = guideContext;
@@ -245,6 +249,7 @@ export default class SettingsPage {
         const snapshot = this.reader?.getSnapshot();
         this.snapshot = snapshot;
         const sections = [...(this.reader?.listSections() || [])];
+        if (this.familyControls) sections.push({ id: 'family', items: [] });
         if (this.accountControls && !sections.some(section => section.id === 'account')) {
             sections.push({ id: 'account', items: [] });
         }
@@ -295,7 +300,7 @@ export default class SettingsPage {
 
     _accountItems(section) {
         return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? []), ...this.guideControls.items(section),
-            ...(this.diagnosticsControls?.items(section) ?? [])];
+            ...(this.diagnosticsControls?.items(section) ?? []), ...(this.familyControls?.items(section) ?? [])];
     }
 
     _renderRows() {

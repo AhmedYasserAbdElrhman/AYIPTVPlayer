@@ -2,6 +2,8 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import { formatters, isolate } from '../../i18n/formatters.js';
+import { familyTarget } from '../../services/FamilyTargets.js';
+import { familyText } from '../../i18n/FamilyText.js';
 import { dateAdded, eligibleItems, lockedCategory } from '../../services/BrowsePolicy.js';
 
 const services = {
@@ -36,6 +38,7 @@ export default class LibraryControls {
         if (typeof value === 'number') return number(value);
         if (value.startsWith('category-')) {
             const id = value.slice(9);
+            if (this._protected(item.id.split('.').pop(), id)) return familyText('protectedGroup', page.language);
             return this.names.get(item.id.split('.').pop())?.get(id) ??
                 page.t('library.category').replace('{id}', isolate(id));
         }
@@ -43,6 +46,11 @@ export default class LibraryControls {
             return page.t('library.recentlyAdded');
         }
         return page.t('library.' + value, value);
+    }
+
+    _protected(type, id) {
+        const access = this.page.family;
+        return access?.isLocked(familyTarget(access, type === 'movies' ? 'movie' : type, { id }, true));
     }
 
     async activate(item, button, title, help, base) {
@@ -63,7 +71,9 @@ export default class LibraryControls {
                 names = new Map(categories
                     .filter(category => /^\d{1,24}$/.test(category.category_id) && !lockedCategory(category) &&
                         (item.format === 'categories' || !hidden.has(String(category.category_id))))
-                    .map(category => [String(category.category_id), category.category_name || page.t('library.category').replace('{id}', category.category_id)]));
+                    .map(category => [String(category.category_id), this._protected(type, category.category_id)
+                        ? familyText('protectedGroup', page.language)
+                        : category.category_name || page.t('library.category').replace('{id}', category.category_id)]));
                 if (!item.format && this.categoryLookup === lookup && active()) {
                     if (!eligibleItems(await load(), type, base.saved, categories).some(value => dateAdded(value))) {
                         allowed = allowed.filter(value => value !== 'newest');

@@ -41,11 +41,12 @@ class MediaCard {
      * @param {'movie'|'series'} type
      * @returns {MediaCard}
      */
-    static create(item, type, artwork) {
+    static create(item, type, artwork, protectedItem = false) {
         const card = document.createElement('button');
-        card.className = 'mcard focusable';
+        card.className = protectedItem ? 'mcard focusable family-protected' : 'mcard focusable';
         card.dataset.id = item.stream_id || item.series_id || item.id || '';
-        card.dataset.type = type;
+        if (protectedItem) card.dataset.familyProtected = 'true';
+        else card.dataset.type = type;
 
         const name = item.name || t('untitled');
         const year = item.year || '';
@@ -59,7 +60,10 @@ class MediaCard {
 
         const placeholder = document.createElement('div');
         placeholder.className = 'mcard__poster-placeholder';
-        placeholder.innerHTML = PLACEHOLDER_SVG;
+        if (protectedItem) {
+            placeholder.classList.add('family-protected__icon');
+            placeholder.setAttribute('aria-hidden', 'true');
+        } else placeholder.innerHTML = PLACEHOLDER_SVG;
         poster.appendChild(placeholder);
 
         const coverUrl = item.cover || item.stream_icon;

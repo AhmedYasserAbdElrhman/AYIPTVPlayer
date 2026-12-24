@@ -1,3 +1,5 @@
+import { accountScope } from '../services/AccountScope.js';
+import { familyTarget } from '../services/FamilyTargets.js';
 import { isMediaExtension, isMediaId } from '../services/PlaybackReference.js';
 import client from '../api/XtreamClient.js';
 import SeriesService from '../api/SeriesService.js';
@@ -96,7 +98,12 @@ class EpisodeCheckTask {
         try { access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: followed.map(sub => sub.seriesId) }); }
         catch { return current() ? 'failed' : 'cancelled'; }
         if (!current()) return 'cancelled';
-        const subscriptions = followed.filter(sub => access.has(sub.seriesId));
+        const family = accountScope()?.family;
+        const allowed = id => {
+            const item = access.get(id);
+            return !!item && (!family?.status().enabled || !family.isLocked(familyTarget(family, 'series', item)));
+        };
+        const subscriptions = followed.filter(sub => allowed(sub.seriesId));
         if (!subscriptions.length) return 'empty';
 
         const previous = EpisodeNotificationsService.getNewEpisodes();
@@ -107,6 +114,7 @@ class EpisodeCheckTask {
         const worker = async () => {
             while (current() && nextIdx < subscriptions.length) {
                 const sub = subscriptions[nextIdx++];
+                if (!allowed(sub.seriesId)) continue;
                 try {
                     const info = await client.execute(Endpoint.seriesInfo(sub.seriesId), {
                         requestId: `epcheck_${sub.seriesId}`, current, signal,
@@ -146,12 +154,12 @@ class EpisodeCheckTask {
         try { access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: subscriptions.map(sub => sub.seriesId) }); }
         catch { return current() ? 'failed' : 'cancelled'; }
         if (!current()) return 'cancelled';
-        const admitted = subscriptions.filter(sub => access.has(sub.seriesId));
+        const admitted = subscriptions.filter(sub => allowed(sub.seriesId));
         if (!admitted.length) return 'empty';
         const failures = admitted.filter(sub => failedIds.has(sub.seriesId)).length;
         if (failures === admitted.length) return 'failed';
         const successTime = failures || admitted.length !== subscriptions.length ? undefined : clock();
-        const allowedResults = results.filter(result => access.has(result.seriesId));
+        const allowedResults = results.filter(result => allowed(result.seriesId));
         if (!EpisodeNotificationsService.setCheckResults(allowedResults, current, successTime)) return 'failed';
         return successTime === undefined ? 'partial' : 'complete';
     }
