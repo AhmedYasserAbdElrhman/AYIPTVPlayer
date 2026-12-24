@@ -162,8 +162,8 @@ class SeriesPage {
         this._els.search.value = this._searchQ;
         this._filterItems(s.scrollTop);
 
-        const focusedCategory = this._visCatEls.findIndex(el => el.dataset.catId === (s.focusedCatId ?? category));
-        this._sidebarIdx = focusedCategory >= 0 ? focusedCategory : s.sidebarIdx || 0;
+        const focusedCategory = this._visCatEls.findIndex(el => el.dataset.catId === s.focusedCatId);
+        this._sidebarIdx = focusedCategory >= 0 ? focusedCategory : s.sidebarIdx ?? 0;
         this._els.categoryList.scrollTop = s.catScrollTop || 0;
         this._gridRow = s.gridRow || 0;
         this._gridCol = s.gridCol || 0;
@@ -264,7 +264,9 @@ class SeriesPage {
             if (this._isDestroyed || !this._accountCurrent()) return;
 
             const values = this._browse?.values ?? {};
-            const catalogue = projectCatalogue(categories, items, 'series', values, document.documentElement?.lang || undefined);
+            const catalogue = this._browse
+                ? projectCatalogue(categories, items, 'series', values, document.documentElement?.lang || undefined)
+                : { categories, items };
             if (!catalogue.items.length && unavailable) return unavailable();
             this._categories = catalogue.categories;
             this._allItems = catalogue.items;

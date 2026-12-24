@@ -481,3 +481,36 @@ test('row disposal releases evicted and remaining work exactly once', () => {
     assert.ok(releases.includes(next.id));
     assert.equal(releases.length, new Set(releases).size);
 });
+
+for (const [Page, serviceFile, getItems] of [
+    [MoviesPage, 'VodService', 'getStreams'],
+    [SeriesPage, 'SeriesService', 'getSeries'],
+]) {
+    test(Page.PAGE_ID + ' legacy catalogue retains provider groups and items', async t => {
+        const { default: service } = await import('../src/api/' + serviceFile + '.js');
+        const page = gridFixture(t, Page);
+        page._els.gridLoading = new Element();
+        const groups = [{ category_id: 2, category_name: 'Synthetic group', is_locked: 1 }];
+        const catalogue = [{ stream_id: 10, series_id: 10, name: 'Synthetic item', category_id: 2, locked: 1 }];
+        t.mock.method(service, 'getCategories', async () => groups);
+        t.mock.method(service, getItems, async () => catalogue);
+        await page._loadData();
+        assert.equal(page._categories, groups);
+        assert.equal(page._viewItems, catalogue);
+    });
+
+    test(Page.PAGE_ID + ' Back keeps sidebar focus distinct from the active category', t => {
+        const page = gridFixture(t, Page);
+        page._selectCategory('__all__', false);
+        for (const scoped of [false, true]) {
+            page._browse = scoped ? { values: {} } : undefined;
+            page._restoreState = { activeCatId: '__all__', sidebarIdx: 1, region: 2 };
+            page._applyRestoredState();
+            assert.equal(page._activeCatId, '__all__');
+            assert.equal(page._prev.dataset.catId, '2');
+        }
+        page._restoreState = { activeCatId: '__all__', sidebarIdx: 0, focusedCatId: '2', region: 2 };
+        page._applyRestoredState();
+        assert.equal(page._prev.dataset.catId, '2');
+    });
+}

@@ -145,3 +145,69 @@ test('cold Live retains and refocuses Reconnect after temporary admission failur
     await page._enter();
     assert.deepEqual(ids, [10, 10]);
 });
+
+test('a hidden Live category does not remove an admitted channel from recovery', async t => {
+    globalThis.localStorage = { getItem: () => null };
+    globalThis.document = { hidden: false, documentElement: {} };
+    t.after(() => { delete globalThis.localStorage; delete globalThis.document; });
+    const { default: service } = await import('../src/api/LiveService.js');
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { default: favourites } = await import('../src/services/FavouritesService.js');
+    const page = fixture(t, []);
+    const channels = [
+        { stream_id: 10, name: 'Synthetic hidden channel', category_id: 4 },
+        { stream_id: 20, name: 'Synthetic visible channel', category_id: 5 },
+        { stream_id: 30, name: 'Synthetic locked-group channel', category_id: 6 },
+        { stream_id: 40, name: 'Synthetic locked channel', category_id: 5, is_locked: 1 },
+    ];
+    const groups = [{ category_id: 4 }, { category_id: 5 }, { category_id: 6, locked: 1 }];
+    const watched = [{ contentId: 10, contentType: 'live' }];
+    const saved = [{ id: 'live:10', type: 'live' }];
+    t.mock.method(history, 'getRecent', () => watched);
+    t.mock.method(favourites, 'getAll', () => saved);
+    t.mock.method(service, 'getPlaybackStreams', async () => channels);
+    t.mock.method(service, 'getCategories', async () => groups);
+    const unavailable = t.mock.method(page, '_setOutputInfo', () => {});
+    t.mock.method(page, '_renderCats', () => {
+        page._catEls = ['__all__', ...page._cats.map(group => String(group.category_id))]
+            .map(cid => ({ dataset: { cid }, style: {} }));
+        page._catNameLC = page._catEls.map(el => el.dataset.cid);
+    });
+    page._liveSession = () => ({});
+    page._browse = { values: { 'browse.hiddenCategories.live': '4' } };
+    page._el.count = {};
+    page._restoreState = { activeCat: '4', region: 4, playingId: 10, focusedId: 20, fullscreen: true };
+    await page._loadData();
+    assert.deepEqual(page._viewStreams, [channels[1]]);
+    assert.deepEqual(page._lastWatchedList, []);
+    assert.deepEqual(page._favChannelList, []);
+    assert.deepEqual(watched, [{ contentId: 10, contentType: 'live' }]);
+    assert.deepEqual(saved, [{ id: 'live:10', type: 'live' }]);
+    assert.equal(page._play.mock.callCount(), 1);
+    assert.deepEqual(page._play.mock.calls[0].arguments.slice(0, 4), [channels[0], false, false, true]);
+    assert.equal(page._isFS, true);
+    for (const playingId of [30, 40]) {
+        page._restoreState = { playingId, region: 4 };
+        await page._loadData();
+    }
+    assert.equal(page._play.mock.callCount(), 1);
+    assert.equal(unavailable.mock.callCount(), 2);
+});
+
+test('legacy Live catalogue retains provider groups and channels before existing tune checks', async t => {
+    globalThis.localStorage = { getItem: () => null };
+    globalThis.document = { documentElement: {} };
+    t.after(() => { delete globalThis.localStorage; delete globalThis.document; });
+    const { default: service } = await import('../src/api/LiveService.js');
+    const page = fixture(t, []);
+    const groups = [{ category_id: 4, is_locked: 1 }];
+    const channels = [{ stream_id: 10, name: 'Synthetic channel', category_id: 4, locked: true }];
+    t.mock.method(service, 'getCategories', async () => groups);
+    t.mock.method(service, 'getStreams', async () => channels);
+    t.mock.method(page, '_renderCats', () => {});
+    page._el.count = {};
+    await page._loadData();
+    assert.equal(page._cats, groups);
+    assert.equal(page._viewStreams, channels);
+    assert.equal(page._play.mock.callCount(), 0);
+});

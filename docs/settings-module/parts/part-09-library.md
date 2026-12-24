@@ -50,3 +50,17 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last verified author checkpoint is 176 focused tests, 444 full tests, the synthetic Home benchmark and a clean source whitespace check. Review the candidate against `38871a0914ad816d351a4ca725e112118f5c1c38`. First exercise authenticated Live start with unavailable channels, then review the B05 fallback and B06 category filters, Arabic multi-select, and B07 absence of poster or logo requests in each restricted mode including direct Home and Details paths. The Orchestrator runs default and scoped isolated package builds and records browser and device evidence. The final candidate SHA is supplied separately.
+
+### Independent review correction
+
+The correction starts from `1c3bcaed752795e44560e96d1084cff91e7a59bb` and addresses three reviewed regressions.
+
+| Finding | Correction |
+| --- | --- |
+| B06 · A hidden Live group could block valid playback recovery | Live resolves the saved playing ID from the provider response independently of the rendered list. Provider category and channel locks still exclude blocked channels. Recovery still checks the saved reference and existing Live tune admission. Hidden-group entries stay out of projected Live lists. Stored favorite and history entries and deliberate Home access are preserved. |
+| Legacy scope · Unscoped catalogues filtered provider-flagged groups and items | Legacy Live, Movies and Series keep their provider arrays for browsing. Scoped catalogues still apply eligibility before rendering. Existing playback admission paths apply in their existing scopes. |
+| B05 · Back could move sidebar focus to the active group | Movies and Series restore a saved focused group ID when available and use the saved sidebar index otherwise. The active category is restored separately. |
+
+**AUTOMATED · Node v20.12.2.** Six regression cases failed on the initial candidate. After correction, `node --test tests/LiveTVRecovery.test.js tests/VirtualList.test.js` passed 45/45 and `node --test tests/*.test.js` passed 450/450 with zero failures, skips or cancellations. Source whitespace checks passed.
+
+The last verified author checkpoint is the correction's focused and full Node suites. Next, independently compare the correction with `1c3bcae`, then run both isolated builds and replay a previously playing channel whose group was hidden. Confirm it resumes through existing admission while projected lists remain filtered. Browser and physical LG evidence remain pending.

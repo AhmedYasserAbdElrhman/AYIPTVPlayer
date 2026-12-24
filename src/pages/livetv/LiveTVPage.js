@@ -1,4 +1,4 @@
-import { allowsArtwork, initialCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
+import { allowsArtwork, eligibleItems, initialCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
@@ -242,7 +242,7 @@ class LiveTVPage {
         }
     }
 
-    _applyRestoredState() {
+    _applyRestoredState(stream = this._streamById.get(String(this._restoreState?.playingId))) {
         const s = this._restoreState;
         if (!s) return;
         this._restoreState = null;
@@ -263,7 +263,6 @@ class LiveTVPage {
         const focused = this._streamById.get(String(s.focusedId));
         const channelIndex = focused ? this._viewStreams.indexOf(focused) : -1;
         if (channelIndex >= 0) this._chIdx = channelIndex;
-        const stream = this._streamById.get(String(s.playingId));
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const canTune = stream && (!reference || this._matchesRecoveryStream(reference, stream));
@@ -423,7 +422,9 @@ class LiveTVPage {
             if (this._destroyed || !this._accountCurrent()) return;
 
             const values = this._browse?.values ?? {};
-            const catalogue = projectCatalogue(cats, streams, 'live', values, document.documentElement?.lang || undefined);
+            const catalogue = this._browse
+                ? projectCatalogue(cats, streams, 'live', values, document.documentElement?.lang || undefined)
+                : { categories: cats, items: streams };
             if (!catalogue.items.length && unavailable) return unavailable();
             this._cats = catalogue.categories;
             this._allStreams = catalogue.items;
@@ -435,8 +436,14 @@ class LiveTVPage {
             this._el.count.textContent = countLabel('channel', this._allStreams.length);
 
             this._renderCats();
-            if (this._restoreState) this._applyRestoredState();
-            else {
+            if (this._restoreState) {
+                // A hidden group affects browsing. Recovery separately checks provider access.
+                const { playingId } = this._restoreState;
+                const stream = this._browse && playingId != null
+                    ? streams.find(item => String(item.stream_id) === String(playingId)) : null;
+                const admitted = stream && eligibleItems([stream], 'live', {}, cats)[0];
+                this._applyRestoredState(this._browse ? admitted ?? null : undefined);
+            } else {
                 const category = initialCategory({
                     preference: values['browse.startCategory.live'], last: values['browse.lastCategory.live'],
                     eligible: this._catEls.map(el => el.dataset.cid),
