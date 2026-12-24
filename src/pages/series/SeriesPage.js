@@ -1,3 +1,4 @@
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
 import { familyText } from '../../i18n/FamilyText.js';
 import { initialCategory, projectCatalogue } from '../../services/BrowsePolicy.js';
@@ -258,13 +259,36 @@ class SeriesPage {
 
     /* ═══════════════ DATA ═══════════════ */
 
+    onBackground() {
+        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
+        this._familyLoad = null;
+        this._restoreState ??= this.getState();
+        this._vlist?.destroy();
+        this._vlist = null;
+        this._viewItems = this._catItems = [];
+        this._catEls = this._visCatEls = [];
+        this._els.categoryList.textContent = '';
+        this._els.selection.textContent = '';
+    }
+
+    onForeground() {
+        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
+        this.onBackground();
+        return this._loadData();
+    }
+
     async _loadData(unavailable) {
+        const access = this._family;
+        const fresh = access?.hasLocks('series');
+        const request = this._familyLoad = {};
+        const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
+            this._familyLoad === request && !globalThis.document?.hidden);
         try {
-            const [categories, items] = await Promise.all([
-                SeriesService.getCategories(),
-                SeriesService.getSeries(),
-            ]);
-            if (this._isDestroyed || !this._accountCurrent()) return;
+            const verified = fresh ? await familyCatalogue(access, 'series', current, { fresh: true }) : null;
+            if (fresh && !verified) return;
+            const [categories, items] = verified ? [verified.groups, [...verified.entries.values()].map(entry => entry.item)]
+                : await Promise.all([SeriesService.getCategories(), SeriesService.getSeries()]);
+            if (!current()) return;
 
             const values = this._browse?.values ?? {};
             const catalogue = this._browse
@@ -276,6 +300,7 @@ class SeriesPage {
             this._buildIndex();
             this._catItems = this._allItems;
             this._viewItems = this._allItems;
+            if (fresh) this._activeCatId = null;
             this._renderCategories();
             if (this._restoreState) this._applyRestoredState();
             else {
@@ -289,7 +314,7 @@ class SeriesPage {
             }
             this._showLoading(false);
         } catch (err) {
-            if (this._isDestroyed || !this._accountCurrent()) return;
+            if (!current()) return;
             if (unavailable) return unavailable();
             console.error('[Series] Load failed');
             this._showLoading(false);

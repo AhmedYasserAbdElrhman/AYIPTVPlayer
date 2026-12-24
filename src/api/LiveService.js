@@ -84,8 +84,13 @@ class LiveService {
         return { ...alternate, url: this.getStreamUrl(id, alternate.extension) };
     }
 
-    async getPlaybackChannel(id, { session, current }) {
+    async getPlaybackChannel(id, options) {
+        const { session, current, allowChannel } = options;
         const denied = { reason: 'channel-unavailable' };
+        if (allowChannel) {
+            const result = await this.getRecoveryChannel(id, options);
+            return result.channel && (!current() || !allowChannel(result.channel)) ? denied : result;
+        }
         if (!this._canAdmit(id, session, current)) return denied;
         try {
             const channels = await this.getPlaybackStreams();
@@ -134,8 +139,8 @@ class LiveService {
         return current() && !!session && !session.userInfo?.isExpired?.() && isMediaId(id) && Number(id) > 0;
     }
 
-    _playbackDecision(stream, { session, current, output, autoOnce = false, tsVerified = false, alternate = false, useChannelOutput = true, acceptedChannelOutput }) {
-        if (!this._canAdmit(stream?.stream_id, session, current) ||
+    _playbackDecision(stream, { session, current, output, autoOnce = false, tsVerified = false, alternate = false, useChannelOutput = true, acceptedChannelOutput, allowChannel }) {
+        if (!this._canAdmit(stream?.stream_id, session, current) || allowChannel && !allowChannel(stream) ||
             Number(stream.locked) === 1 || Number(stream.is_locked) === 1) {
             return { reason: 'channel-unavailable' };
         }

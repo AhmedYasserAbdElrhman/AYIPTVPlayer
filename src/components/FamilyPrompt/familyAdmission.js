@@ -11,3 +11,21 @@ export async function admitFamilyItem(access, target, prompt, current, { automat
     });
     return result?.ok === true && current() && access.allows(target);
 }
+
+
+/** Parental proof may use recovery. Viewing admission deliberately accepts PIN only. */
+export async function proveFamilyAdmin({ prompt, current, invoker, title, help }, verify) {
+    if (!prompt || !current()) return;
+    const submit = kind => (secret, open) => verify(secret, kind, () => current() && open());
+    const result = await prompt.open({ title, help, invoker, action: t('submit'), verify: submit('pin') });
+    if (result?.recovery !== true || !current()) return result;
+    return prompt.open({
+        title: t('recovery'), help: t('enterRecovery'), invoker, recovery: true, verify: submit('recovery'),
+    });
+}
+
+export function toggleFamilyLock({ access, target, prompt, current, invoker }) {
+    const locked = access.hasLock(target);
+    return proveFamilyAdmin({ prompt, current, invoker, title: t(locked ? 'unlock' : 'lock'), help: t('lockHelp') },
+        (secret, kind, authorized) => access.setLock(target, !locked, secret, kind, authorized));
+}

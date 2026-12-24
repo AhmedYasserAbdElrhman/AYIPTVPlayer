@@ -51,10 +51,11 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
         const data = raw === null ? null : JSON.parse(raw);
         if (raw !== null && !validRecord(data, binding)) throw new Error('Family record unavailable');
         const locks = new Set(data?.locks);
+        const lockTypes = new Set([...locks].map(key => key.split('/')[0]));
         const groupTypes = new Set([...locks].filter(key => key.includes('/category/')).map(key => key.split('/')[0]));
         if (snapshot && (snapshot.data?.verifier !== data?.verifier ||
             snapshot.locks.size !== locks.size || [...snapshot.locks].some(lock => !locks.has(lock)))) revoke();
-        return snapshot = { raw, data, locks, groupTypes };
+        return snapshot = { raw, data, locks, groupTypes, lockTypes };
     }
 
     function status() {
@@ -162,9 +163,10 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
             const now = clock();
             if (!timeValid(now) || now < (previous.data?.lastAttempt ?? 0) ||
                 !Number.isSafeInteger(now + FAMILY_GRANT_MS)) return failure('unavailable');
-            const check = (expected = previous) => authorized() && current() &&
+            const unchanged = (expected = previous) => current() &&
                 generation === epoch && storage.getItem(storageKey) === expected.raw;
-            return await task(previous, now, check);
+            const check = expected => authorized() && unchanged(expected);
+            return await task(previous, now, check, unchanged);
         } catch {
             return failure('unavailable');
         } finally {
@@ -193,6 +195,24 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
         for (const listener of listeners) listener();
     }
 
+    function stage(expected, record, recovery, unchanged) {
+        let used = false;
+        return Object.freeze({
+            ok: true,
+            recovery,
+            commit(acknowledging = () => true) {
+                if (used) return failure('unavailable');
+                used = true;
+                try {
+                    if (!acknowledging() || !unchanged(expected)) return failure('unavailable');
+                    install(expected, record);
+                    changed();
+                    return success();
+                } catch { return failure('unavailable'); }
+            },
+        });
+    }
+
     return Object.freeze({
         sourceId, status, lockReason, allows, remaining, beginPlayback, revoke,
         refresh() {
@@ -213,6 +233,24 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
             try { return targetValid(target) && read().locks.has(keyFor(target)); }
             catch { return false; }
         },
+        hasLocks(type) {
+            try { return read().lockTypes.has(type); }
+            catch { return true; }
+        },
+        authorizeManagement(proof, kind = 'pin', authorized) {
+            return operation(async (previous, now, check, unchanged) => {
+                const { next, attempted, error } = await prove(previous, now, check, proof, kind);
+                if (error) return error;
+                install(attempted, next);
+                const accepted = read();
+                return { ok: true, current: () => {
+                    try {
+                        const elapsed = clock() - now;
+                        return unchanged(accepted) && elapsed >= 0 && elapsed < 120_000;
+                    } catch { return false; }
+                } };
+            }, authorized);
+        },
         hasCategoryLocks(type) {
             try { return read().groupTypes.has(type); }
             catch { return true; }
@@ -221,26 +259,23 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
             listeners.add(listener);
             return () => listeners.delete(listener);
         },
-        activate(pin, authorized) {
-            return operation(async (previous, now, check) => {
+        stageActivation(pin, authorized) {
+            return operation(async (previous, now, check, unchanged) => {
                 if (previous.data || typeof pin !== 'string' || !PIN.test(pin)) return failure('invalid');
                 const { recovery, verifier } = await newVerifier(pin);
                 if (!check()) return failure('unavailable');
-                install(previous, { version: 1, ownerId, sourceId, verifier, locks: [], failures: 0, blockedUntil: 0, lastAttempt: now });
-                changed();
-                return { ok: true, recovery };
+                const record = { version: 1, ownerId, sourceId, verifier, locks: [], failures: 0, blockedUntil: 0, lastAttempt: now };
+                return stage(previous, record, recovery, unchanged);
             }, authorized);
         },
-        changePin(pin, proof, kind = 'pin', authorized) {
-            return operation(async (previous, now, check) => {
+        stagePinChange(pin, proof, kind = 'pin', authorized) {
+            return operation(async (previous, now, check, unchanged) => {
                 if (typeof pin !== 'string' || !PIN.test(pin)) return failure('invalid');
                 const { next, attempted, error } = await prove(previous, now, check, proof, kind);
                 if (error) return error;
                 const { recovery, verifier } = await newVerifier(pin);
                 if (!check(attempted)) return failure('unavailable');
-                install(attempted, { ...next, verifier });
-                changed();
-                return { ok: true, recovery };
+                return stage(attempted, { ...next, verifier }, recovery, unchanged);
             }, authorized);
         },
         disable(proof, kind = 'pin', authorized) {

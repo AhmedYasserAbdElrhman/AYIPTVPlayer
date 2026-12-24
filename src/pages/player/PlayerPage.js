@@ -370,7 +370,7 @@ class PlayerPage {
         this._historyEntry = entry;
         this._progressKey = entry.getProgressKey();
         this._progressCurrent = captureViewingWrite('progress', this._progressKey);
-        if (!this._familyLocked() && this._historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
+        if (this._historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
     }
 
     // ─── Resume Alert ─────────────────────────────────────────
@@ -393,11 +393,13 @@ class PlayerPage {
         }
         const current = () => this._pendingLiveTune === request &&
             this.isAccountCurrent() && this._liveSession() === session && !globalThis.document?.hidden && this._familyAllowed();
-        const result = await LiveService.getPlaybackChannel(info.contentId, { session, current });
+        const allowChannel = this._family ? channel => this._familyAllowed(
+            familyTarget(this._family.access, 'live', channel)) : undefined;
+        const result = await LiveService.getPlaybackChannel(info.contentId, { session, current, allowChannel });
         if (!current() || !this._player.checkSleep()) return;
         const snapshot = this._reader.getSnapshot();
         const selection = { session, output: snapshot.saved?.['live.output'], autoOnce, acceptedChannelOutput,
-            tsVerified: hasVerifiedLiveTs(this._reader),
+            tsVerified: hasVerifiedLiveTs(this._reader), allowChannel,
             alternate: snapshot.effective?.['live.alternate'] === true };
         if (this._family && result.channel) {
             const target = familyTarget(this._family.access, 'live', result.channel);
@@ -437,7 +439,7 @@ class PlayerPage {
                 ...info, sleepCheckpoint: this._player.getSleepCheckpoint(),
             }, false, false, acceptedChannelOutput),
             authorizeReopen: (current, format) => LiveService.checkReopen(info.contentId, {
-                session, output: format ?? output.format, tsVerified: selection.tsVerified,
+                session, output: format ?? output.format, tsVerified: selection.tsVerified, allowChannel,
                 current: () => current() && this.isAccountCurrent() && this._familyAllowed() && this._liveSession() === session,
             }),
             ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(info.contentId, {
@@ -631,7 +633,7 @@ class PlayerPage {
     }
 
     _saveCurrentProgress(immediate = false) {
-        if (!this._accountCurrent() || !this._progressKey || this._progressCurrent?.() === false || this._familyLocked()) return;
+        if (!this._accountCurrent() || !this._progressKey || this._progressCurrent?.() === false) return;
         if (this._progressKey.startsWith('live:')) return;
 
         const currentTime = this._player.getCurrentTime();
@@ -715,10 +717,39 @@ class PlayerPage {
         this._loadEpisode(this._episodes[this._episodeIdx]);
     }
 
-    _loadEpisode(episode) {
+    async _loadEpisode(episode) {
         if (!this.isAccountCurrent() || !episode || !this._familyAllowed()) return;
-        const rawExt = episode.container_extension || 'mp4';
-        const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
+        let extension = episode.container_extension || 'mp4';
+        if (this._family) {
+            const request = this._familyEpisodeRequest = {};
+            const old = this._historyEntry;
+            const { access, target } = this._family;
+            const current = () => this._familyEpisodeRequest === request && this._historyEntry === old &&
+                this.isAccountCurrent() && !globalThis.document?.hidden && this._familyAllowed();
+            let fresh;
+            try {
+                const sources = await SeriesService.getEpisodeAccess({ current, seriesIds: [this._seriesId] });
+                const item = sources.get(String(this._seriesId));
+                const verified = item && familyTarget(access, 'series', item);
+                if (verified && verified.id === target.id && this._familyAllowed(verified) && current()) {
+                    fresh = await SeriesService.getPlaybackEpisode({
+                        seriesId: this._seriesId, season: this._season, contentId: String(episode.id),
+                    }, { current: () => current() && this._familyAllowed(verified) });
+                    if (fresh && current()) this._family = { ...this._family, target: verified };
+                }
+            } catch { /* Playback requires current membership. */ }
+            if (!current()) return;
+            if (!fresh) {
+                this._episodeIdx = Math.max(0, this._episodes.findIndex(entry => String(entry.id) === String(old?.contentId)));
+                this._startProgressTracking();
+                return;
+            }
+            episode = fresh.episode;
+            this._episodes = fresh.episodes;
+            this._episodeIdx = fresh.index;
+            extension = fresh.extension;
+        }
+        const ext = this._family || SUPPORTED_EXT.has(extension) ? extension : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
         const epTitle = episode.title || episode.name;
 

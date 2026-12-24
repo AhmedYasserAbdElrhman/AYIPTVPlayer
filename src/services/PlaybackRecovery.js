@@ -156,11 +156,18 @@ export function familyRecoveryIntent(family) {
         const age = Date.now() - state.savedAt;
         if (!Number.isFinite(age) || age < 0 || age >= MAX_AGE) return null;
         const entry = WatchHistoryService.getById(state.historyId);
-        return entry ? familySavedTarget(family, entry) : null;
+        if (!entry) return null;
+        const target = familySavedTarget(family, entry);
+        if (entry.contentType === 'episode') target.episode = {
+            seriesId: entry.seriesId,
+            contentId: state.replay?.contentId ?? entry.contentId,
+            season: state.replay?.season ?? entry.season,
+        };
+        return target;
     } catch { return null; }
 }
 
-export function takePlayback(verifiedFamilyTarget) {
+export function takePlayback(verifiedFamilyTarget, verifiedEpisode) {
     try {
         const slot = access();
         if (!slot) return null;
@@ -187,8 +194,14 @@ export function takePlayback(verifiedFamilyTarget) {
         if (!ext) return null;
         const episode = entry.contentType === 'episode';
         const live = entry.contentType === 'live';
+        const familyEpisode = episode && family?.status().enabled;
+        if (familyEpisode && (!verifiedEpisode ||
+            verifiedEpisode.seriesId !== String(entry.seriesId) ||
+            String(verifiedEpisode.episode.id) !== String(state.replay?.contentId ?? entry.contentId) ||
+            verifiedEpisode.season !== String(state.replay?.season ?? entry.season) ||
+            verifiedEpisode.extension !== (state.replay?.ext ?? ext))) return null;
         let url;
-        if (session && live) {
+        if (session && (live || familyEpisode && state.replay)) {
             if (!matchesPlaybackReference(state.reference, entry, session)) return null;
         } else {
             url = session ? entry.getPlaybackUrl() : live ? LiveService.getStreamUrl(entry.contentId, ext)

@@ -96,8 +96,8 @@ class HomePage {
         this._bindEvents();
         this._startClock();
         this._populateExpiration();
-        this._loadRecentItems();
-        this._checkFamilyCategories();
+        if (this._family) this._checkFamilyCategories();
+        else this._loadRecentItems();
         this._renderNewEpisodes();
         this._loadCounts();
 
@@ -105,6 +105,11 @@ class HomePage {
     }
 
     onBackground() {
+        this._familyMembershipRequest = null;
+        if (this._family) {
+            this._familyCategories.clear();
+            this._loadRecentItems();
+        }
         this._episodeAccess?.abort();
         this._episodeAccess = null;
         this._applyEpisodeResults([]);
@@ -559,10 +564,14 @@ class HomePage {
     _checkFamilyCategories() {
         const access = this._family;
         if (!access) return;
-        const current = () => this._accountCurrent() && !this._isDestroyed && !globalThis.document?.hidden;
+        this._familyCategories.clear();
+        this._loadRecentItems();
+        const request = this._familyMembershipRequest = {};
+        const current = () => this._familyMembershipRequest === request && this._accountCurrent() &&
+            !this._isDestroyed && !globalThis.document?.hidden;
         for (const type of ['live', 'movie', 'series']) {
-            if (!access.hasCategoryLocks(type)) continue;
-            familyCatalogue(access, type, current).then(catalogue => {
+            if (!access.hasLocks(type)) continue;
+            familyCatalogue(access, type, current, { fresh: true }).then(catalogue => {
                 if (!catalogue || !current()) return;
                 this._familyCategories.set(type, catalogue.entries);
                 this._loadRecentItems();
@@ -575,7 +584,7 @@ class HomePage {
     }
 
     _loadRecentItems() {
-        if (!this._accountCurrent()) return;
+        if (!this._accountCurrent() || this._isDestroyed || !this._els.tabRecent) return;
         const hidden = this._recentHidden();
         if (hidden) this._els.tabRecent.hidden = true;
         if (hidden || this._browse['home.tab'] === 'favorites') this._switchTab(true);
@@ -784,7 +793,7 @@ class HomePage {
             const target = familySavedTarget(access, item);
             const catalogue = this._familyCategories.get(target.type);
             const verified = catalogue?.get(target.id)?.target;
-            if (catalogue && !verified || access.isLocked(verified ?? target)) {
+            if ((access.hasLocks(target.type) && !verified) || access.isLocked(verified ?? target)) {
                 return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
             }
         }

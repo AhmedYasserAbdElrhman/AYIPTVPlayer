@@ -567,6 +567,7 @@
     color: var(--text-secondary);
 }
 
+#live-family-lock[hidden],
 #live-output-auto[hidden] {
     display: none;
 }

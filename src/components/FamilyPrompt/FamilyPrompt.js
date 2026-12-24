@@ -66,11 +66,11 @@ export default class FamilyPrompt {
             };
             const submit = async () => {
                 if (busy || closing) return;
-                if (display) {
+                if (display && !verify) {
                     close();
                     return;
                 }
-                if (secret.length !== max) {
+                if (!display && secret.length !== max) {
                     status.textContent = t('invalid');
                     return;
                 }
@@ -83,7 +83,7 @@ export default class FamilyPrompt {
                 status.textContent = t('busy');
                 const input = secret;
                 secret = '';
-                paint();
+                if (!display) paint();
                 let response;
                 try { response = await verify(input, () => !closed && !closing && !document.hidden); }
                 catch { response = { ok: false, code: 'unavailable' }; }
@@ -103,7 +103,7 @@ export default class FamilyPrompt {
                 erase.setAttribute('aria-label', t(recovery ? 'clearCharacter' : 'clear'));
                 keypad.push(erase);
             }
-            const cancel = !display && button(actions, t('cancel'), () => close());
+            const cancel = (!display || verify) && button(actions, t('cancel'), () => close());
             const confirm = button(actions, action ?? t('submit'), submit);
             const switchProof = !display && !recovery && action && button(actions, t('otherProof'), () => {
                 if (!busy && !closing) {

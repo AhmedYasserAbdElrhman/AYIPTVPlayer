@@ -1,6 +1,7 @@
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
 import { familyText } from '../../i18n/FamilyText.js';
-import { admitFamilyItem } from '../../components/FamilyPrompt/familyAdmission.js';
+import { admitFamilyItem, toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
 import { catalogueFreshness } from '../../services/NetworkPreferences.js';
 import LiveGuide from './LiveGuide.js';
 import { allowsArtwork, initialCategory, lockedCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
@@ -212,6 +213,18 @@ class LiveTVPage {
         clearTimeout(this._familyGuideExpiry);
         if (this._family) this._guide?.recheck();
         this._guide?.hide();
+        if (this._family?.hasLocks('live') && this._el.catList) {
+            this._familyLoad = null;
+            this._familyReturnState = { ...this.getState(), playingId: null };
+            this._vlist?.destroy();
+            this._vlist = null;
+            this._el.catList.textContent = '';
+            this._viewStreams = this._catStreams = [];
+            if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
+            this._syncFamilyLock();
+            this._catEls = this._visCatEls = [];
+            this._guide?.select(null);
+        }
         if (this._familyLocked(this._guidePlaying ?? this._returnTune?.stream ?? this._autoCandidate?.stream)) {
             this._cancelTune(true);
             this._stop();
@@ -227,6 +240,27 @@ class LiveTVPage {
     }
 
     onForeground() {
+        if (!this._familyReturnState) return this._resumeForeground();
+        this._restoreState = this._familyReturnState;
+        this._familyReturnState = null;
+        return this._loadData().then(loaded => {
+            if (!this.isAccountCurrent() || globalThis.document?.hidden) return;
+            const playing = this._guidePlaying || this._returnTune?.stream;
+            const verified = playing && this._streamById.get(String(playing.stream_id));
+            if (playing && (!loaded || !verified || !this._familyCanPlay(verified))) {
+                this._stop();
+                if (this._isFS) this._goBack();
+                return;
+            }
+            if (verified && this._guidePlaying) {
+                this._guidePlaying = verified;
+                this._el.infoName.textContent = this._familyLocked(verified) ? familyText('protectedItem') : verified.name || t('unknown');
+            }
+            this._resumeForeground();
+        });
+    }
+
+    _resumeForeground() {
         this._guide?.resume();
         if (!this._player.checkSleep()) return;
         if (this._returnTune) {
@@ -352,6 +386,7 @@ class LiveTVPage {
             playerPanel: q('#info-panel'),
             outputStatus: q('#live-output-status'),
             outputAuto: q('#live-output-auto'),
+            familyLock: q('#live-family-lock'),
             guideOpen: q('#guide-open'),
             guideRefresh: q('#guide-summary-refresh'),
         };
@@ -367,6 +402,9 @@ class LiveTVPage {
             refresh: this._el.guideRefresh, dialog: q('#guide-dialog'), values,
             current: () => this.isAccountCurrent(),
             allowChannel: channel => this._guideChannelAllowed(channel),
+            verifyChannel: this._family ? (channel, current, signal) => this._family.hasLocks('live')
+                ? LiveService.getArchiveChannel(channel.stream_id, { session: this._liveSession(), current, signal })
+                : channel : undefined,
             ...this._guideContext,
             restoreFocus: () => {
                 this._focusTo(8, 0);
@@ -405,11 +443,42 @@ class LiveTVPage {
         if (remaining) this._familyGuideExpiry = setTimeout(() => this._guide?.recheck(), remaining);
     }
 
+    _syncFamilyLock() {
+        const button = this._el.familyLock;
+        if (!button || !this._family) return;
+        const stream = this._viewStreams[this._chIdx];
+        button.hidden = !stream;
+        if (stream) button.textContent = familyText(this._family.hasLock(this._familyTarget(stream)) ? 'unlockChannel' : 'lockChannel');
+    }
+
+    async _toggleFamilyLock() {
+        const stream = this._viewStreams[this._chIdx];
+        if (!this._family || !stream) return;
+        const current = () => this.isAccountCurrent() && !globalThis.document?.hidden &&
+            stream === this._viewStreams[this._chIdx];
+        const result = await toggleFamilyLock({
+            access: this._family, target: this._familyTarget(stream), prompt: this._familyPrompt,
+            invoker: this._el.familyLock, current,
+        });
+        if (!result?.ok || !current()) return;
+        if (this._familyLocked(this._guidePlaying)) this._stop();
+        this._guide?.recheck();
+        this._restoreState = { ...this.getState(), playingId: null };
+        this._vlist?.destroy();
+        this._vlist = null;
+        this._el.catList.textContent = '';
+        this._viewStreams = this._catStreams = [];
+        this._catEls = this._visCatEls = [];
+        this._syncFamilyLock();
+        await this._loadData();
+    }
+
     _focusInfo() {
         if (this._autoCandidate) this._focusTo(7, 0);
         else if (this._el.guideOpen && !this._el.guideOpen.hidden) this._focusTo(8, 0);
         else if (this._el.guideRefresh && !this._el.guideRefresh.hidden) this._focusTo(9, 0);
         else if (this._player.isActive()) this._focusTo(5, 0);
+        else if (this._el.familyLock && !this._el.familyLock.hidden) this._focusTo(10, 0);
     }
 
     /* ═══════════════ LAZY IMAGE OBSERVER ═══════════════ */
@@ -449,6 +518,7 @@ class LiveTVPage {
         });
 
         this._el.outputAuto?.addEventListener('click', () => this._useAutoOnce());
+        this._el.familyLock?.addEventListener('click', () => this._toggleFamilyLock());
         this._el.infoStop.addEventListener('click', () => this._stop());
         this._el.infoFs.addEventListener('click', () => this._goFullscreen());
 
@@ -517,13 +587,21 @@ class LiveTVPage {
     /* ═══════════════ DATA ═══════════════ */
 
     async _loadData(unavailable) {
+        const access = this._family;
+        const fresh = access?.hasLocks('live');
+        const request = this._familyLoad = {};
+        const current = () => !this._destroyed && this._accountCurrent() && (!fresh ||
+            this._familyLoad === request && !globalThis.document?.hidden);
         try {
+            const verified = fresh ? await familyCatalogue(access, 'live', current, { fresh: true }) : null;
+            if (fresh && !verified) return false;
             const timed = Number.isFinite(catalogueFreshness());
-            const [cats, streams] = await Promise.all([
-                LiveService.getCategories(),
-                this._liveSession && !timed ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
-            ]);
-            if (this._destroyed || !this._accountCurrent()) return;
+            const [cats, streams] = verified ? [verified.groups, [...verified.entries.values()].map(entry => entry.item)]
+                : await Promise.all([
+                    LiveService.getCategories(),
+                    this._liveSession && !timed ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
+                ]);
+            if (!current()) return false;
 
             const values = this._browse?.values ?? {};
             const catalogue = this._browse
@@ -554,8 +632,9 @@ class LiveTVPage {
                 const index = this._visCatEls.findIndex(el => el.dataset.cid === category);
                 if (!this._inputActive) this._focusTo(2, index);
             }
+            return true;
         } catch (e) {
-            if (this._destroyed || !this._accountCurrent()) return;
+            if (!current()) return false;
             if (unavailable) return unavailable();
             console.error('[LiveTV] Load failed');
             this._el.empty.style.display = 'flex';
@@ -907,7 +986,8 @@ class LiveTVPage {
         this._setOutputInfo({ reason: 'channel-loading' }, null);
         let result = recovery
             ? await LiveService.getRecoveryChannel(stream.stream_id, { session, current, signal: controller.signal })
-            : await LiveService.getPlaybackChannel(stream.stream_id, { session, current });
+            : await LiveService.getPlaybackChannel(stream.stream_id, { session, current,
+                allowChannel: this._family ? channel => this._familyCanPlay(channel) : undefined });
         if (!current()) return false;
         this._tuneRequest = null;
         if (sleepCheckpoint && !validSleepCheckpoint(sleepCheckpoint, Date.now(), true)) {
@@ -964,6 +1044,7 @@ class LiveTVPage {
             session = this._liveSession();
             selection = { session, output: snapshot.saved?.['live.output'], autoOnce, acceptedChannelOutput,
                 tsVerified: hasVerifiedLiveTs(this._reader),
+                allowChannel: this._family ? channel => this._familyCanPlay(channel) : undefined,
                 alternate: snapshot.effective?.['live.alternate'] === true };
             output = LiveService.resolvePlayback(stream, {
                 ...selection, current: () => this.isAccountCurrent() && snapshot.ready,
@@ -1020,6 +1101,7 @@ class LiveTVPage {
                     undefined, { acceptedChannelOutput }),
                 authorizeReopen: (current, format) => LiveService.checkReopen(sid, {
                     session, output: format ?? output.format, tsVerified: selection.tsVerified,
+                    allowChannel: selection.allowChannel,
                     current: () => current() && this.isAccountCurrent() && this._familyCanPlay(stream) && this._liveSession() === session,
                 }),
                 ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(sid, {
@@ -1042,7 +1124,7 @@ class LiveTVPage {
         const scope = accountScope();
         this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
         if (record || !this._historyCurrent) this._historyCurrent = historyCurrent;
-        if (record && !protectedItem && historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
+        if (record && historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
         return true;
     }
 
@@ -1274,6 +1356,9 @@ class LiveTVPage {
                 if (this._region === 5 && this._el.guideRefresh && !this._el.guideRefresh.hidden) this._focusTo(9, 0);
                 else this._focusTo(4, this._chIdx);
                 break;
+            case 10:
+                this._focusTo(4, this._chIdx);
+                break;
             case 6:
                 this._focusTo(5, 0);
                 break;
@@ -1313,6 +1398,9 @@ class LiveTVPage {
             case 5:
                 this._focusTo(6, 0);
                 break;
+            case 6:
+                if (this._el.familyLock && !this._el.familyLock.hidden) this._focusTo(10, 0);
+                break;
         }
     }
 
@@ -1325,6 +1413,9 @@ class LiveTVPage {
             case 3: case 4:
                 this._focusInfo();
                 break;
+            case 5: case 6: case 7: case 8: case 9:
+                if (this._el.familyLock && !this._el.familyLock.hidden) this._focusTo(10, 0);
+                break;
         }
     }
 
@@ -1333,7 +1424,7 @@ class LiveTVPage {
             case 3: case 4:
                 this._focusTo(2, this._catIdx);
                 break;
-            case 5: case 6: case 7: case 8: case 9:
+            case 5: case 6: case 7: case 8: case 9: case 10:
                 this._focusTo(4, this._chIdx);
                 break;
         }
@@ -1361,6 +1452,8 @@ class LiveTVPage {
             case 5:
                 if (this._player.isActive()) this._goFullscreen();
                 break;
+            case 10:
+                return this._toggleFamilyLock();
             case 7:
                 return this._useAutoOnce();
             case 8:
@@ -1429,6 +1522,9 @@ class LiveTVPage {
             case 9:
                 target = this._el.guideRefresh;
                 break;
+            case 10:
+                target = this._el.familyLock;
+                break;
             case 7:
                 target = this._el.outputAuto;
                 break;
@@ -1444,6 +1540,7 @@ class LiveTVPage {
             this._prev = target;
         }
         this._syncGuideChannel();
+        this._syncFamilyLock();
     }
 
     _scrollTarget(el) {

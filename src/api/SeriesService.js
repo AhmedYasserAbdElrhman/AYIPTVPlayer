@@ -1,5 +1,6 @@
-import { providerItemAllowed, providerOpenCategories } from '../services/BrowsePolicy.js';
-import { isMediaId } from '../services/PlaybackReference.js';
+import { providerDenied } from './providerAccess.js';
+import { providerItemAllowed, providerOpenCategories, providerUnlocked } from '../services/BrowsePolicy.js';
+import { isMediaExtension, isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
 import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
@@ -80,6 +81,31 @@ class SeriesService {
             });
             return data || {};
         }, { forceRefresh });
+    }
+
+    /** Verify exact, unambiguous membership without constructing the episode URL. */
+    async getPlaybackEpisode({ seriesId, season, contentId }, { current, signal } = {}) {
+        if (![seriesId, season, contentId].every(isMediaId) || !current?.() || signal?.aborted) return null;
+        const data = await client.execute(Endpoint.seriesInfo(seriesId), { current, signal, bypassHttpCache: true });
+        if (!current() || signal?.aborted || providerDenied(data) ||
+            data?.info?.series_id != null && String(data.info.series_id) !== String(seriesId)) return null;
+        if (!data?.episodes || typeof data.episodes !== 'object' || Array.isArray(data.episodes)) return null;
+        let match;
+        for (const [key, episodes] of Object.entries(data.episodes)) {
+            if (!isMediaId(key) || !Array.isArray(episodes)) return null;
+            for (const [index, episode] of episodes.entries()) {
+                if (String(episode?.id) !== String(contentId)) continue;
+                if (match || key !== String(season) || !providerUnlocked(episode) ||
+                    (episode.season != null && String(episode.season) !== key) ||
+                    (episode.series_id != null && String(episode.series_id) !== String(seriesId)) ||
+                    ['hidden', 'is_hidden', 'failed'].some(field => episode[field] === true ||
+                        episode[field] === 'true' || Number(episode[field]) === 1)) return null;
+                const extension = episode.container_extension || 'mp4';
+                if (!isMediaExtension(extension)) return null;
+                match = { seriesId: String(seriesId), season: key, episode, episodes, index, extension };
+            }
+        }
+        return match ?? null;
     }
 
     /**

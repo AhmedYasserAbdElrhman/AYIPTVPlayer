@@ -16,8 +16,8 @@ function programTitle(entry) {
 }
 
 export default class LiveGuide {
-    constructor({ root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, catchup, playArchive, restoreFocus }) {
-        Object.assign(this, { root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, catchup, playArchive, restoreFocus });
+    constructor({ root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, verifyChannel, catchup, playArchive, restoreFocus }) {
+        Object.assign(this, { root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, verifyChannel, catchup, playArchive, restoreFocus });
         this.keydown = event => this._onKey(event);
         this.focusin = event => {
             if (this.layer && !this.dialog.contains(event.target)) this.layer.close.focus();
@@ -32,6 +32,7 @@ export default class LiveGuide {
         this._cancelSummary();
         this.channel = channel;
         this.short = null;
+        this.verified = null;
         this.painted = null;
         this._paintSummary();
         if (channel && this.current() && !document.hidden) {
@@ -45,7 +46,8 @@ export default class LiveGuide {
             this.dialog.querySelector('#guide-channel').textContent = '';
             this._requestClose();
         }
-        this.select(this.channel);
+        if (this.verified && !this.allowChannel(this.verified)) this.select(null);
+        else this.select(this.channel);
     }
 
     _cancelSummary() {
@@ -64,9 +66,17 @@ export default class LiveGuide {
         const channel = this.channel;
         const request = this.request = new AbortController();
         const active = () => this.request === request && this.current() && !document.hidden && this.allowChannel(channel);
+        if (this.verifyChannel) {
+            this._clearSummary();
+            const verified = await this._verify(channel, active, request.signal);
+            if (!active()) return;
+            if (!verified) return this.select(null);
+            this.verified = verified;
+        }
+        const permitted = () => active() && (!this.verified || this.allowChannel(this.verified));
         this._paintSummary();
-        const data = await EpgService.getShortEpg(channel.stream_id, null, this._options(request, active, force));
-        if (!active()) return;
+        const data = await EpgService.getShortEpg(channel.stream_id, null, this._options(request, permitted, force));
+        if (!permitted()) return;
         this.request = null;
         this.short = this._entries(data);
         this._paintSummary();
@@ -80,17 +90,33 @@ export default class LiveGuide {
         return { signal: request.signal, current, force, freshness: this.values['guide.freshness'], providerZone: this.providerZone() };
     }
 
+    async _verify(channel, current, signal) {
+        try {
+            const fresh = await this.verifyChannel(channel, current, signal);
+            return fresh && current() && String(fresh.stream_id) === String(channel.stream_id) && this.allowChannel(fresh) ? fresh : null;
+        } catch { return null; }
+    }
+
+    _clearSummary() {
+        this.short = null;
+        this.painted = null;
+        this.verified = null;
+        this.summary.textContent = '';
+        this.open.setAttribute('aria-label', t('guideOpen'));
+        this.refresh.setAttribute('aria-label', t('guideRefresh'));
+    }
+
     _paintSummary() {
         const selected = !!this.channel;
         this.summary.hidden = !selected;
         if (this.actions) this.actions.hidden = !selected;
         this.open.hidden = !selected || this.values['guide.mode'] !== 'channel';
         this.refresh.hidden = !selected;
-        if (!selected) {
-            this.summary.textContent = '';
+        if (!selected || this.verifyChannel && !this.verified) {
+            this._clearSummary();
             return;
         }
-        const channelName = this.channel.name || t('unknown');
+        const channelName = (this.verified ?? this.channel).name || t('unknown');
         this.open.setAttribute('aria-label', t('guideOpen') + ' · ' + channelName);
         this.refresh.setAttribute('aria-label', t('guideRefresh') + ' · ' + channelName);
         if (!this.short?.entries.length) {
@@ -133,7 +159,7 @@ export default class LiveGuide {
         const q = selector => this.dialog.querySelector(selector);
         const layer = this.layer = { channel, close: q('#guide-close'), refresh: q('#guide-refresh'),
             status: q('#guide-status'), list: q('#guide-programs') };
-        q('#guide-channel').textContent = channel.name || t('unknown');
+        q('#guide-channel').textContent = this.verifyChannel ? '' : channel.name || t('unknown');
         layer.close.onclick = () => this._requestClose();
         layer.refresh.onclick = () => this._loadFull(true);
         layer.list.textContent = '';
@@ -155,6 +181,20 @@ export default class LiveGuide {
         const active = () => this.layer === layer && !layer.closing && layer.request === request && this.current() &&
             !document.hidden && this.allowChannel(layer.channel);
         layer.status.textContent = t('guideLoading');
+        if (this.verifyChannel) {
+            layer.list.textContent = '';
+            const label = this.dialog.querySelector('#guide-channel');
+            label.textContent = '';
+            const verified = await this._verify(layer.channel, active, request.signal);
+            if (!active()) return;
+            if (!verified) {
+                this.select(null);
+                this._requestClose();
+                return;
+            }
+            layer.channel = verified;
+            label.textContent = verified.name || t('unknown');
+        }
         const result = await EpgService.getFullEpg(layer.channel.stream_id, this._options(request, active, force));
         if (!active()) return;
         layer.request = null;
@@ -289,6 +329,7 @@ export default class LiveGuide {
 
     hide() {
         this._cancelSummary();
+        if (this.verifyChannel) this._clearSummary();
         this._requestClose();
     }
 

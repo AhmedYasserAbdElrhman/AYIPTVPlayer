@@ -337,13 +337,18 @@ export class App {
             if (intent) {
                 admitted = await this._familyAdmission(family, intent, { automatic: true });
                 if (session !== XtreamAuth.getSession()) return;
+                if (admitted && intent.episode) {
+                    admitted.episode = await this._verifyFamilyEpisode(family, admitted.target, intent.episode);
+                    if (!admitted.episode) admitted = null;
+                }
+                if (session !== XtreamAuth.getSession()) return;
                 if (!admitted) {
                     clearPlayback();
                     return this._showStart(session);
                 }
             }
         }
-        const recovery = takePlayback(admitted?.target);
+        const recovery = takePlayback(admitted?.target, admitted?.episode);
         return recovery ? this._restorePlayback(recovery, admitted) : this._showStart(session);
     }
 
@@ -471,12 +476,13 @@ export class App {
         const current = () => page === this._currentPage && sameAccount() && !document.hidden &&
             access === accountScope()?.family;
         try {
-            const entry = verifiedItem ? { target, item: verifiedItem }
-                : (await familyCatalogue(access, target.type, current, {
-                    fresh: target.type !== 'live' && access.hasCategoryLocks(target.type),
-                }))?.entries.get(target.id);
-            if (!entry || !await admitFamilyItem(access, entry.target, prompt, current, { automatic })) return null;
-            return entry;
+            const resolve = async fresh => (await familyCatalogue(access, target.type, current, { fresh }))?.entries.get(target.id);
+            const entry = verifiedItem ? { target, item: verifiedItem } : await resolve(access.hasLocks(target.type));
+            if (!entry) return null;
+            const needsProof = !access.allows(entry.target);
+            if (!await admitFamilyItem(access, entry.target, prompt, current, { automatic })) return null;
+            const verified = needsProof ? await resolve(true) : entry;
+            return verified && current() && access.allows(verified.target) ? verified : null;
         } catch { return null; }
     }
 
@@ -523,7 +529,7 @@ export class App {
                 if (skipPush && this._currentPage === fromPage) WebOSBackHandler.requestBack();
                 return;
             }
-            familyDetails = { access: family.access, target: admitted.target };
+            familyDetails = { ...family, target: admitted.target };
             details = { ...details, item: admitted.item };
             navigationInfo = {
                 type: details.type, item: { id: admitted.target.id },
@@ -536,6 +542,17 @@ export class App {
         await this._currentPage.mount(this._container, details);
     }
 
+    async _verifyFamilyEpisode(family, target, input) {
+        const page = this._currentPage;
+        const sameAccount = XtreamAuth.captureSessionGuard();
+        const current = () => sameAccount() && page === this._currentPage && !document.hidden &&
+            family.access === accountScope()?.family && family.access.allows(target);
+        try {
+            const episode = await SeriesService.getPlaybackEpisode(input, { current });
+            return episode && current() ? episode : null;
+        } catch { return null; }
+    }
+
     async _showPlayer(streamInfo, recovery = false, priorAdmission) {
         const family = this._family();
         let familyPlayback;
@@ -544,6 +561,18 @@ export class App {
             const admitted = priorAdmission ?? await this._familyAdmission(family, target, { automatic: recovery });
             if (!admitted || admitted.target.id !== target.id || admitted.target.type !== target.type ||
                 !family.access.allows(admitted.target)) return;
+            if (streamInfo.contentType === 'episode') {
+                const fresh = priorAdmission?.episode ?? await this._verifyFamilyEpisode(family, admitted.target, streamInfo);
+                if (!fresh || String(fresh.episode.id) !== String(streamInfo.contentId) ||
+                    fresh.seriesId !== admitted.target.id || fresh.season !== String(streamInfo.season) ||
+                    !family.access.allows(admitted.target)) return;
+                streamInfo = {
+                    ...streamInfo, episodes: fresh.episodes, episodeIdx: fresh.index,
+                    episodeTitle: fresh.episode.title || fresh.episode.name || '',
+                    episodeNumber: fresh.episode.episode_num ?? fresh.episode.sort,
+                    url: SeriesService.getEpisodeUrl(fresh.episode.id, fresh.extension),
+                };
+            }
             if (streamInfo.contentType !== 'live' &&
                 !capturePlaybackReference(streamInfo, accountScope()?.capture(), Settings)) return;
             if (family.access.isLocked(admitted.target)) clearPlayback();

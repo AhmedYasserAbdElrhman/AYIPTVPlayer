@@ -1,5 +1,6 @@
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyText as t } from '../../i18n/FamilyText.js';
+import { proveFamilyAdmin, toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
 
 const WINDOW = 36;
@@ -27,12 +28,21 @@ export default class FamilyControls {
 
     get current() { return !!this.page.root && !this.page.backRequested && !document.hidden; }
 
-    async proof(invoker, title, help, verify) {
-        const result = await this.prompt.open({ invoker, title, help, action: t('submit'), verify: (pin, open) => verify(pin, 'pin', () => this.current && open()) });
-        if (result?.recovery !== true || !this.current) return result;
-        return this.prompt.open({
-            invoker, title: t('recovery'), help: t('enterRecovery'), recovery: true, verify: (code, open) => verify(code, 'recovery', () => this.current && open()),
-        });
+    proof(invoker, title, help, verify) {
+        return proveFamilyAdmin({ invoker, title, help, prompt: this.prompt, current: () => this.current }, verify);
+    }
+
+    endManagement(close = false) {
+        if (!this.management) return;
+        this.management = null;
+        clearTimeout(this.managementTimer);
+        if (close && this.managementPicker && this.page.picker.root === this.managementPicker) {
+            this.managementPicker.textContent = '';
+            this.page.picker.close();
+        } else if (this.managementOpening) {
+            this.page.picker.destroy();
+        }
+        this.managementPicker = this.managementOpening = null;
     }
 
     async configure(button, change = false) {
@@ -41,17 +51,18 @@ export default class FamilyControls {
         const confirmation = await this.prompt.open({
             title: t('confirmPin'), invoker: button, verify: (value, open) => value !== pin
                 ? { ok: false, code: 'mismatch' }
-                : change ? { ok: true } : this.access.activate(pin, () => this.current && open()),
+                : change ? { ok: true } : this.access.stageActivation(pin, () => this.current && open()),
         });
         if (!confirmation?.ok || !this.current) return;
         const result = change ? await this.proof(button, t('currentPin'), t('family.change.help'),
-            (secret, kind, current) => this.access.changePin(pin, secret, kind, current)) : confirmation;
+            (secret, kind, current) => this.access.stagePinChange(pin, secret, kind, current)) : confirmation;
         if (!result?.ok || !this.current) return;
-        await this.prompt.open({
+        const acknowledged = await this.prompt.open({
             title: t('recovery'), help: t('saveRecovery'), invoker: button,
             display: result.recovery.match(/.{4}/g).join(' '), action: t('savedRecovery'),
+            verify: (_, open) => result.commit(() => this.current && open()),
         });
-        this.refresh();
+        if (acknowledged?.ok) this.refresh();
     }
 
     async disable(button) {
@@ -67,29 +78,44 @@ export default class FamilyControls {
         this.page._focus(this.page.rowButtons[this.page.rowIndex] || this.page.done);
     }
 
-    choose(button, title, items, next) {
+    async choose(button, title, items, next) {
+        if (!this.current || !this.management?.current()) return;
+        const opening = this.managementOpening = {};
         let choice;
-        return this.page.openPicker({
+        const opened = await this.page.openPicker({
             title, invoker: button, items, actionChoices: true,
             confirm: value => { choice = value; return { ok: true }; },
             onClose: () => {
-                if (choice !== undefined && this.current) next(choice, this.page.rowButtons[this.page.rowIndex] || button);
+                this.managementPicker = null;
+                if (choice !== undefined && this.current && this.management?.current()) {
+                    next(choice, this.page.rowButtons[this.page.rowIndex] || button);
+                } else this.endManagement();
             },
         });
+        if (this.managementOpening !== opening) return;
+        this.managementOpening = null;
+        this.managementPicker = opened ? this.page.picker.root : null;
+        if (!opened) this.endManagement();
     }
 
-    manage(button) {
+    async manage(button) {
+        const proof = await this.proof(button, t('parentProof'), t('parentHelp'),
+            (secret, kind, current) => this.access.authorizeManagement(secret, kind, current));
+        if (!this.current || !proof?.current?.()) return;
+        this.endManagement();
+        this.management = proof;
+        this.managementTimer = setTimeout(() => this.endManagement(true), 120_000);
         this.choose(button, t('family.manage'), ['live', 'movie', 'series'].map(type => ({ label: t(type), value: type })),
             (type, invoker) => this.choose(invoker, t(type), ['items', 'groups'].map(value => ({ value, label: t(value) })),
                 (scope, selected) => this.load(type, selected, scope === 'groups')));
     }
 
     async load(type, button, groups) {
-        const current = () => this.current && this.page.rowButtons.includes(button);
+        const current = () => this.current && this.management?.current() && this.page.rowButtons.includes(button);
         this.page.busy = true;
         this.page.status.textContent = this.page.t('library.loading');
         try {
-            const catalogue = await familyCatalogue(this.access, type, current);
+            const catalogue = await familyCatalogue(this.access, type, current, { fresh: true });
             if (!catalogue || !current()) return;
             const entries = groups ? catalogue.groups.map(item => ({ item, target: familyTarget(this.access, type, item, true) }))
                 : [...catalogue.entries.values()];
@@ -99,7 +125,19 @@ export default class FamilyControls {
                 this.page.status.textContent = t('noEntries');
                 return;
             }
-            this.list(button, entries, 0);
+            const names = entry => entry.item.category_name || entry.item.name || t('empty');
+            const collator = new Intl.Collator(this.page.language, { numeric: true, sensitivity: 'base' });
+            entries.sort((a, b) => collator.compare(names(a), names(b)));
+            if (entries.length <= WINDOW) return this.list(button, entries, 0);
+            const buckets = new Map();
+            for (const entry of entries) {
+                const key = Array.from(names(entry).trim())[0]?.toLocaleUpperCase(this.page.language) || '…';
+                if (!buckets.has(key)) buckets.set(key, []);
+                buckets.get(key).push(entry);
+            }
+            this.choose(button, t('firstLetter'), [...buckets].map(([value, entries]) => ({
+                value, label: value + ' · ' + entries.length,
+            })), (value, invoker) => this.list(invoker, buckets.get(value), 0));
         } catch {
             if (current()) this.page.status.textContent = t('unavailable');
         } finally {
@@ -108,28 +146,30 @@ export default class FamilyControls {
     }
 
     list(button, entries, start) {
+        if (!this.current || !this.management?.current()) return;
         const slice = entries.slice(start, start + WINDOW);
         const items = slice.map(({ item, target }, index) => ({
             value: String(index),
-            label: this.access.isLocked(target) ? t(target.category ? 'protectedGroup' : 'protectedItem')
-                : item.category_name || item.name || t('empty'),
+            label: (item.category_name || item.name || t('empty')) + ' · ' +
+                t(this.access.hasLock(target) ? 'locked' : 'unlocked'),
         }));
         if (start) items.unshift({ value: 'previous', label: t('prevResults') });
         if (start + WINDOW < entries.length) items.push({ value: 'next', label: t('nextResults') });
         this.choose(button, t('itemList'), items, (value, invoker) => {
             if (value === 'previous') return this.list(invoker, entries, start - WINDOW);
             if (value === 'next') return this.list(invoker, entries, start + WINDOW);
-            return this.toggle(invoker, slice[Number(value)].target, () => this.list(invoker, entries, start));
+            return this.toggle(invoker, slice[Number(value)].target);
         });
     }
 
-    async toggle(button, target, back) {
-        const locked = this.access.hasLock(target);
-        const outcome = await this.proof(button, t(locked ? 'unlock' : 'lock'), t('lockHelp'),
-            (secret, kind, current) => this.access.setLock(target, !locked, secret, kind, current));
+    async toggle(button, target) {
+        if (!this.management?.current()) return;
+        const outcome = await toggleFamilyLock({
+            access: this.access, target, prompt: this.prompt, current: () => this.current, invoker: button,
+        });
+        this.endManagement();
         if (!outcome?.ok || !this.current) return;
         this.page.libraryControls.invalidateCategories();
-        this.page.status.textContent = t(locked ? 'unlocked' : 'locked');
-        back();
+        this.page.status.textContent = t(this.access.hasLock(target) ? 'locked' : 'unlocked');
     }
 }

@@ -1,3 +1,4 @@
+import { toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
 import { familyText } from '../../i18n/FamilyText.js';
 import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
@@ -301,6 +302,7 @@ class MediaDetailsPage {
         this._actionIdx = 0;
         this._renderFavBtn();
         this._renderResetBtn();
+        this._renderFamilyLock();
 
         // Focus play button
         this._region = 'actions';
@@ -487,13 +489,14 @@ class MediaDetailsPage {
         this._renderFavBtn();
         this._renderResetBtn();
         this._renderNotifyBtn();
+        this._renderFamilyLock();
     }
 
     _playEpisode(episode) {
         if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
-        const url = SeriesService.getEpisodeUrl(episode.id, ext);
+        const url = this._family ? undefined : SeriesService.getEpisodeUrl(episode.id, ext);
         const seriesName = this._item?.name || this._info?.info?.name || '';
         const epTitle = episode.title || episode.name;
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
@@ -556,6 +559,27 @@ class MediaDetailsPage {
     }
 
     /* ═══════════════ FAVOURITES ═══════════════ */
+
+    _renderFamilyLock() {
+        if (!this._family?.prompt) return;
+        const button = this._familyLockBtn = document.createElement('button');
+        button.type = 'button';
+        button.className = 'details-fav';
+        button.textContent = familyText(this._family.access.hasLock(this._family.target) ? 'unlock' : 'lock');
+        this._el.actions.appendChild(button);
+    }
+
+    async _toggleFamilyLock() {
+        if (!this._family || !this._familyAllowed()) return;
+        const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden;
+        const result = await toggleFamilyLock({ ...this._family, current, invoker: this._familyLockBtn });
+        if (!result?.ok || !current()) return;
+        if (!this._familyAllowed()) {
+            this._hideProtected();
+            return;
+        }
+        this._familyLockBtn.textContent = familyText('lock');
+    }
 
     _buildFavItem() {
         const item = this._item;
@@ -750,7 +774,7 @@ class MediaDetailsPage {
     /* ═══════════════ NAVIGATION ═══════════════ */
 
     get _actions() {
-        return [this._playBtn, this._continueBtn, this._playSeriesBtn, this._favBtn, this._resetBtn, this._notifyBtn]
+        return [this._playBtn, this._continueBtn, this._playSeriesBtn, this._favBtn, this._resetBtn, this._notifyBtn, this._familyLockBtn]
             .filter(button => button && !button.disabled);
     }
 
@@ -814,6 +838,7 @@ class MediaDetailsPage {
         if (this._region === 'actions') {
             const action = this._actions[this._actionIdx];
             if (!action) return;
+            if (action === this._familyLockBtn) return this._toggleFamilyLock();
             if (action === this._favBtn) return this._toggleFav();
             if (action === this._notifyBtn) return this._toggleNotify();
             if (action === this._resetBtn) return this._resetHistory();

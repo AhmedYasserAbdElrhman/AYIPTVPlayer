@@ -23,9 +23,17 @@ async function fixture() {
     const protection = createOwnerProtection({ crypto: webcrypto, keys, hasAssociations: () => false });
     let time = 10_000;
     let active = true;
-    const open = (binding = owner) => createContentAccess({
-        binding, storage, ...protection, crypto: webcrypto, current: () => active, clock: () => time,
-    });
+    function open(binding = owner) {
+        const access = createContentAccess({
+            binding, storage, ...protection, crypto: webcrypto, current: () => active, clock: () => time,
+        });
+        const acknowledge = stage => stage.ok ? { ...stage.commit(), recovery: stage.recovery } : stage;
+        return {
+            ...access,
+            activate: async (...args) => acknowledge(await access.stageActivation(...args)),
+            changePin: async (...args) => acknowledge(await access.stagePinChange(...args)),
+        };
+    }
     return { records, storage, open, advance: ms => { time += ms; }, retire: () => { active = false; } };
 }
 
@@ -314,6 +322,8 @@ test('a guide for a granted channel clears title and programs as soon as the gra
     assert.equal(dialog.querySelector('#guide-channel').textContent, '');
     assert.equal(dialog.querySelector('#guide-programs').textContent, '');
     assert.equal(guide.channel, null);
+    assert.doesNotMatch(guide.open.getAttribute('aria-label'), /Synthetic guide channel/);
+    assert.doesNotMatch(guide.refresh.getAttribute('aria-label'), /Synthetic guide channel/);
     assert.equal(requests(), 1);
     pop();
     assert.equal(guide.layer, null);
@@ -390,4 +400,156 @@ test('the App Details route denies stale family entries and mounts only after pr
     assert.equal(mount.mock.callCount(), 1);
     assert.equal(prompt.open.mock.callCount(), 2);
     assert.equal(requests(), 1);
+});
+
+test('activation and replacement leave the existing protection usable until code acknowledgment', async () => {
+    const { open } = await fixture();
+    const access = open();
+    const aborted = await access.stageActivation(PIN);
+    assert.equal(access.status().enabled, false);
+    access.revoke();
+    assert.equal(aborted.commit().ok, false);
+    const pending = await access.stageActivation(PIN);
+    assert.match(pending.recovery, /^[A-F0-9]{32}$/);
+    assert.equal(pending.commit().ok, true);
+    assert.equal(pending.commit().ok, false);
+    const replacement = await access.stagePinChange('5924', PIN);
+    assert.equal(replacement.ok, true);
+    assert.equal(replacement.commit(() => false).ok, false);
+    const proof = await access.stagePinChange('6751', PIN);
+    assert.equal(proof.ok, true);
+    assert.equal(proof.commit().ok, true);
+});
+
+test('fresh protected Live reconnect and alternate deny a channel moved into a locked category before URL creation', async t => {
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'live' }, true, PIN);
+    const get = t.mock.method(LiveService, 'getRecoveryChannel', async () => ({
+        channel: { stream_id: 18, category_id: 4, container_extension: 'm3u8' },
+    }));
+    const url = t.mock.method(LiveService, 'getStreamUrl', () => assert.fail('Blocked membership must not construct a URL'));
+    const opts = {
+        session: { userInfo: { allowedOutputFormats: ['hls', 'ts'] } }, current: () => true,
+        allowChannel: channel => access.allows({ type: 'live', sourceId: access.sourceId,
+            id: String(channel.stream_id), categoryId: String(channel.category_id) }),
+        output: 'auto', alternate: true, tsVerified: true,
+    };
+    assert.equal((await LiveService.checkReopen(18, opts)).reason, 'channel-unavailable');
+    assert.equal((await LiveService.resolveAlternate(18, opts, 'hls')).reason, 'channel-unavailable');
+    assert.equal(get.mock.callCount(), 2);
+    assert.equal(url.mock.callCount(), 0);
+});
+
+test('fresh episode membership rejects stale, ambiguous and foreign-season episode IDs', async t => {
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    let listings = { '2': [{ id: '18', season: 2 }] };
+    t.mock.method(client, 'execute', async () => ({ episodes: listings }));
+    const input = { seriesId: '4', season: '1', contentId: '18' };
+    const options = { current: () => true };
+    assert.equal(await SeriesService.getPlaybackEpisode(input, options), null);
+    listings = { '1': [{ id: '18', season: 1 }], '2': [{ id: '18', season: 2 }] };
+    assert.equal(await SeriesService.getPlaybackEpisode(input, options), null);
+    listings = { '1': [{ id: '18', season: 1, series_id: '4', container_extension: 'mp4' }] };
+    const admitted = await SeriesService.getPlaybackEpisode(input, options);
+    assert.equal(admitted.episode.id, '18');
+    assert.equal(admitted.extension, 'mp4');
+});
+
+test('a refreshed Home projection drops the previously verified provider group on failure', async t => {
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'movie' }, true, PIN);
+    const page = new HomePage({ family: { access } });
+    page._familyCategories.set('movie', new Map([['27', { target: {
+        type: 'movie', id: '27', categoryId: '8', sourceId: access.sourceId,
+    } }]]));
+    t.mock.method(VodService, 'getCategories', async fresh => {
+        assert.equal(fresh, true);
+        throw new Error('Synthetic catalogue unavailable');
+    });
+    t.mock.method(VodService, 'getStreams', async () => []);
+    const create = t.mock.method(RecentCard, 'create', () => ({}));
+    page._checkFamilyCategories();
+    page._createRecentCard({ id: 'movie:27', type: 'movie', name: 'Synthetic old title' });
+    assert.equal(page._familyCategories.has('movie'), false);
+    assert.deepEqual(create.mock.calls[0].arguments[0], { id: 'movie:27', familyProtected: true });
+});
+
+test('a protected PlayerPage writes history and final progress only with the captured H01 permission', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { default: progress } = await import('../src/services/PlaybackProgressService.js');
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock(series, true, PIN);
+    await access.unlock(series, PIN);
+    const page = new PlayerPage({ family: { access, target: series } });
+    const add = t.mock.method(history, 'add', () => true);
+    const save = t.mock.method(progress, 'saveImmediate', () => true);
+    t.mock.method(page._player, 'getCurrentTime', () => 18);
+    t.mock.method(page._player, 'getDuration', () => 180);
+    const info = { contentType: 'episode', contentId: '21', seriesId: '1', season: '1' };
+    page._recordHistory(info, () => false);
+    page._progressCurrent = () => false;
+    page._stopProgressTracking();
+    assert.equal(add.mock.callCount(), 0);
+    assert.equal(save.mock.callCount(), 0);
+    page._recordHistory(info, () => true);
+    page._progressCurrent = () => true;
+    page._stopProgressTracking();
+    assert.equal(add.mock.callCount(), 1);
+    assert.deepEqual(save.mock.calls[0].arguments, ['episode:1:1:21', 18, 180]);
+    assert.equal(page.isRecoveryAllowed(), false);
+});
+
+test('Details exposes Lock via remote and Remove lock via pointer using proof for that item', async t => {
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    const { element } = domFixture(t);
+    const page = new MediaDetailsPage(undefined, {
+        access, target: series, prompt: { open: options => options.verify(PIN, () => true) },
+    });
+    page._el.actions = element();
+    t.mock.method(page, '_hideProtected', () => {});
+    t.mock.method(page, '_setFocus', () => {});
+    const original = page._toggleFamilyLock.bind(page);
+    let pending;
+    t.mock.method(page, '_toggleFamilyLock', () => pending = original());
+    page._renderFamilyLock();
+    page._region = 'actions';
+    page._actionIdx = 0;
+    page._navOk();
+    await pending;
+    assert.equal(access.hasLock(series), true);
+    await access.unlock(series, PIN);
+    page._renderFamilyLock();
+    assert.equal(page._familyLockBtn.textContent, 'Remove lock');
+    page._onActionClick({ target: { closest: () => page._familyLockBtn } });
+    await pending;
+    assert.equal(access.hasLock(series), false);
+});
+
+test('parent proof names the selected lock-management entries without opening their cards or playback', async () => {
+    const { open, advance } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock(series, true, PIN);
+    const parent = await access.authorizeManagement(PIN);
+    assert.equal(parent.current(), true);
+    assert.equal(access.allows(series), false);
+    assert.equal(access.beginPlayback(series), null);
+    advance(120_000);
+    assert.equal(parent.current(), false);
 });

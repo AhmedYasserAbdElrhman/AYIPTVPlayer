@@ -644,6 +644,7 @@ export default class SettingsPage {
     }
 
     onBackground() {
+        this.familyControls?.endManagement(true);
         this.diagnosticsControls?.cancel(true);
         this.libraryControls.backgrounded = true;
         if (this.accountControls?.closeLibrary) {
@@ -654,6 +655,7 @@ export default class SettingsPage {
     }
 
     destroy() {
+        this.familyControls?.endManagement();
         this.diagnosticsControls?.cancel();
         document.removeEventListener('keydown', this.keydown, true);
         this.unsubscribe?.();
