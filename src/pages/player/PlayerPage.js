@@ -13,6 +13,7 @@ import { discardSleepRecovery } from '../../services/PlaybackRecovery.js';
 import { capturePlaybackReference } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
@@ -235,24 +236,30 @@ class PlayerPage {
         return this._family?.access.isLocked(this._family.target) === true;
     }
 
-    onBackground() {
-        if (this._isDestroyed) return;
-        if (this._familyLocked()) {
-            this._cancelNext();
-            this._cancelResume();
-            this._stopProgressTracking();
-            this._familyLease?.release();
-            this._progressKey = this._historyEntry = this._recoveryReference = null;
-            this._pendingLiveTune = this._suspendedLiveTune = this._episodes = null;
-            this._seriesName = this._seriesThumbnail = '';
-            this._resumeLive = false;
-            this._clearLiveStatus();
-            this._player.stop();
-            if (this._rootEl) this._showLiveBlocked({ reason: 'family-protected' });
-            return;
-        }
+    _blockFamilyPlayback() {
         this._cancelNext();
         this._cancelResume();
+        this._stopProgressTracking();
+        this._familyLease?.release();
+        this._progressKey = this._historyEntry = this._recoveryReference = null;
+        this._pendingLiveTune = this._suspendedLiveTune = this._episodes = null;
+        this._familyVod = this._familyForeground = null;
+        this._seriesName = this._seriesThumbnail = '';
+        this._resumeLive = false;
+        this._clearLiveStatus();
+        this._player.stop();
+        if (this._rootEl) this._showLiveBlocked({ reason: 'family-protected' });
+    }
+
+    onBackground() {
+        if (this._isDestroyed) return;
+        if (this._familyLocked()) return this._blockFamilyPlayback();
+        this._cancelNext();
+        this._cancelResume();
+        if (this._familyVod && this._player.isActive()) {
+            this._familyForeground = {};
+            this._player.setAccessPending(true);
+        }
         if (!this._player.checkSleep(this._player.hasEndedVod())) return;
         this._suspendedLiveTune = this._pendingLiveTune ?? this._suspendedLiveTune;
         this._pendingLiveTune = null;
@@ -265,6 +272,7 @@ class PlayerPage {
 
     onForeground() {
         if (this._isDestroyed || !this._player.checkSleep(this._player.hasEndedVod())) return;
+        if (this._familyForeground) return this._verifyForegroundVod();
         if (this._suspendedLiveTune) {
             if (this._waitOnReturn()) this._offerLiveReturn();
             else this._continueLiveReturn();
@@ -274,6 +282,57 @@ class PlayerPage {
             this._resumeLive = false;
         } else if (this._historyEntry && this._historyEntry.contentType !== 'live') {
             this._player.showControls();
+        }
+    }
+
+    async _verifyForegroundVod() {
+        const view = this._familyForeground;
+        const info = this._familyVod;
+        if (!info || view.checking) return;
+        view.checking = true;
+        const current = () => this._familyForeground === view && this._familyVod === info &&
+            this.isAccountCurrent() && this._player.isActive() && !globalThis.document?.hidden;
+        try {
+            const verified = await this._verifyFamilyVod(info, current);
+            if (!current()) return;
+            if (!verified) return this._blockFamilyPlayback();
+            this._family = { ...this._family, target: verified.target };
+            this._familyForeground = null;
+            this._player.setAccessPending(false);
+            this._player.showControls();
+        } catch {
+            if (current()) this._blockFamilyPlayback();
+        }
+    }
+
+    async _verifyFamilyVod(info, current) {
+        const { access, target } = this._family;
+        if (!current()) return null;
+        if (info.contentType === 'movie') {
+            const catalogue = await familyCatalogue(access, 'movie', current, { fresh: true });
+            const entry = catalogue?.entries.get(target.id);
+            return entry && current() && this._familyAllowed(entry.target) ? entry : null;
+        }
+        const sources = await SeriesService.getEpisodeAccess({ current, seriesIds: [target.id] });
+        const item = sources.get(target.id);
+        const verified = item && familyTarget(access, 'series', item);
+        const allowed = () => current() && verified?.id === target.id && this._familyAllowed(verified);
+        if (!allowed()) return null;
+        const episode = await SeriesService.getPlaybackEpisode(info, { current: allowed });
+        if (!episode || !allowed() || (info.extension && info.extension !== episode.extension)) return null;
+        return { target: verified, episode };
+    }
+
+    async _authorizeFamilyVodReopen(info, decoderCurrent) {
+        const current = () => decoderCurrent() && info === this._familyVod && !this._familyForeground &&
+            this.isAccountCurrent() && !globalThis.document?.hidden;
+        try {
+            const verified = await this._verifyFamilyVod(info, current);
+            if (!verified || !current()) return { reason: 'family-protected' };
+            this._family = { ...this._family, target: verified.target };
+            return { allowed: true };
+        } catch {
+            return { reason: 'catalogue-unavailable', retryable: true };
         }
     }
 
@@ -523,6 +582,11 @@ class PlayerPage {
         this._activatePending?.();
         if (record) this._recordHistory(info, info.historyCurrent);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
+        const vod = this._family && ['movie', 'episode'].includes(info.contentType) ? {
+            contentType: info.contentType, contentId: info.contentId, season: info.season, seriesId: info.seriesId,
+            extension: typeof info.url === 'string' ? info.url.match(/\.([a-z0-9]+)$/i)?.[1] : undefined,
+        } : null;
+        this._familyVod = vod;
         this._player.load({
             url: info.url,
             title: protectedItem ? familyText('protectedItem')
@@ -536,7 +600,8 @@ class PlayerPage {
             sleepCheckpoint: info.sleepCheckpoint,
             observedTransport: info.observedTransport,
             liveOutput: info.liveOutput,
-            authorizeReopen: info.authorizeReopen,
+            authorizeReopen: vod ? current => this._authorizeFamilyVodReopen(vod, current) : info.authorizeReopen,
+            onAccessDenied: vod ? () => this._blockFamilyPlayback() : undefined,
             resolveAlternate: info.resolveAlternate,
             liveEditor: info.liveEditor,
             savedChannelOutput: info.savedChannelOutput,
@@ -677,6 +742,7 @@ class PlayerPage {
     }
 
     _cancelNext() {
+        this._familyEpisodeRequest = null;
         ++this._automationEpoch;
         this._player.invalidateNextEpisode();
     }
@@ -703,47 +769,44 @@ class PlayerPage {
     _prevEpisode() {
         if (this._family && !this._family.access.allows(this._family.target)) return;
         if (!this._episodes || this._episodeIdx <= 0 || !this.isAccountCurrent() || !this._player.checkSleep()) return;
+        if (this._family) return this._loadEpisode(this._episodes[this._episodeIdx - 1]);
         this._stopProgressTracking();
         this._episodeIdx--;
-        this._loadEpisode(this._episodes[this._episodeIdx]);
+        return this._loadEpisode(this._episodes[this._episodeIdx]);
     }
 
     _nextEpisode() {
         if (!this._episodes || this._episodeIdx >= this._episodes.length - 1 || !this.isAccountCurrent() ||
             !this._familyAllowed() || !this._player.checkSleep()) return;
-        if (this._family && !eligibleNextEpisode(this._episodes, this._episodeIdx, this._historyEntry?.contentId, this._season)) return;
+        if (this._family) {
+            const next = eligibleNextEpisode(this._episodes, this._episodeIdx, this._historyEntry?.contentId, this._season);
+            return next && this._loadEpisode(next);
+        }
         this._stopProgressTracking();
         this._episodeIdx++;
-        this._loadEpisode(this._episodes[this._episodeIdx]);
+        return this._loadEpisode(this._episodes[this._episodeIdx]);
     }
 
     async _loadEpisode(episode) {
         if (!this.isAccountCurrent() || !episode || !this._familyAllowed()) return;
         let extension = episode.container_extension || 'mp4';
         if (this._family) {
+            if (this._familyForeground || globalThis.document?.hidden) return;
             const request = this._familyEpisodeRequest = {};
             const old = this._historyEntry;
-            const { access, target } = this._family;
             const current = () => this._familyEpisodeRequest === request && this._historyEntry === old &&
-                this.isAccountCurrent() && !globalThis.document?.hidden && this._familyAllowed();
-            let fresh;
+                this.isAccountCurrent() && !this._familyForeground && !globalThis.document?.hidden && this._familyAllowed();
+            let verified;
             try {
-                const sources = await SeriesService.getEpisodeAccess({ current, seriesIds: [this._seriesId] });
-                const item = sources.get(String(this._seriesId));
-                const verified = item && familyTarget(access, 'series', item);
-                if (verified && verified.id === target.id && this._familyAllowed(verified) && current()) {
-                    fresh = await SeriesService.getPlaybackEpisode({
-                        seriesId: this._seriesId, season: this._season, contentId: String(episode.id),
-                    }, { current: () => current() && this._familyAllowed(verified) });
-                    if (fresh && current()) this._family = { ...this._family, target: verified };
-                }
-            } catch { /* Playback requires current membership. */ }
-            if (!current()) return;
-            if (!fresh) {
-                this._episodeIdx = Math.max(0, this._episodes.findIndex(entry => String(entry.id) === String(old?.contentId)));
-                this._startProgressTracking();
-                return;
-            }
+                verified = await this._verifyFamilyVod({
+                    contentType: 'episode', seriesId: this._seriesId, season: this._season, contentId: String(episode.id),
+                }, current);
+            } catch { /* Keep the active episode and its tracking on failed verification. */ }
+            if (!verified || !current() || !this._player.checkSleep() || !current()) return;
+            const { episode: fresh, target } = verified;
+            this._familyEpisodeRequest = null;
+            this._stopProgressTracking();
+            this._family = { ...this._family, target };
             episode = fresh.episode;
             this._episodes = fresh.episodes;
             this._episodeIdx = fresh.index;

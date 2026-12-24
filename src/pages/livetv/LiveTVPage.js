@@ -331,17 +331,17 @@ class LiveTVPage {
         const focused = this._streamById.get(String(s.focusedId));
         const channelIndex = focused ? this._viewStreams.indexOf(focused) : -1;
         if (channelIndex >= 0) this._chIdx = channelIndex;
+        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
+        if (s.playingId == null) return;
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const sleep = this._restoreSleep;
         this._restoreSleep = undefined;
-        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
         if (sleep && !validSleepCheckpoint(sleep, Date.now(), true)) {
             this._player.stopExpiredRecovery();
             return;
         }
         if (this._liveSession) {
-            if (s.playingId == null) return;
             // The saved ID is an intent. Warm or stale browse rows cannot authorize a tune.
             const target = this._family && stream ? stream : { stream_id: s.playingId, category_id: s.familyCategoryId };
             if (this._familyLocked(target)) {

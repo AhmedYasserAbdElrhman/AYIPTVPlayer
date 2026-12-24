@@ -286,6 +286,7 @@ class VideoPlayer {
         this.closeQuickSettings();
         this._itemFit = this._previewFit = undefined;
         this._currentInfo = info;
+        this._accessPending = false;
         this._activeLiveOutput = info.liveOutput;
         this._activeLiveUrl = undefined;
         this._alternateUsed = false;
@@ -436,7 +437,7 @@ class VideoPlayer {
     }
 
     resume() {
-        if (!this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
+        if (this._accessPending || !this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
         if (this._liveWaiting) return this._confirmLiveReturn();
         if (this._isLive && this._canResumeLive?.() === false) return;
         const video = this._els.video;
@@ -446,6 +447,13 @@ class VideoPlayer {
         // Reconnect live streams at the live edge instead of replaying stale buffers.
         if (this._isLive || video.error) this._retrySource(!!video.error);
         else this._playVideo();
+    }
+
+    setAccessPending(pending) {
+        this._accessPending = pending;
+        if (!this.isActive()) return;
+        if (pending) this.cancelPendingRetry();
+        this._setVisible(!pending);
     }
 
     /**
@@ -475,6 +483,9 @@ class VideoPlayer {
         this._setVisible(false);
         this._removeKeyHandler();
         this._currentInfo = null;
+        this._accessPending = false;
+        if (this._els.title) this._els.title.textContent = '';
+        if (this._els.subtitle) this._els.subtitle.textContent = '';
         this._clearLiveWait();
         this._liveReleased = false;
     }
@@ -538,6 +549,7 @@ class VideoPlayer {
     }
 
     retryIfFailed() {
+        if (this._accessPending) return false;
         if (this._isLive && this._canResumeLive?.() === false) return false;
         if (!this.checkSleep() || !this.isActive() || !this._retryOnOK || this._terminalFailure || this._retryTimer !== null || this._reopenAttempt || globalThis.document?.hidden) return false;
         this._retryCount = 0;
@@ -713,7 +725,7 @@ class VideoPlayer {
     }
 
     _playVideo() {
-        if (!this.checkSleep() || this._terminalFailure) return;
+        if (this._accessPending || !this.checkSleep() || this._terminalFailure) return;
         const video = this._els.video;
         this._watchStartup(CONNECT_TIMEOUT);
         const request = video.play();
@@ -784,6 +796,7 @@ class VideoPlayer {
         e.stopPropagation();
 
         if (e.repeat && (action === RemoteActions.OK || action === RemoteActions.BACK)) return;
+        if (this._accessPending && action !== RemoteActions.BACK) return;
 
         // Use a single document listener so remote OK/Back cannot act on both layers.
         if (this._quick?.active || this._handleNextAction(action, e) || this._onRemoteAction?.(action, e)) return;
@@ -970,7 +983,7 @@ class VideoPlayer {
 
     seekTo(seconds, { exact = false } = {}) {
         const video = this._els.video;
-        if (!video || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
+        if (!video || this._accessPending || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
         const target = seekTarget(seconds, video.duration, this._reader ? video.seekable : undefined);
         if (target === null || (exact && target !== seconds)) return false;
         try {
@@ -1257,7 +1270,7 @@ class VideoPlayer {
         this._retryTimer = null;
         const info = this._currentInfo;
         const canReopen = () => this.isActive() && this._currentInfo === info &&
-            !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false &&
+            !this._accessPending && !this._paused && !this._terminalFailure && !globalThis.document?.hidden && this._accountCurrent?.() !== false &&
             (!this._isLive || this._canResumeLive?.() !== false);
         if (!this.checkSleep() || !canReopen() || this._reopenAttempt) return;
         if (!useAlternate && !info.authorizeReopen) {
@@ -1281,8 +1294,12 @@ class VideoPlayer {
                 this._reloadCurrentSource(count);
                 return;
             }
-            if (!useAlternate && decision.format) {
+            if (!useAlternate && (this._isLive ? decision.format : decision.allowed === true)) {
                 this._reloadCurrentSource(count);
+                return;
+            }
+            if (decision.reason === 'family-protected' && info.onAccessDenied) {
+                info.onAccessDenied();
                 return;
             }
             const retryable = decision.retryable === true || (useAlternate && !decision.reason);

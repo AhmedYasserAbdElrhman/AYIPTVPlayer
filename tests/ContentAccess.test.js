@@ -170,7 +170,7 @@ test('a protected movie card omits artwork, title and metadata before image obse
     assert.equal(projection.year, undefined);
 });
 
-test('cancelled proof cannot leave a usable grant and attempts remain durable', async () => {
+test('cancelled proof cannot leave a usable grant and wrong attempts remain durable', async () => {
     const { open } = await fixture();
     const access = open();
     await access.activate(PIN);
@@ -180,6 +180,10 @@ test('cancelled proof cannot leave a usable grant and attempts remain durable', 
     active = false;
     assert.equal((await pending).ok, false);
     assert.equal(access.allows(series), false);
+    let showingWrongEntry = true;
+    const incorrect = open().unlock(series, WRONG_PIN, () => showingWrongEntry);
+    showingWrongEntry = false;
+    assert.equal((await incorrect).code, 'incorrect');
     for (let count = 0; count < 3; count++) {
         assert.equal((await open().unlock(series, WRONG_PIN)).code, 'incorrect');
     }
@@ -552,4 +556,150 @@ test('parent proof names the selected lock-management entries without opening th
     assert.equal(access.beginPlayback(series), null);
     advance(120_000);
     assert.equal(parent.current(), false);
+});
+
+test('VOD retry and same-document foreground deny current provider membership without exposing the former player', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    const movie = { type: 'movie', id: '27', categoryId: '8', sourceId: access.sourceId };
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'movie' }, true, PIN);
+    t.mock.method(VodService, 'getCategories', async () => [{ category_id: '8' }, { category_id: '4' }]);
+    const sources = t.mock.method(VodService, 'getStreams', async () => [{ stream_id: '27', category_id: '8' }]);
+    const page = new PlayerPage({ family: { access, target: movie } });
+    const load = t.mock.method(page._player, 'load', () => {});
+    const visible = t.mock.method(page._player, '_setVisible', () => {});
+    const stopped = t.mock.method(page._player, 'stop', () => {});
+    page._player.isActive = () => true;
+    t.mock.method(page._player, 'pause', () => true);
+    page._preparePlayback({ contentId: '27', contentType: 'movie', url: 'https://synthetic.invalid/sample.mp4' }, false);
+    const source = load.mock.calls[0].arguments[0];
+    assert.equal((await source.authorizeReopen(() => true)).allowed, true);
+    sources.mock.mockImplementation(async () => [{ stream_id: '27', category_id: '4' }]);
+    assert.equal((await source.authorizeReopen(() => true)).reason, 'family-protected');
+    doc.hidden = true;
+    page.onBackground();
+    assert.equal(visible.mock.calls.at(-1).arguments[0], false);
+    doc.hidden = false;
+    await page.onForeground();
+    assert.equal(stopped.mock.callCount(), 1);
+    assert.equal(visible.mock.calls.filter(call => call.arguments[0]).length, 0);
+});
+
+test('an empty-playing catalogue restore leaves the active Live recovery reference attached', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const page = new LiveTVPage(undefined, {}, () => ({}));
+    page._el = { catSearch: {}, chSearch: {}, catList: {} };
+    page._catEls = page._visCatEls = [];
+    page._viewStreams = [];
+    page._playingId = 80;
+    const reference = page._recoveryReference = { ownerId: owner.ownerId, sourceId: owner.sourceId, mediaId: '80' };
+    page._restoreState = { playingId: null };
+    t.mock.method(page, '_filterCats', () => {});
+    t.mock.method(page, '_filterCh', () => {});
+    t.mock.method(page, '_focusTo', () => {});
+    page._applyRestoredState();
+    assert.equal(page.getRecoveryReference(), reference);
+});
+
+test('hide and return leave the current episode and progress active while old next verification is pending', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { open } = await fixture();
+    const { doc } = domFixture(t);
+    const access = open();
+    await access.activate(PIN);
+    const page = new PlayerPage({ family: { access, target: series } });
+    page._seriesId = '1';
+    page._season = '1';
+    page._episodes = [{ id: '21' }, { id: '22' }];
+    page._historyEntry = { contentId: '21', contentType: 'episode' };
+    const progress = t.mock.method(page, '_stopProgressTracking', () => {});
+    let resolve;
+    t.mock.method(SeriesService, 'getEpisodeAccess', () => new Promise(done => { resolve = done; }));
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => assert.fail('Stale next episode constructed a source'));
+    const next = page._nextEpisode();
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(progress.mock.callCount(), 0);
+    doc.hidden = true;
+    page.onBackground();
+    doc.hidden = false;
+    resolve(new Map([['1', { series_id: '1', category_id: '4' }]]));
+    await next;
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(page._historyEntry.contentId, '21');
+    assert.equal(url.mock.callCount(), 0);
+});
+
+test('cancelled PIN replacement clears a verified proof reservation and can retry a transient write denial', async t => {
+    const { open, storage } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock(series, true, PIN);
+    for (let i = 0; i < 4; i++) assert.equal((await access.unlock(series, WRONG_PIN)).code, 'incorrect');
+    const staged = await access.stagePinChange('6571', PIN);
+    assert.equal(staged.ok, true);
+    assert.equal(access.status().blockedUntil, 0);
+    access.revoke();
+    assert.equal(staged.commit().ok, false);
+    assert.equal((await access.unlock(series, PIN)).ok, true);
+    const replacement = await access.stagePinChange('6571', PIN);
+    const fallback = storage.setItem;
+    const write = t.mock.method(storage, 'setItem', () => { throw new Error('Synthetic write denied'); });
+    assert.equal(replacement.commit().ok, false);
+    write.mock.mockImplementation(fallback);
+    assert.equal(replacement.commit().ok, true);
+    assert.equal(replacement.commit().ok, false);
+});
+
+test('decoder VOD reload waits for an explicit fresh admission and drops a denied source', async t => {
+    const { default: VideoPlayer } = await import('../src/components/VideoPlayer/VideoPlayer.js');
+    const player = new VideoPlayer();
+    player._isMounted = true;
+    let settle;
+    const admission = t.mock.fn(() => new Promise(resolve => { settle = resolve; }));
+    const rejected = t.mock.fn();
+    player._currentInfo = { url: 'https://synthetic.invalid/episode.mp4', authorizeReopen: admission, onAccessDenied: rejected };
+    const reload = t.mock.method(player, '_reloadCurrentSource', () => {});
+    player._retrySource();
+    assert.equal(reload.mock.callCount(), 0);
+    settle({ allowed: true });
+    await Promise.resolve();
+    assert.equal(reload.mock.callCount(), 1);
+    player._retrySource();
+    settle({ reason: 'family-protected' });
+    await Promise.resolve();
+    assert.equal(reload.mock.callCount(), 1);
+    assert.equal(rejected.mock.callCount(), 1);
+});
+
+test('an interrupted acknowledgment readback reuses the exact installed credential', async t => {
+    const { open, storage } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    const staged = await access.stagePinChange('6571', PIN);
+    let denyReadback = false;
+    let writes = 0;
+    const read = storage.getItem;
+    const write = storage.setItem;
+    t.mock.method(storage, 'getItem', key => {
+        if (denyReadback) {
+            denyReadback = false;
+            throw new Error('Synthetic readback temporarily unavailable');
+        }
+        return read(key);
+    });
+    t.mock.method(storage, 'setItem', (key, value) => {
+        writes++;
+        write(key, value);
+        denyReadback = true;
+    });
+    assert.equal(staged.commit().ok, false);
+    assert.equal(staged.commit().ok, true);
+    assert.equal(writes, 1);
 });

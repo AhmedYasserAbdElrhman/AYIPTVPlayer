@@ -179,15 +179,19 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
         if (!data || !['pin', 'recovery'].includes(kind)) return { error: failure('unavailable') };
         if (now < data.blockedUntil) return { error: failure('blocked') };
         const secret = typeof input === 'string' ? input.trim().toUpperCase() : '';
-        // Reserve the attempt before asynchronous verification so a reload or dismissal
-        // cannot discard it. A successful proof resets the counter in its final write.
+        // Reserve before asynchronous verification so reload or dismissal cannot discard
+        // a wrong attempt. A verified proof can reset the reservation without granting access.
         const failures = data.failures + 1;
         const blockedUntil = failures === ATTEMPT_LIMIT ? now + RETRY_DELAY : 0;
         install(previous, { ...data, lastAttempt: now, failures: blockedUntil ? 0 : failures, blockedUntil });
         const attempted = read();
         if (!await verify(secret, kind, data)) return { error: failure(blockedUntil ? 'blocked' : 'incorrect') };
-        if (!check(attempted)) return { error: failure('unavailable') };
-        return { attempted, next: { ...data, lastAttempt: now, failures: 0, blockedUntil: 0 } };
+        const next = { ...data, lastAttempt: now, failures: 0, blockedUntil: 0 };
+        if (!check(attempted)) {
+            if (current() && storage.getItem(storageKey) === attempted.raw) install(attempted, next);
+            return { error: failure('unavailable') };
+        }
+        return { attempted, next };
     }
 
     function changed() {
@@ -197,15 +201,23 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
 
     function stage(expected, record, recovery, unchanged) {
         let used = false;
+        let triedWrite = false;
+        const installed = { raw: JSON.stringify(record) };
         return Object.freeze({
             ok: true,
             recovery,
             commit(acknowledging = () => true) {
                 if (used) return failure('unavailable');
-                used = true;
                 try {
-                    if (!acknowledging() || !unchanged(expected)) return failure('unavailable');
-                    install(expected, record);
+                    if (!acknowledging()) return failure('unavailable');
+                    if (unchanged(expected)) {
+                        triedWrite = true;
+                        install(expected, record);
+                    } else if (triedWrite && unchanged(installed)) {
+                        // The write can succeed before a transient readback failure.
+                        read();
+                    } else return failure('unavailable');
+                    used = true;
                     changed();
                     return success();
                 } catch { return failure('unavailable'); }
@@ -273,9 +285,11 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
                 if (typeof pin !== 'string' || !PIN.test(pin)) return failure('invalid');
                 const { next, attempted, error } = await prove(previous, now, check, proof, kind);
                 if (error) return error;
+                install(attempted, next);
+                const accepted = read();
                 const { recovery, verifier } = await newVerifier(pin);
-                if (!check(attempted)) return failure('unavailable');
-                return stage(attempted, { ...next, verifier }, recovery, unchanged);
+                if (!check(accepted)) return failure('unavailable');
+                return stage(accepted, { ...next, verifier }, recovery, unchanged);
             }, authorized);
         },
         disable(proof, kind = 'pin', authorized) {
