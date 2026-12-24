@@ -360,3 +360,63 @@ test('same-page remote and pointer inputs offer a due foreground daily check', a
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls, 2);
 });
+
+test('Home keeps focus on a surviving notification across an access recheck with no stale activation', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    const { element, app } = fixture(t);
+    const results = [
+        { seriesId: '3', season: '1', episodeNum: 2, episodeId: '2' },
+        { seriesId: '4', season: '1', episodeNum: 2, episodeId: '2' },
+    ];
+    const catalogue = new Map([['3', { name: 'First' }], ['4', { name: 'Second' }]]);
+    t.mock.method(EpisodeNotificationsService, 'isEnabled', () => true);
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => results);
+    const open = t.mock.method(app, 'dispatchEvent', () => {});
+    const create = t.mock.method(RecentCard, 'create', () => element());
+    const access = t.mock.method(SeriesService, 'getEpisodeAccess', async () => catalogue);
+    const page = new HomePage();
+    page._container = app;
+    const section = element();
+    page._els = { newEpisodesSection: section, newEpisodesList: element(), tabRecent: element() };
+    page._buildFocusGrid();
+    await page._renderNewEpisodes();
+    page._setFocus(3, 1);
+    const selected = page._prevFocused;
+    let resolve;
+    access.mock.mockImplementation(() => new Promise(done => { resolve = done; }));
+
+    const verify = page._renderNewEpisodes();
+    assert.equal(section.style.display, 'none');
+    page._openNewSeries('4');
+    assert.equal(open.mock.callCount(), 0);
+    resolve(catalogue);
+    await verify;
+    assert.equal(section.style.display, 'flex');
+    assert.equal(page._prevFocused, selected);
+    assert.equal(create.mock.callCount(), 2);
+    assert.equal(page._prevFocused.classList.contains('focused'), true);
+
+    const refresh = page._renderNewEpisodes();
+    resolve(new Map([['4', { name: 'Second' }]]));
+    await refresh;
+    assert.equal(page._focusRow, 3);
+    assert.equal(page._focusCol, 0);
+    assert.equal(page._prevFocused.dataset.newSeriesId, '4');
+
+    const navigation = page._renderNewEpisodes();
+    page._setFocus(1, 0);
+    resolve(new Map([['4', { name: 'Second' }]]));
+    await navigation;
+    assert.equal(page._prevFocused, page._els.tabRecent);
+
+    page._setFocus(3, 0);
+    const deny = page._renderNewEpisodes();
+    resolve(new Map());
+    await deny;
+    assert.equal(section.style.display, 'none');
+    assert.equal(page._prevFocused, page._els.tabRecent);
+    assert.equal(page._newEpisodeCards.length, 0);
+});

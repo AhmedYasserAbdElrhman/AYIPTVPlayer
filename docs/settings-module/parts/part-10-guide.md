@@ -66,3 +66,16 @@ The correction starts at author candidate `599581fd86ac603aca8b7b734fa68b6572cfa
 **SIMULATED.** Verification used mocked provider responses and a synthetic account. The tests cover a previously warm category locking, unknown archive flags, actual browser fetch cache options, stale empty guide feedback, a series locked while its episode request was pending, a denied old Details route and same-page remote and pointer scheduling. No network or hardware was used.
 
 The last author checkpoint is green focused and full suites with a scoped diff inspection. Re-review this delta against `599581f`, then run both isolated package builds. Production catch-up remains gated pending an authorized provider sample and physical LG verification. The correction SHA is supplied separately.
+
+### Re-review corrections
+
+The second correction starts at `236455552e6df2c955f455631cb1c21bcf18121c`.
+
+- G02/G03 · A first response with mixed valid and malformed listings now retains its valid windows and marks the response stale. Once cached data exists, a partial refresh keeps that snapshot. On-demand guide requests bypass the browser cache, including the first request when the application's freshness interval expires.
+- N01 · Home temporarily hides the episode row and excludes its cards from input while it verifies access. Identical authorized results reuse the existing cards. A changed list restores focus by series ID where possible, with a safe fallback when access is lost. If the viewer navigates to another row during verification, focus stays there.
+
+**AUTOMATED · Node v20.12.2.** Both focused regressions failed before correction. The focused suites passed 242/242 and the full suite passed 473/473, with zero failures, cancellations or skips. The focused command included `tests/LiveEntryPoints.test.js`. Source and staged whitespace, file scope and synthetic-data checks passed.
+
+**SIMULATED.** Verification covered adjacent valid windows among malformed listings, expiry at exactly five minutes, preserving the last good guide after a partial refresh, identical Home cards, focus remapping after a lock, revoked access and viewer navigation during a pending check.
+
+The last author checkpoint is the focused and full Node suites on the second correction, with staged ownership and sensitive-data checks. Re-review this delta and run both isolated package builds. The provider sample and physical LG evidence remain pending. The correction SHA is supplied separately.

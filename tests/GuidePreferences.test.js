@@ -242,3 +242,28 @@ test('archive admission bypasses warm categories and denies malformed group or l
     categories = [{ category_id: '2' }];
     assert.deepEqual(await service.getArchiveChannel(3, options), channel);
 });
+
+test('a first mixed guide response keeps adjacent valid programs and revalidates on expiry', async t => {
+    const { nowNext } = await import('../src/services/GuidePolicy.js');
+    EpgService.clearCache();
+    t.after(() => EpgService.clearCache());
+    const first = entry('2026-12-21T10:00Z', '2026-12-21T11:00Z', 'Rmlyc3Q=');
+    const second = entry('2026-12-21T11:00Z', '2026-12-21T12:00Z', 'U2Vjb25k');
+    let body = { epg_listings: [first, { start: 'ambiguous' }, second] };
+    let now = 10;
+    const network = t.mock.method(client, 'execute', async () => body);
+    const options = { freshness: 5, clock: () => now };
+    const response = await EpgService.getShortEpg(9, null, options);
+    assert.deepEqual(response, { data: { epg_listings: [first, second] }, stale: true });
+    const valid = EpgEntry.fromApiResponse(response.data);
+    assert.deepEqual(nowNext(valid, ms('2026-12-21T11:15Z'), 15).map(e => e?.title), ['Second', undefined]);
+    now += 299_999;
+    assert.deepEqual(await EpgService.getShortEpg(9, null, options), response);
+    assert.equal(network.mock.callCount(), 1);
+
+    now++;
+    body = { epg_listings: [first, second] };
+    assert.deepEqual(await EpgService.getShortEpg(9, null, options), { data: body, stale: false });
+    assert.equal(network.mock.callCount(), 2);
+    assert.equal(network.mock.calls[1].arguments[1].bypassHttpCache, true);
+});

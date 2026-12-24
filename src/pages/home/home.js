@@ -644,19 +644,30 @@ class HomePage {
     async _renderNewEpisodes() {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
         this._episodeAccess?.abort();
-        this._applyEpisodeResults([]);
         const policy = viewingPrivacy();
-        if (policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) return;
+        if (policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) {
+            this._applyEpisodeResults([]);
+            return;
+        }
         const seriesIds = EpisodeNotificationsService.getNewEpisodes().map(result => result.seriesId);
-        if (!seriesIds.length) return;
+        if (!seriesIds.length) {
+            this._applyEpisodeResults([]);
+            return;
+        }
+        // The old cards are neither visible nor navigable while access is checked.
+        this._els.newEpisodesSection.style.display = 'none';
+        this._rows[3] = [];
         const controller = this._episodeAccess = new AbortController();
-        const current = () => !this._isDestroyed && this._accountCurrent() && !document.hidden &&
+        const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden &&
             this._episodeAccess === controller && !controller.signal.aborted;
         try {
             const access = await SeriesService.getEpisodeAccess({ current, signal: controller.signal, seriesIds });
-            if (!current() || !EpisodeNotificationsService.isEnabled()) return;
+            if (!current()) return;
             const policy = viewingPrivacy();
-            if (policy.hideRecent) return;
+            if (policy.hideRecent || !EpisodeNotificationsService.isEnabled()) {
+                this._applyEpisodeResults([]);
+                return;
+            }
             const results = EpisodeNotificationsService.getNewEpisodes().filter(result =>
                 access.has(String(result.seriesId)) && !this._hasCaughtUp(result, policy));
             this._applyEpisodeResults(results.map(result => {
@@ -664,7 +675,7 @@ class HomePage {
                 return { ...result, seriesName: series.name || '', thumbnail: series.cover || '' };
             }));
         } catch {
-            // Unavailable access stays hidden until the provider can confirm it.
+            if (current()) this._applyEpisodeResults([]);
         } finally {
             if (this._episodeAccess === controller) this._episodeAccess = null;
         }
@@ -682,18 +693,12 @@ class HomePage {
                     r.season === previous.season && r.episodeNum === previous.episodeNum &&
                     r.episodeIdx === previous.episodeIdx && r.thumbnail === previous.thumbnail;
             });
-        if (same) return;
-
-        this._newEpisodeCards.forEach(card => this._removeCard(card));
-        this._newEpisodeCards = [];
-        this._newEpisodeItems = results;
-
-        if (!results.length) {
-            section.style.display = 'none';
-            this._rows[3] = [];
-        } else {
-            section.style.display = 'flex';
-            results.forEach((r) => {
+        if (same && !results.length) return;
+        const focusedSeries = this._focusRow === 3 ? this._newEpisodeItems[this._focusCol]?.seriesId : undefined;
+        if (!same) {
+            this._newEpisodeCards.forEach(card => this._removeCard(card));
+            this._newEpisodeItems = results;
+            this._newEpisodeCards = results.map(r => {
                 const locale = formatters();
                 const number = locale.digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : ''));
                 const episode = r.episodeTitle ? isolate(r.episodeTitle) : t('episode', { number }).trim();
@@ -709,22 +714,25 @@ class HomePage {
                 });
                 card.dataset.newSeriesId = String(r.seriesId);
                 list.appendChild(card);
-                this._newEpisodeCards.push(card);
+                return card;
             });
-            this._rows[3] = this._newEpisodeCards;
         }
 
-        if (this._focusRow === 3) {
-            if (this._newEpisodeCards.length === 0) {
-                if (this._rows[2].length) this._setFocus(2, Math.min(this._focusCol, this._rows[2].length - 1));
-                else this._setFocus(1, this._rows[1].indexOf(this._showFavourites ? this._els.tabFavourites : this._els.tabRecent));
-            } else {
-                this._setFocus(3, Math.min(this._focusCol, this._newEpisodeCards.length - 1));
-            }
+        section.style.display = results.length ? 'flex' : 'none';
+        this._rows[3] = this._newEpisodeCards;
+        if (this._focusRow !== 3) return;
+        if (!results.length) {
+            if (this._rows[2].length) this._setFocus(2, Math.min(this._focusCol, this._rows[2].length - 1));
+            else this._setFocus(1, this._rows[1].indexOf(this._showFavourites ? this._els.tabFavourites : this._els.tabRecent));
+            return;
         }
+        const match = results.findIndex(result => result.seriesId === focusedSeries);
+        const col = match >= 0 ? match : Math.min(this._focusCol, results.length - 1);
+        if (this._prevFocused !== this._newEpisodeCards[col]) this._setFocus(3, col);
     }
 
     _openNewSeries(seriesId) {
+        if (!this._rows[3]?.length) return;
         const item = this._newEpisodeItems.find(
             r => String(r.seriesId) === String(seriesId)
         );

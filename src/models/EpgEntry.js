@@ -94,6 +94,10 @@ export default class EpgEntry {
             raw.has_archive === 1 || raw.has_archive === '1' || raw.has_archive === true;
     }
 
+    hasValidWindow() {
+        return this.startTimestamp != null && this.stopTimestamp != null && this.startTimestamp < this.stopTimestamp;
+    }
+
     isLive() {
         const now = Date.now();
         return this.startTimestamp != null && this.stopTimestamp != null &&
@@ -118,7 +122,7 @@ export default class EpgEntry {
         if (!Array.isArray(listings)) return [];
         return listings.slice(0, 256).filter(item => item && typeof item === 'object')
             .map(item => EpgEntry.fromApi(item, providerZone))
-            .filter(item => item.startTimestamp && item.stopTimestamp && item.startTimestamp < item.stopTimestamp)
+            .filter(item => item.hasValidWindow())
             .sort((a, b) => a.startTimestamp - b.startTimestamp);
     }
 }
