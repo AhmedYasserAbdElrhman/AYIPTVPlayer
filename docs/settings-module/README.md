@@ -9,7 +9,7 @@
 
 ## Current scope
 
-Base review covers the integrated T0–T13a foundation and first UI slices. The combined gate is software-verified in the approved local integration; production release remains blocked on physical LG evidence. Direct MPEG-TS is not proven. T2 remains opt-in for synthetic local use. T12 is blocked on policy. T14 is owner-authorized after a stable Xtream prerequisite and its assigned phase work.
+The integrated checkpoint now covers T0–T13b. T12 policy is approved; consumer inventory and implementation are next. The combined suite has 492 tests with zero failures or skips; default and scoped isolated builds passed. The software gate is verified in local integration, while physical LG behavior and direct MPEG-TS remain unproven. T2 remains opt-in for synthetic local use. T14 is owner-authorized after the stable Xtream prerequisite, assigned phase work and a fresh post-T12 focused regression.
 
 ## Writer and reviewer rules
 

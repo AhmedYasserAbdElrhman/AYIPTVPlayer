@@ -27,8 +27,12 @@
 | `12-family` | T12 F01–F02 | Approved policy and consumer inventory |
 | `14-playlists` | T14 S01–S03 | Stable Xtream, 06, 07a, assigned phase work and applicable access rules |
 
+## Family protection constraints
+
+T12 implementation follows the approved policy recorded in [decisions](decisions.md). Inventory all integrated consumers before implementation. T14 must use the same access enforcement, and its stable-Xtream readiness requires the focused 331-case regression to pass after T12.
+
 ## Gates and ownership
 
-The foundation gate combines T1, T6 and T11a. The base gate includes the first eleven rows through 13a and has passed software checks at the current integration SHA; physical LG validation remains open. T12 is blocked on policy. T14 is approved within standing local authority after its stable-Xtream prerequisite and assigned phase work.
+The foundation gate combines T1, T6 and T11a. T0–T13b are integrated at `20fc8890a61d086e24fcffb84c8b32e9cf015344` and passed the recorded software checks; physical LG validation remains open. T12 policy is approved, with integrated consumer inventory and implementation next. T14 is approved within standing local authority after stable Xtream, assigned phase work, and a green post-T12 focused regression.
 
 Each part has one author, branch and handoff. Shared application, authentication, routing, storage, player, shared-test and central-documentation paths require one reserved writer at a time. Parallel work needs owner approval, separate workspaces and disjoint paths. Only the integration owner updates central records on an assigned docs branch.

@@ -12,10 +12,19 @@ The integrated T0–T13a gate passed 337 full tests with zero skips. Each code c
 
 An initial 11b orchestrator run stalled in its Node parent and was ended; a 159-test subset ran, followed by clean full ordinary and concurrency-4 runs and combined 335-test reruns. The cause is unknown. This is recorded as a resolved verification interruption, not as evidence of a product defect.
 
+## Approved family-protection policy (2026-12-22)
+
+- F01 is off by default. Manual Lock/Unlock is available on channels, movies, series and categories. Automatic adult classification is deferred.
+- All locked paths use a generic card with no title, details or artwork.
+- Each account uses a four-digit PIN. Activation displays a separate one-time Recovery Code. Five wrong PIN attempts block attempts for five minutes.
+- PIN or Recovery Code is required to change or remove protection. No master credential, reset path or style bypass is allowed.
+- F02 grants memory-only access to the selected item for 15 minutes from PIN entry. Category access covers only the selected item. Existing playback, including pause, seek and reconnect, continues through timeout.
+- Option B allows following episodes in the same uninterrupted series viewing session after 15 minutes; the grant expires on leaving the series after the window. A different locked item requires a PIN.
+- Hiding the feature, changing accounts or signing out revokes grants. T14 applies the same rules.
+
 ## Open boundaries
 
-- T12 family policy is unresolved; obtain owner policy before implementation.
-- T14 playlist support requires a stable Xtream baseline and its assigned phase work.
+- T14 playlist support requires a stable Xtream baseline and its assigned phase work. Repeat the focused synthetic Xtream regression after T12 and before T14.
 - Physical LG lifecycle, performance, remote input, actual track actions and playback behavior remain unverified. Direct MPEG-TS is not proven.
 - Cross-document races, actual power-loss durability and hardware-backed protection remain unverified.
 
