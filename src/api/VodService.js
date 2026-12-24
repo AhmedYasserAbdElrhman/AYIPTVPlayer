@@ -1,5 +1,5 @@
 import client from './XtreamClient.js';
-import loadCatalogue from './loadCatalogue.js';
+import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
@@ -68,6 +68,12 @@ class VodService {
     getCachedCount() {
         const data = this._cache.get('vod_streams_all');
         return data ? data.length : null;
+    }
+
+    refreshCatalogue(current) {
+        return refreshCatalogue(this._cache, [
+            ['vod_categories', Endpoint.vodCategories()], ['vod_streams_all', Endpoint.vodStreams()],
+        ], current);
     }
 
     clearCache() {

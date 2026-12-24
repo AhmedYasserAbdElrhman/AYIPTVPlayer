@@ -16,6 +16,14 @@ export default class LibraryControls {
         this.names = new Map();
     }
 
+    invalidateCategories() {
+        this.names.clear();
+        if (this.categoryLookup) {
+            this.categoryLookup = null;
+            this.page.busy = false;
+        }
+    }
+
     value(item, value) {
         const { page } = this;
         const { number } = formatters(page.language);
@@ -45,6 +53,7 @@ export default class LibraryControls {
         let warning = '';
         if (item.format || item.id.startsWith('browse.sort.')) {
             const [service, load] = services[type];
+            const lookup = this.categoryLookup = {};
             const active = () => page.root && !page.backRequested && page.rowButtons.includes(button) && !this.backgrounded;
             page.busy = true;
             page.status.textContent = page.t('library.loading');
@@ -55,7 +64,7 @@ export default class LibraryControls {
                     .filter(category => /^\d{1,24}$/.test(category.category_id) && !lockedCategory(category) &&
                         (item.format === 'categories' || !hidden.has(String(category.category_id))))
                     .map(category => [String(category.category_id), category.category_name || page.t('library.category').replace('{id}', category.category_id)]));
-                if (!item.format && active()) {
+                if (!item.format && this.categoryLookup === lookup && active()) {
                     if (!eligibleItems(await load(), type, base.saved, categories).some(value => dateAdded(value))) {
                         allowed = allowed.filter(value => value !== 'newest');
                     }
@@ -64,8 +73,10 @@ export default class LibraryControls {
                 warning = page.t('library.unavailable');
                 if (!item.format) allowed = allowed.filter(value => value !== 'newest');
             } finally {
-                page.busy = false;
+                if (this.categoryLookup === lookup) page.busy = false;
             }
+            if (this.categoryLookup !== lookup) return;
+            this.categoryLookup = null;
             if (!active()) {
                 if (page.root) page.status.textContent = '';
                 return;

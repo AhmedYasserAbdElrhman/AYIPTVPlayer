@@ -1,7 +1,7 @@
 import { providerItemAllowed, providerOpenCategories } from '../services/BrowsePolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
-import loadCatalogue from './loadCatalogue.js';
+import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
@@ -94,6 +94,12 @@ class SeriesService {
     getCachedCount() {
         const data = this._cache.get('series_all');
         return data ? data.length : null;
+    }
+
+    refreshCatalogue(current) {
+        return refreshCatalogue(this._cache, [
+            ['series_categories', Endpoint.seriesCategories()], ['series_all', Endpoint.series()],
+        ], current);
     }
 
     clearCache() {

@@ -36,7 +36,7 @@ class Cache {
     get(key, ttl) {
         const entry = this._store.get(key);
 
-        if (!entry) {
+        if (!entry || this._pending.get(key)?.group) {
             this._misses++;
             return null;
         }
@@ -58,9 +58,14 @@ class Cache {
         return this._store.get(key)?.data ?? null;
     }
 
+    discardValue(key) {
+        this._store.delete(key);
+    }
+
     // Ordinary reads and provider-only refreshes can share the same active transfer.
     async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL, { shareRefresh = false, current } = {}) {
         const pending = this._pending.get(key);
+        if (pending?.group) return (await pending.promise).get(key);
         if (pending && (!forceRefresh || (shareRefresh && pending.shareRefresh))) return pending.promise;
         pending?.controller?.abort();
 
@@ -82,18 +87,45 @@ class Cache {
         return promise;
     }
 
+    // A transaction reserves all keys before fetching and publishes them in one turn.
+    async loadGroup(keys, fetchGroup, ttl, current) {
+        const existing = this._pending.get(keys[0]);
+        if (existing?.group && keys.every(key => this._pending.get(key) === existing)) return existing.promise;
+
+        const replaced = new Set(keys.map(key => this._pending.get(key)));
+        const controller = new AbortController();
+        const invocation = { controller, group: true };
+        const owns = key => this._pending.get(key) === invocation;
+        const active = () => !controller.signal.aborted && current() && keys.every(owns);
+        invocation.promise = Promise.resolve().then(async () => {
+            try {
+                if (!active()) throw new Error('Cache refresh superseded');
+                const data = await fetchGroup(controller.signal);
+                if (!active()) throw new Error('Cache refresh superseded');
+                const now = Date.now();
+                for (const key of keys) this.set(key, data.get(key), ttl, now);
+                return data;
+            } finally {
+                for (const key of keys) if (owns(key)) this._pending.delete(key);
+            }
+        });
+        for (const key of keys) this._pending.set(key, invocation);
+        for (const pending of replaced) pending?.controller?.abort();
+        return invocation.promise;
+    }
+
     /**
      * Stores a value in the cache with optional custom TTL.
      * @param {string} key
      * @param {any} data
      * @param {number} [ttl] - Custom TTL in ms, uses default if omitted
+     * @param {number} [now] - Shared observation time when storing a group
      * 
      * @example
      * cache.set('live_categories', categories);
      * cache.set('epg_data', epgData, 60000); // 1 minute TTL
      */
-    set(key, data, ttl = this._defaultTTL) {
-        const now = Date.now();
+    set(key, data, ttl = this._defaultTTL, now = Date.now()) {
         this._store.set(key, {
             data,
             expiresAt: now + ttl,

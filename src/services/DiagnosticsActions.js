@@ -32,11 +32,7 @@ function estimateActiveBytes(storage, { ownerId, styleId }) {
     } catch { return null; }
 }
 
-const catalogueReaders = new Map([
-    ['live', [force => LiveService.getCategories(force), force => LiveService.getStreams(null, force)]],
-    ['movies', [force => VodService.getCategories(force), force => VodService.getStreams(null, force)]],
-    ['series', [force => SeriesService.getCategories(force), force => SeriesService.getSeries(null, force)]],
-]);
+const catalogues = new Map([['live', LiveService], ['movies', VodService], ['series', SeriesService]]);
 const clearers = new Map([
     ['images', () => ImageCache.clear()],
     ['catalogues', () => {
@@ -73,10 +69,12 @@ export function createDiagnosticsActions(scope, current, version) {
             return test({ connection: Settings, current: available, signal, timeout: requestPolicy(Settings.api).timeout });
         },
         async refresh(type) {
-            const reads = catalogueReaders.get(type);
-            if (!reads || !available()) return false;
-            const results = await Promise.allSettled(reads.map(read => read(true)));
-            return available() && results.every(result => result.status === 'fulfilled');
+            const catalogue = catalogues.get(type);
+            if (!catalogue || !available()) return false;
+            try {
+                await catalogue.refreshCatalogue(available);
+                return available();
+            } catch { return false; }
         },
         clear(type) {
             if (!available()) return false;

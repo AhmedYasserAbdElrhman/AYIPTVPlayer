@@ -25,7 +25,7 @@ function streamed(text, step) {
 }
 
 const items = Array.from({ length: 3200 }, (_, id) => ({
-    id, name: 'قناة 📺 "}, {\\' + id, extra: [{ nested: [id, null] }, { text: '},{' }],
+    id, stream_id: id + 1, name: 'قناة 📺 "}, {\\' + id, extra: [{ nested: [id, null] }, { text: '},{' }],
 }));
 
 test('full catalogues yield to pending input before publishing the complete ordered list', async t => {

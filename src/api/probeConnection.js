@@ -1,4 +1,5 @@
 import { Endpoint, Router } from './router.js';
+import { providerDenied } from './providerAccess.js';
 
 async function probe(connection, signal, fetch) {
     try {
@@ -10,9 +11,11 @@ async function probe(connection, signal, fetch) {
         if (signal.aborted) return null;
         if (response.status === 401 || response.status === 403) return 'denied';
         if (!response.ok) return 'http';
-        let user;
-        try { user = (await response.json())?.user_info; }
+        let data;
+        try { data = await response.json(); }
         catch { return 'invalid-response'; }
+        if (providerDenied(data)) return 'denied';
+        const user = data?.user_info;
         if (!user || typeof user.username !== 'string') return 'invalid-response';
         return [1, '1', true].includes(user.auth) && user.username === username ? 'ok' : 'denied';
     } catch { return 'network'; }

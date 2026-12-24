@@ -1,9 +1,26 @@
-import client from './XtreamClient.js';
+import client, { XtreamApiError } from './XtreamClient.js';
+import { providerDenied } from './providerAccess.js';
 import { captureAccountGuard } from '../services/AccountScope.js';
+import { knownProviderLocks } from '../services/BrowsePolicy.js';
 import { catalogueFreshness } from '../services/NetworkPreferences.js';
+import { isMediaId } from '../services/PlaybackReference.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
 
 class InvalidCatalogue extends Error {}
+
+const accessDenied = error => error?.statusCode === 401 || error?.statusCode === 403;
+
+async function readCatalogue(key, endpoint, { current, signal, bypassHttpCache }) {
+    const data = await client.execute(endpoint, { requestId: key, current, signal, bypassHttpCache });
+    if (providerDenied(data)) throw new XtreamApiError('Provider denied catalogue access', 403);
+    const idField = endpoint.action.endsWith('_categories') ? 'category_id' :
+        endpoint.action === 'get_series' ? 'series_id' : 'stream_id';
+    const valid = Array.isArray(data) && data.every(item =>
+        isMediaId(item?.[idField]) && knownProviderLocks(item) &&
+        (item.category_id == null || item.category_id === '' || isMediaId(item.category_id)));
+    if (!valid) throw new InvalidCatalogue('Invalid catalogue response');
+    return data;
+}
 
 /** Lists and categories are complete snapshots. Admission must use a fresh provider response. */
 export default async function loadCatalogue(cache, key, endpoint, { forceRefresh = false, fresh = false, filtered = false } = {}) {
@@ -14,19 +31,41 @@ export default async function loadCatalogue(cache, key, endpoint, { forceRefresh
     // Live browsing and admission may share a pending transfer only if it is provider-fresh.
     const bypassHttpCache = policy !== undefined || forceRefresh || fresh || key === 'live_streams_all';
     const read = async signal => {
-        const data = await client.execute(endpoint, { requestId: key, current, signal, bypassHttpCache });
-        if (!Array.isArray(data)) throw new InvalidCatalogue('Invalid catalogue response');
-        return data;
+        try {
+            return await readCatalogue(key, endpoint, { current, signal, bypassHttpCache });
+        } catch (error) {
+            if (accessDenied(error) && !signal.aborted && current()) cache.discardValue(key);
+            throw error;
+        }
     };
     try {
         return await fetchWithCache(cache, key, read, {
             forceRefresh: forceRefresh || fresh, readTTL: policy, ttl, shareRefresh: bypassHttpCache, current,
         });
     } catch (error) {
-        if (!fresh && !forceRefresh && current() && ![401, 403].includes(error?.statusCode)) {
+        if (!fresh && !forceRefresh && current() && !accessDenied(error)) {
             if (previous !== null && cache.lastGood(key) === previous) return previous;
             if (policy === undefined && error instanceof InvalidCatalogue) return [];
         }
         throw error;
     }
+}
+
+/** Publish a manual refresh only after both validated responses are present. */
+export function refreshCatalogue(cache, entries, available) {
+    const accountCurrent = captureAccountGuard();
+    const current = () => accountCurrent() && available();
+    return cache.loadGroup(entries.map(([key]) => key), async signal => {
+        const results = await Promise.allSettled(entries.map(([key, endpoint]) =>
+            readCatalogue(key, endpoint, { current, signal, bypassHttpCache: true })));
+        const failure = results.find(result => accessDenied(result.reason)) ??
+            results.find(result => result.status === 'rejected');
+        if (failure) {
+            if (accessDenied(failure.reason) && !signal.aborted && current()) {
+                for (const [key] of entries) cache.discardValue(key);
+            }
+            throw failure.reason;
+        }
+        return new Map(entries.map(([key], index) => [key, results[index].value]));
+    }, Infinity, current);
 }

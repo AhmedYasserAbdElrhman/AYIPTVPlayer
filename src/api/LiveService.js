@@ -3,7 +3,7 @@ import { channelOutput, liveChannelEditor } from '../services/LiveChannelOutput.
 import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
-import loadCatalogue from './loadCatalogue.js';
+import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import Settings from '../config/settings.js';
@@ -146,6 +146,12 @@ class LiveService {
     getCachedCount() {
         const data = this._cache.get('live_streams_all');
         return data ? data.length : null;
+    }
+
+    refreshCatalogue(current) {
+        return refreshCatalogue(this._cache, [
+            ['live_categories', Endpoint.liveCategories()], ['live_streams_all', Endpoint.liveStreams()],
+        ], current);
     }
 
     clearCache() {

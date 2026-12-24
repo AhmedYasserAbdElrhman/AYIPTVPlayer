@@ -39,8 +39,11 @@ export function lockedCategory(category) {
 
 const providerId = id => (typeof id === 'string' || Number.isSafeInteger(id)) && /^\d{1,24}$/.test(id);
 const lockValues = [undefined, false, true, 0, 1, '0', '1'];
+export function knownProviderLocks(item) {
+    return !!item && lockValues.includes(item.locked) && lockValues.includes(item.is_locked);
+}
 export function providerUnlocked(item) {
-    return !!item && lockValues.includes(item.locked) && lockValues.includes(item.is_locked) && !lockedCategory(item);
+    return knownProviderLocks(item) && !lockedCategory(item);
 }
 
 /** Source-specific access checks require known, unambiguous provider categories. */

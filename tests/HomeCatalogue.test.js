@@ -22,7 +22,7 @@ function mockCatalogues(t) {
     const clear = () => catalogues.forEach(([service]) => service.clearCache());
     clear();
     t.after(clear);
-    return t.mock.method(client, 'execute', async () => [{}]);
+    return t.mock.method(client, 'execute', async () => [{ stream_id: 1, series_id: 1, category_id: 1 }]);
 }
 
 test('first Home warms each full catalogue and category list for the first visit', async t => {
@@ -70,7 +70,8 @@ test('Home catalogue counts exclude account-hidden groups without mutating provi
     const execute = mockCatalogues(t);
     execute.mock.mockImplementation(async (_url, { requestId }) => requestId.endsWith('_categories')
         ? [{ category_id: '2' }, { category_id: '3' }]
-        : [{ category_id: '2' }, { category_id: '3' }, { category_id: '2' }]);
+        : ['2', '3', '2'].map((category_id, index) =>
+            ({ category_id, stream_id: index + 1, series_id: index + 1 })));
     const page = new HomePage({ browse: { 'browse.hiddenCategories.movies': '2' } });
     for (const [, , key] of catalogues) page._els[key] = {};
     page._loadCounts();

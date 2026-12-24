@@ -42,7 +42,11 @@ export default class DiagnosticsControls {
     }
 
     clear(button) {
-        return this.select('storage.clearCache', button, ['images', 'catalogues', 'guide', 'all'], this.actions.clear);
+        return this.select('storage.clearCache', button, ['images', 'catalogues', 'guide', 'all'], type => {
+            const cleared = this.actions.clear(type);
+            if (cleared && (type === 'catalogues' || type === 'all')) this.page.libraryControls.invalidateCategories();
+            return cleared;
+        });
     }
 
     connection(button) {

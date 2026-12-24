@@ -200,3 +200,44 @@ test('About estimates only the active account and targeted cache clear leaves it
     assert.equal(await diagnostics.test(), null);
     assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('a 200 response with known Xtream denial is classified without requiring an owner field', async () => {
+    const { createConnectionTester } = await import('../src/api/probeConnection.js');
+    const connection = { server: { host: 'synthetic.invalid', port: '443', useSSL: true },
+        credentials: { username: 'fixture-owner', password: 'fixture-secret' } };
+    const testConnection = createConnectionTester({
+        fetch: async () => new Response(JSON.stringify({ user_info: { auth: false, message: 'fixture-private-message' } })),
+    });
+    const result = await testConnection({ connection, current: () => true, timeout: 10_000 });
+    assert.equal(result.code, 'denied');
+    assert.deepEqual(Object.keys(result), ['code', 'durationMs', 'observedAt']);
+});
+
+test('clearing catalogues or all replaces saved names with ID labels and discards a late library lookup', async t => {
+    const { default: DiagnosticsControls } = await import('../src/pages/settings/DiagnosticsControls.js');
+    const { default: LibraryControls } = await import('../src/pages/settings/LibraryControls.js');
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const button = {};
+    const page = { root: {}, rowButtons: [button], status: {}, language: 'en',
+        t: key => key === 'library.category' ? 'Category {id}' : key, openPicker: t.mock.fn() };
+    const library = page.libraryControls = new LibraryControls(page);
+    const diagnostics = new DiagnosticsControls(page, { clear: () => true });
+    const item = { id: 'browse.startCategory.live', format: 'category', defaultValue: 'all', allowed: ['all'] };
+    const base = { saved: { [item.id]: 'category-41' } };
+    library.names.set('live', new Map([['41', 'Former category']]));
+    diagnostics.clear(button);
+    await page.openPicker.mock.calls.at(-1).arguments[0].confirm('images');
+    assert.equal(library.value(item, base.saved[item.id]), 'Former category');
+    await page.openPicker.mock.calls.at(-1).arguments[0].confirm('catalogues');
+    assert.equal(library.value(item, base.saved[item.id]), 'Category 41');
+
+    let resolve;
+    t.mock.method(LiveService, 'getCategories', () => new Promise(done => { resolve = done; }));
+    const pending = library.activate(item, button, '', '', base);
+    diagnostics.clear(button);
+    await page.openPicker.mock.calls.at(-1).arguments[0].confirm('all');
+    resolve([{ category_id: '41', category_name: 'Late category' }]);
+    await pending;
+    assert.equal(library.value(item, base.saved[item.id]), 'Category 41');
+    assert.equal(page.openPicker.mock.callCount(), 2);
+});
