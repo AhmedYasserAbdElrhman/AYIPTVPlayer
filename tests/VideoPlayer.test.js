@@ -434,3 +434,81 @@ test('scoped mounted playback applies defaults, renders plain timed captions and
     assert.equal(player._quickRows('ar', () => true).find(row => row.id === 'caption-delay').value, 0);
     assert.equal(loads.length, 2);
 });
+
+test('managed cues render between timeupdate events and play rejection clears visual state and frame callbacks', async t => {
+    const { player, video } = setup(t);
+    const previousDocument = globalThis.document;
+    t.after(() => { globalThis.document = previousDocument; });
+    globalThis.document = { hidden: false, documentElement: { lang: 'en' } };
+    player._reader = { getSnapshot: () => ({ ready: true, effective: {} }) };
+    player._els.overlay = player._els.root;
+    player._els.root.classList.contains = () => false;
+    player._els.captionText = { hidden: true, textContent: '', dataset: {} };
+    player._tracks = { canDelay: true, captionText: time => time >= 1 && time < 1.07 ? 'Short cue' : '' };
+    t.mock.method(player, '_showLoading', () => {});
+    t.mock.method(player, '_showOverlay', () => {});
+    t.mock.method(player, '_afterInformationCloses', () => {});
+    let frame;
+    let cancelled;
+    video.requestVideoFrameCallback = callback => { frame = callback; return callback; };
+    video.cancelVideoFrameCallback = id => { cancelled = id; frame = null; };
+    video.paused = false;
+    video.currentTime = .98;
+    video.dispatchEvent(new Event('playing'));
+    assert.equal(typeof frame, 'function');
+    video.currentTime = 1.02;
+    frame(0, { mediaTime: 1.02 });
+    assert.equal(player._els.captionText.textContent, 'Short cue');
+    const queued = frame;
+    video.play = async () => { throw new Error('simulated rejection'); };
+    player._playVideo();
+    await Promise.resolve();
+    assert.equal(cancelled, queued);
+    assert.equal(player._els.captionText.hidden, true);
+    queued(0, { mediaTime: 1.04 });
+    assert.equal(player._els.captionText.textContent, '');
+});
+
+test('Live alternate creates a fresh track adapter and discards coincident IDs from the outgoing transport', async t => {
+    const { player, video } = setup(t);
+    const previousDocument = globalThis.document;
+    t.after(() => { globalThis.document = previousDocument; });
+    globalThis.document = { hidden: false, documentElement: { lang: 'en' } };
+    video.style = {};
+    Object.assign(player._els, { subtitle: {}, title: {}, overlay: player._els.root });
+    player._reader = { getSnapshot: () => ({ ready: true, effective: { 'audio.language': 'ar' } }) };
+    player._quick = { refresh() {}, close() {} };
+    for (const method of ['_showOverlay', '_showLoading', '_syncPlayState', 'setEpisodeNavigation', 'refreshChannelNavigation', 'enterFullscreen']) {
+        t.mock.method(player, method, () => {});
+    }
+    const formats = [];
+    const retired = [];
+    let selected = 'default';
+    player._createTrackAdapter = (element, facts) => {
+        assert.equal(element, video);
+        formats.push(facts.requestedTransport);
+        return {
+            verified: true,
+            read: kind => kind === 'audio' ? { selected, options: [
+                { id: 'default', language: 'en' }, { id: 'arabic', language: 'ar' },
+            ] } : null,
+            select(kind, id) { selected = id; return true; },
+            subscribe() { return () => retired.push(facts.requestedTransport); },
+        };
+    };
+    player.load({
+        url: episode, mode: 'fullscreen', startPaused: true, live: true, liveOutput: { format: 'hls', reason: 'auto-hls' },
+        resolveAlternate: async () => ({ url: episode, format: 'ts', reason: 'alternate-output' }),
+    });
+    video.dispatchEvent(new Event('loadedmetadata'));
+    assert.equal(player._tracks.select('audio', 'default'), true);
+    player._paused = false;
+    player._retrySource(true, true);
+    await Promise.resolve();
+    video.dispatchEvent(new Event('loadedmetadata'));
+    assert.deepEqual(formats, ['hls', 'ts']);
+    assert.deepEqual(retired, ['hls']);
+    assert.equal(selected, 'arabic');
+    player._reloadCurrentSource(true);
+    assert.deepEqual(formats, ['hls', 'ts']);
+});

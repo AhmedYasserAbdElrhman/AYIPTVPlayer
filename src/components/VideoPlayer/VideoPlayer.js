@@ -126,7 +126,11 @@ class VideoPlayer {
             if (!this.checkSleep() || !this.isActive() || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
             else this._syncPlayState(true);
         };
-        this._onPause = () => this._syncPlayState(false);
+        this._onPause = () => {
+            this._stopCaptionClock();
+            this._syncPlayState(false);
+            this._renderCaptions();
+        };
         this._onEnded = () => this._handleEnded();
         this._onError = () => this._handleError();
         this._onLoadedMeta = () => this._onMetadataReady();
@@ -139,6 +143,7 @@ class VideoPlayer {
             if (this._reader) this._restorePosition();
         };
         this._onWaiting = () => {
+            this._stopCaptionClock();
             if (!this.isActive() || this._paused || this._retryOnOK || this._els.video.error || this._retryTimer !== null) return;
             clearTimeout(this._loadingTimer);
             this._loadingTimer = setTimeout(() => this._showLoading(true), LOADING_DEBOUNCE);
@@ -159,6 +164,8 @@ class VideoPlayer {
             }
             this._cancelRetry();
             this._showLoading(false);
+            this._captionClockRunning = true;
+            this._renderCaptions();
         };
         this._onCaptionTime = () => this._renderCaptions();
         this._onTimeUpdate = () => {
@@ -231,6 +238,7 @@ class VideoPlayer {
         this._unsubscribePreferences?.();
         this._quick?.destroy();
         this._tracks?.destroy();
+        this._clearCaptions();
         this._seekReadyCheck = null;
         this._cancelInformationEffects();
         this._disposeInformation();
@@ -276,8 +284,6 @@ class VideoPlayer {
 
         this.closeStreamInformation();
         this.closeQuickSettings();
-        this._tracks?.destroy();
-        this._clearCaptions();
         this._itemFit = this._previewFit = undefined;
         this._currentInfo = info;
         this._activeLiveOutput = info.liveOutput;
@@ -285,16 +291,8 @@ class VideoPlayer {
         this._alternateUsed = false;
         this._liveReleased = false;
         this._clearLiveWait();
-        if (this._quick) {
-            this._applyFit();
-            this._tracks = new MediaTracks(this._trackAdapter(info),
-                () => this._currentInfo === info && !this._liveReleased &&
-                    this._accountCurrent?.() !== false && this._reader.getSnapshot()?.ready === true,
-                () => {
-                    this._renderCaptions();
-                    this._quick.refresh();
-                });
-        }
+        if (this._quick) this._applyFit();
+        this._bindTracks(info, info.trackAdapter);
         this._terminalFailure = false;
         const prefs = this._reader?.getSnapshot();
         this._retryPolicy = prefs?.ready ? prefs.saved?.['player.retry'] : undefined;
@@ -335,10 +333,7 @@ class VideoPlayer {
         // Load source (HLS or native)
         if (this._currentInfo !== info) return;
         this._loadSource(info.url);
-        if (this._currentInfo === info) {
-            this._syncTrackPreferences(this._reader?.getSnapshot());
-            this._showOverlay();
-        }
+        if (this._currentInfo === info) this._showOverlay();
     }
 
     restoreSleepBeforeLive(sleepCheckpoint, fullscreen) {
@@ -397,6 +392,7 @@ class VideoPlayer {
     releaseLiveSource() {
         if (!this._isLive || !this.isActive() || this._liveReleased) return false;
         this._liveReleased = true;
+        this._clearCaptions();
         this._tracks?.beforeLoad();
         this._cancelInformationEffects();
         const video = this._els.video;
@@ -707,7 +703,9 @@ class VideoPlayer {
         this._cancelStartup();
         clearTimeout(this._loadingTimer);
         this._showLoading(true);
+        this._clearCaptions();
         this._tracks?.beforeLoad(this._trackSourceFacts(this._currentInfo));
+        this._syncTrackPreferences(this._reader?.getSnapshot?.());
         this._liveReleased = false;
         video.src = url;
         video.load();
@@ -727,6 +725,7 @@ class VideoPlayer {
             this._syncPlayState(false);
             this._showLoading(false);
             this._retryOnOK = true;
+            this._clearCaptions();
             this._els.errorText.textContent = t('failedRetry');
             this._els.errorWrap.classList.add('vplayer__error--active');
             if (this._reader) this._afterInformationCloses(() => this._dispatchEvent('player:error', { retryable: true }));
@@ -1277,6 +1276,8 @@ class VideoPlayer {
                 if (this._els.subtitle) this.setSubtitle(liveOutputLabel(this._activeLiveOutput,
                     globalThis.document?.documentElement?.lang?.startsWith('ar')));
                 info.onAlternate?.(this._activeLiveOutput);
+                if (!canReopen()) return;
+                this._bindTracks(info);
                 this._reloadCurrentSource(count);
                 return;
             }
@@ -1542,18 +1543,30 @@ class VideoPlayer {
         return this._quick?.close();
     }
 
-    _trackAdapter(info) {
+    _bindTracks(info, itemAdapter) {
+        this._tracks?.destroy();
+        this._tracks = null;
+        this._clearCaptions();
+        if (!this._quick) return;
+        let adapter = itemAdapter;
         try {
-            return info.trackAdapter ?? this._createTrackAdapter?.(this._els.video, this._trackSourceFacts(info));
+            adapter ??= this._createTrackAdapter?.(this._els.video, this._trackSourceFacts(info));
         } catch {
-            return null;
+            // A missing adapter leaves the native track behavior intact.
         }
+        this._tracks = new MediaTracks(adapter,
+            () => this._currentInfo === info && !this._liveReleased &&
+                this._accountCurrent?.() !== false && this._reader.getSnapshot()?.ready === true,
+            () => {
+                this._renderCaptions();
+                this._quick.refresh();
+            });
     }
 
     _trackSourceFacts(info) {
         return {
             live: !!info?.live,
-            observedTransport: info?.observedTransport,
+            observedTransport: this._activeLiveUrl ? undefined : info?.observedTransport,
             requestedTransport: this._activeLiveOutput?.format,
         };
     }
@@ -1564,20 +1577,64 @@ class VideoPlayer {
         this._renderCaptions();
     }
 
+    _stopCaptionClock() {
+        this._captionClockRunning = false;
+        this._cancelPendingCaptionFrame();
+    }
+
+    _cancelPendingCaptionFrame() {
+        this._captionFrame = null;
+        this._cancelCaptionFrame?.();
+        this._cancelCaptionFrame = null;
+    }
+
+    _scheduleCaptionFrame(video) {
+        if (!this._captionClockRunning || video.paused || !this._tracks?.canDelay) {
+            this._cancelPendingCaptionFrame();
+            return;
+        }
+        if (this._captionFrame) return;
+        const deliver = (_, frame) => {
+            if (this._captionFrame !== deliver) return;
+            this._captionFrame = this._cancelCaptionFrame = null;
+            this._renderCaptions(frame?.mediaTime);
+        };
+        if (typeof video.requestVideoFrameCallback === 'function' && typeof video.cancelVideoFrameCallback === 'function') {
+            this._captionFrame = deliver;
+            const id = video.requestVideoFrameCallback(deliver);
+            this._cancelCaptionFrame = () => video.cancelVideoFrameCallback(id);
+        } else if (typeof globalThis.requestAnimationFrame === 'function' && typeof globalThis.cancelAnimationFrame === 'function') {
+            this._captionFrame = deliver;
+            const id = requestAnimationFrame(deliver);
+            this._cancelCaptionFrame = () => cancelAnimationFrame(id);
+        }
+    }
+
     _clearCaptions() {
+        this._stopCaptionClock();
+        this._hideCaptionText();
+    }
+
+    _hideCaptionText() {
         const cue = this._els.captionText;
-        if (cue) {
+        if (cue?.textContent) {
             cue.hidden = true;
             cue.textContent = '';
         }
     }
 
-    _renderCaptions() {
+    _renderCaptions(mediaTime) {
         const video = this._els.video;
-        const text = video && !video.error && !video.ended && !video.seeking && !globalThis.document?.hidden &&
-            !this._retryOnOK && !this._terminalFailure && this._tracks?.captionText(video.currentTime);
+        if (!video || video.error || video.ended || video.seeking || globalThis.document?.hidden ||
+            this._retryOnOK || this._terminalFailure || this._accountCurrent?.() === false) {
+            this._cancelPendingCaptionFrame();
+            this._hideCaptionText();
+            return;
+        }
+        this._scheduleCaptionFrame(video);
+        const text = this._tracks?.captionText(Number.isFinite(mediaTime) ? mediaTime : video.currentTime);
         if (!text) {
-            if (this._els.captionText?.textContent) this._clearCaptions();
+            this._hideCaptionText();
             return;
         }
         if (!this._els.captionText) {

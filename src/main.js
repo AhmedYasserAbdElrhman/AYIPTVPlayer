@@ -547,8 +547,7 @@ export class App {
 
 // Keep the combined storage and lifecycle mode gated until approved for activation.
 const RETENTION_ENABLED = false;
-export function createApp(mediaTracks) {
-    const enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1';
+export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1' } = {}) {
     const verified = enabled && mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
     const mediaCapabilities = {};
     if (verified) {
@@ -565,10 +564,3 @@ export function createApp(mediaTracks) {
     }) : null;
     return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined);
 }
-
-function start() {
-    createApp().init();
-}
-
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-else start();

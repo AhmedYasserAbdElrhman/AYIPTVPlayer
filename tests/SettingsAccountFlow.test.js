@@ -627,3 +627,32 @@ test('motion, margins and density copy as visual IDs and reset only the recipien
     const returned = await f.bind(identity('visual-options', 2));
     for (const [id, value] of Object.entries(visual)) assert.equal(returned.reader.getSnapshot().saved[id], value);
 });
+
+test('media composition imports without booting the default app and registers only demonstrated capabilities', async t => {
+    const { register } = await import('node:module');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const previous = { document: globalThis.document, localStorage: globalThis.localStorage };
+    t.after(() => {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete globalThis[key];
+            else globalThis[key] = value;
+        }
+    });
+    const addEventListener = t.mock.fn();
+    globalThis.document = { readyState: 'loading', documentElement: {}, addEventListener };
+    const values = new Map();
+    globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    const { createApp } = await import('../src/main.js?synthetic-media-composition');
+    assert.equal(addEventListener.mock.callCount(), 0);
+    const adapter = { verified: true };
+    const createAdapter = t.mock.fn(() => adapter);
+    const app = createApp({ verified: true, createAdapter,
+        capabilities: { 'audio.language': ['ar'], 'captions.size': true } }, { enabled: true });
+    assert.deepEqual(app._scope.settingsOptions.capabilities['audio.language'], ['ar']);
+    assert.equal(app._scope.settingsOptions.capabilities['captions.size'], undefined);
+    const video = {};
+    const facts = { live: true, requestedTransport: 'hls' };
+    assert.equal(app._createTrackAdapter(video, facts), adapter);
+    assert.deepEqual(createAdapter.mock.calls[0].arguments, [video, facts]);
+    assert.equal(addEventListener.mock.callCount(), 0);
+});

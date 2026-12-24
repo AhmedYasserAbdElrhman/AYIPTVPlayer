@@ -42,24 +42,27 @@ function automaticAudio(state, preferences, uiLanguage) {
 function automaticCaptions(state, preferences, uiLanguage, audioLanguage) {
     const mode = preferences['captions.mode'];
     const source = sourceDefault(state);
-    const language = languageTag(preferences['captions.language']) ?? uiLanguage;
+    const wanted = preferences['captions.language'];
+    const language = wanted === 'ui' ? uiLanguage : languageTag(wanted) ?? uiLanguage;
     const forced = state.options.filter(option => !option.role && option.forced === true);
     const preferSdh = preferences['captions.sdh'] === true;
-    const forcedTrack = preferredTrack(forced, language, 'sdh', preferSdh) ??
-        forced.find(option => option.id === state.selected) ?? forced[0];
-    const off = state.options.find(option => option.role === 'off');
-    const hasUnknown = state.forcedKnown !== true && state.options.some(option =>
-        !option.role && typeof option.forced !== 'boolean');
-    if (mode === 'off' || mode === 'forced') return forcedTrack ?? (hasUnknown ? undefined : off);
+    const active = state.options.find(option => !option.role && option.id === state.selected);
+    const unknownForced = option => state.forcedKnown !== true && typeof option.forced !== 'boolean';
+    const preserveActive = active && (active.forced === true || unknownForced(active));
+    const forcedTrack = preferredTrack(forced, language, 'sdh', preferSdh);
+    const hasUnknown = state.options.some(option => !option.role && unknownForced(option));
+    const forcedOnly = preserveActive ? active : forcedTrack ??
+        (hasUnknown || forced.length > 0 ? undefined : state.options.find(option => option.role === 'off'));
+    if (mode === 'off' || mode === 'forced') return forcedOnly;
     if (mode === 'different') {
         if (!audioLanguage) return undefined;
-        if (baseLanguage(audioLanguage) === baseLanguage(language)) return forcedTrack ?? (hasUnknown ? undefined : off);
+        if (baseLanguage(audioLanguage) === baseLanguage(language)) return forcedOnly;
     }
     const matching = state.options.filter(option => !option.role && option.forced !== true);
     const preferred = preferredTrack(matching, language, 'sdh', preferSdh);
     // A preferred caption must not replace known forced content with an
     // unrelated language. The adapter selects one track atomically.
-    return preferred ?? forcedTrack ?? source;
+    return preferred ?? (preserveActive ? active : forcedTrack ?? source);
 }
 
 export class MediaTracks {
@@ -160,7 +163,9 @@ export class MediaTracks {
                 : !!mode && mode !== 'source';
             if (!usePreference) {
                 if (!this.automatic.has(kind)) continue;
-                const source = sourceDefault(state) ?? state.options.find(option => option.id === this.automatic.get(kind));
+                const previous = this.automatic.get(kind);
+                const off = kind === 'captions' && previous === null && state.options.find(option => option.role === 'off');
+                const source = off || sourceDefault(state) || state.options.find(option => option.id === previous);
                 if (source && this._select(kind, state, source.id)) this.automatic.delete(kind);
                 continue;
             }

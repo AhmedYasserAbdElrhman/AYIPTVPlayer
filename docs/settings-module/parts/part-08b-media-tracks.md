@@ -46,3 +46,16 @@ git --no-optional-locks diff --check
 ## Next agent
 
 Last verified checkpoint is green focused and full automated testing with whitespace, ownership and staged sensitive-pattern checks. The handoff SHA is reported separately. Review the exact candidate from the approved base and run both isolated builds through the Orchestrator. Before enabling a real adapter, verify audible switching and retry behavior on an authorized VOD and Live source, verify delayed metadata and no overlapping native/app captions, and exercise positive and negative offsets, seek, controls, large text and changing video backgrounds on each claimed physical LG generation.
+
+### Independent review correction checkpoint
+
+The initial candidate `f49d3f1c7721e82f0a72187f9b153ebbe88daa7e` passed 404 automated tests and both isolated package builds. Independent review identified defects in caption policy, cue rendering cadence, adapter replacement on a Live alternate, and the composition import's startup side effect. The clean assigned candidate and integration base have been verified. Next action is to reproduce each defect with a focused test.
+
+- The UI-language token now resolves to the active interface locale. Forced-only and optional-off modes keep an active forced or potentially forced track when an unrelated forced track is offered. Returning to source behavior can restore an explicit Off option when the initial selection was null. The Settings help links language and SDH preferences to automatic caption activation.
+- Managed captions use one cancellable video-frame callback, with a browser animation-frame fallback. They read the media clock on each rendered frame and discard queued work after stop, buffering, disposal, source replacement or play rejection. A rejected play clears displayed cues.
+- The alternate transport replaces the source adapter and retires source-local IDs. The factory receives the alternate's requested transport. Same-source reloads keep the adapter and manual choice.
+- The side-effect-free composition import remains in `src/main.js`. The HTML entry now loads `src/boot.js` to initialize the default app. The script entry line uses LF for the repository whitespace check, with the other HTML lines kept as they were.
+
+**AUTOMATED / SIMULATED · Node v20.12.2.** Five red checks reproduced the reported regressions. The correction passes 243/243 focused checks and 409/409 full checks with zero skips or cancellations. The short-cue fixture drives a video frame between native time updates and verifies that a late frame callback cannot revive a cue after play rejection. The alternate fixture reuses the same ID on both transports and observes a fresh adapter, the saved preference, and retirement of the HLS subscription.
+
+The last verified checkpoint is green focused and full suites plus owned-path, staged whitespace and sensitive-pattern checks. Re-review the separately reported correction SHA and repeat both isolated builds because the entry module changed. Browser cadence, visible feedback, physical LG playback and authorized VOD and Live track output remain unverified. Hardware-specific options remain gated.

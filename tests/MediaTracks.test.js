@@ -72,7 +72,7 @@ test('optional off preserves explicitly forced captions, and unknown audio is ne
         audio: { options: [{ id: 'unknown' }], selected: 'unknown' },
         captions: {
             options: [{ id: 'off', role: 'off' }, { id: 'forced', language: 'ar', forced: true },
-                { id: 'ordinary', language: 'ar' }], selected: 'ordinary',
+                { id: 'ordinary', language: 'ar', forced: false }], selected: 'ordinary',
         },
     };
     const tracks = new MediaTracks({
@@ -163,4 +163,34 @@ test('optional off leaves current captions alone when forced metadata is missing
     });
     tracks.setPreferences({ 'captions.mode': 'off' }, 'en');
     assert.deepEqual(writes, []);
+});
+
+test('catalog UI caption language follows Arabic and can restore a source that started Off', () => {
+    const captions = { selected: null, options: [
+        { id: 'off', role: 'off' }, { id: 'arabic', language: 'ar', sdh: true }, { id: 'english', language: 'en' },
+    ] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? captions : null,
+        select(kind, id) { captions.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'preferred', 'captions.language': 'ui', 'captions.sdh': true }, 'ar');
+    assert.equal(captions.selected, 'arabic');
+    tracks.setPreferences({ 'captions.mode': 'source', 'captions.language': 'ui' }, 'ar');
+    assert.equal(captions.selected, 'off');
+});
+
+test('automatic caption suppression keeps the active forced or potentially forced track', () => {
+    const captions = { selected: 'active', options: [
+        { id: 'off', role: 'off' }, { id: 'active', language: 'fr', forced: true },
+        { id: 'unrelated', language: 'en', forced: true },
+    ] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? captions : null,
+        select(kind, id) { captions.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'off', 'captions.language': 'en' }, 'en');
+    assert.equal(captions.selected, 'active');
+    delete captions.options[1].forced;
+    tracks.setPreferences({ 'captions.mode': 'forced', 'captions.language': 'en' }, 'en');
+    assert.equal(captions.selected, 'active');
 });
