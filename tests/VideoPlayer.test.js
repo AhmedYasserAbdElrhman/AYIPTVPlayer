@@ -402,6 +402,7 @@ test('scoped mounted playback applies defaults, renders plain timed captions and
             verified: true, managedCues: true,
             read: kind => ({
                 selected: selected[kind] ?? 'initial',
+                forcedKnown: true,
                 options: [{ id: 'initial', language: 'en' },
                     { id: 'arabic', language: 'ar', managed: kind === 'captions' }],
             }),

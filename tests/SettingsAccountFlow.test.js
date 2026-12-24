@@ -648,11 +648,34 @@ test('media composition imports without booting the default app and registers on
     const createAdapter = t.mock.fn(() => adapter);
     const app = createApp({ verified: true, createAdapter,
         capabilities: { 'audio.language': ['ar'], 'captions.size': true } }, { enabled: true });
-    assert.deepEqual(app._scope.settingsOptions.capabilities['audio.language'], ['ar']);
     assert.equal(app._scope.settingsOptions.capabilities['captions.size'], undefined);
     const video = {};
     const facts = { live: true, requestedTransport: 'hls' };
     assert.equal(app._createTrackAdapter(video, facts), adapter);
     assert.deepEqual(createAdapter.mock.calls[0].arguments, [video, facts]);
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: Settings } = await import('../src/config/settings.js');
+    const { default: CryptoHelper } = await import('../src/utils/CryptoHelper.js');
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    t.after(() => {
+        auth.logout();
+        configureAccountScope(null);
+        Settings.forgetConnection();
+        Settings._initialized = false;
+    });
+    globalThis.localStorage.removeItem = name => values.delete(name);
+    t.mock.method(app._scope, '_protect', async () => 'fixture-owner-reference');
+    t.mock.method(CryptoHelper, 'encrypt', async () => 'fixture-envelope');
+    t.mock.method(client, 'execute', async (_endpoint, { connection }) => ({
+        user_info: { auth: 1, username: connection.credentials.username, status: 'Active' },
+    }));
+    configureAccountScope(app._scope);
+    await auth.login('synthetic.invalid', '80', 'media-fixture', 'fixture');
+    const bridge = app._scope.bridge;
+    assert.equal(bridge.reader.getSnapshot().ready, true);
+    const language = bridge.reader.listSections().find(section => section.id === 'media').items[0];
+    assert.deepEqual(language.allowed, ['default', 'ar']);
+    assert.equal((await commit(bridge, 'account', { 'audio.language': 'ar' })).ok, true);
     assert.equal(addEventListener.mock.callCount(), 0);
 });

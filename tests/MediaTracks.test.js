@@ -103,7 +103,7 @@ test('delayed metadata retries a failed preference and selects explicit SDH with
     tracks.beforeLoad();
     callback();
     state = { options: [{ id: 'unknown', sdh: true }, { id: 'standard', language: 'ar' },
-        { id: 'sdh', language: 'ar', sdh: true }], selected: 'unknown' };
+        { id: 'sdh', language: 'ar', sdh: true }], selected: 'unknown', forcedKnown: true };
     callback();
     assert.equal(state.selected, 'unknown');
     callback();
@@ -193,4 +193,60 @@ test('automatic caption suppression keeps the active forced or potentially force
     delete captions.options[1].forced;
     tracks.setPreferences({ 'captions.mode': 'forced', 'captions.language': 'en' }, 'en');
     assert.equal(captions.selected, 'active');
+});
+
+test('preferred and different-language captions preserve an active forced track', () => {
+    const captions = { selected: 'forced', options: [
+        { id: 'ordinary', language: 'en', forced: false }, { id: 'forced', language: 'fr', forced: true },
+    ] };
+    const audio = { selected: 'french', options: [{ id: 'french', language: 'fr' }] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? captions : audio,
+        select(kind, id) { captions.selected = id; return true; },
+    });
+    for (const mode of ['preferred', 'different']) {
+        tracks.setPreferences({ 'captions.mode': mode, 'captions.language': 'en' }, 'en');
+        assert.equal(captions.selected, 'forced');
+    }
+});
+
+test('optional Off suppresses a classified ordinary track when only unrelated forced tracks are offered', () => {
+    const captions = { selected: 'ordinary', options: [
+        { id: 'off', role: 'off' }, { id: 'ordinary', language: 'en', forced: false },
+        { id: 'forced', language: 'fr', forced: true },
+    ] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? captions : null,
+        select(kind, id) { captions.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'off', 'captions.language': 'en' }, 'en');
+    assert.equal(captions.selected, 'off');
+});
+
+test('source behavior restores Off when the adapter initially omits its selection', () => {
+    const captions = { options: [
+        { id: 'off', role: 'off' }, { id: 'arabic', language: 'ar', forced: false },
+    ] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'captions' ? captions : null,
+        select(kind, id) { captions.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'captions.mode': 'preferred', 'captions.language': 'ui' }, 'ar');
+    assert.equal(captions.selected, 'arabic');
+    tracks.setPreferences({ 'captions.mode': 'source' }, 'ar');
+    assert.equal(captions.selected, 'off');
+});
+
+test('audio description follows the actual source-default track language before the Default shortcut or current audio', () => {
+    const audio = { selected: 'current', defaultId: 'english', options: [
+        { id: 'shortcut', role: 'default' }, { id: 'current', language: 'ar' },
+        { id: 'arabic-ad', language: 'ar', description: true }, { id: 'english', language: 'en' },
+        { id: 'english-ad', language: 'en', description: true },
+    ] };
+    const tracks = new MediaTracks({
+        verified: true, read: kind => kind === 'audio' ? audio : null,
+        select(kind, id) { audio.selected = id; return true; },
+    });
+    tracks.setPreferences({ 'audio.language': 'default', 'audio.description': true }, 'ar');
+    assert.equal(audio.selected, 'english-ad');
 });

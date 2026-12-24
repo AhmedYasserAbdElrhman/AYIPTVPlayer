@@ -553,8 +553,15 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
     if (verified) {
         const ids = ['audio.language', 'audio.description', 'captions.mode', 'captions.language', 'captions.sdh',
             ...(mediaTracks.managedCues === true ? captionStyleIds : [])];
-        for (const id of ids) {
-            if (mediaTracks.capabilities?.[id]) mediaCapabilities[id] = mediaTracks.capabilities[id];
+        for (const definition of createCatalog().definitions) {
+            if (!ids.includes(definition.id)) continue;
+            const supported = mediaTracks.capabilities?.[definition.id];
+            if (supported === true) {
+                mediaCapabilities[definition.id] = true;
+            } else if (Array.isArray(supported)) {
+                const allowed = definition.allowed.filter(value => value === definition.defaultValue || supported.includes(value));
+                if (allowed.length > 1) mediaCapabilities[definition.id] = allowed;
+            }
         }
     }
     const scope = enabled ? createRetainedAccountScope({
