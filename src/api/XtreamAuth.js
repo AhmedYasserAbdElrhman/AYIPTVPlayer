@@ -317,21 +317,47 @@ class XtreamAuth {
         } catch { return false; }
     }
 
+    _endScopedSession(scope, begin) {
+        const session = scope.capture();
+        if (!session) return { ok: false };
+        try {
+            if (hasUnretiredLegacyAccountData(scope.storage)) return { ok: false };
+        } catch { return { ok: false }; }
+        const started = begin(session);
+        if (!started.ok && scope.isCurrent(session)) return { ok: false };
+        // A durable intent rejects final saves, old requests and credential restoration.
+        Settings.forgetConnection();
+        this._retireSession();
+        return { ...scope.retention.recover(), retired: true, ownerId: session.ownerId, started: started.ok };
+    }
+
+    eraseLocal() {
+        const scope = accountScope();
+        if (!scope?.retention || !this.isAuthenticated()) return { ok: false };
+        ++this._request;
+        const result = this._endScopedSession(scope, session => scope.retention.beginErase(session));
+        const retired = result.retired === true;
+        return { ok: !!result.started && !scope.retention.hasPendingErase(result.ownerId), retired,
+            ...(retired && !result.started && { unverified: true }) };
+    }
+
+    hasPendingErase() {
+        return accountScope()?.retention?.hasPendingErase() === true;
+    }
+
+    retryLocalErase() {
+        const retention = accountScope()?.retention;
+        if (!retention) return false;
+        retention.recover();
+        return !retention.hasPendingErase();
+    }
+
     logout({ clearCredentials = false, expectedDeadlineMinute } = {}) {
         ++this._request;
         const scope = accountScope();
         if (clearCredentials && scope?.retention) {
-            const session = scope.capture();
-            if (!session) return false;
-            try {
-                if (hasUnretiredLegacyAccountData(scope.storage)) return false;
-            } catch { return false; }
-            const started = scope.retention.begin(session, expectedDeadlineMinute);
-            if (!started.ok && scope.isCurrent(session)) return false;
-            // Once the intent is durable, all old guards fail, even on credential-removal denial.
-            Settings.forgetConnection();
-            this._retireSession();
-            return started.ok && scope.retention.recover().ok;
+            const result = this._endScopedSession(scope, session => scope.retention.begin(session, expectedDeadlineMinute));
+            return !!result.started && result.ok;
         }
         if (!clearCredentials || scope) {
             if (clearCredentials && !Settings.reset()) return false;

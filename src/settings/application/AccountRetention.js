@@ -51,6 +51,24 @@ export function createAccountRetention({ clock, port }) {
         } catch { return unavailable; }
     }
 
+    function beginErase(session) {
+        try {
+            const records = port.read();
+            if (get(records, session) || records.some(record => record.state === 'signing-out')) return unavailable;
+            const { ownerId, styleId, sourceId, activationId, generation } = session;
+            port.write([...records, {
+                ownerId, styleId, sourceId, activationId, generation, logoutAt: null, deadline: null, state: 'erasing',
+            }]);
+            return done;
+        } catch { return unavailable; }
+    }
+
+    function hasPendingErase(ownerId) {
+        try {
+            return port.read().some(record => record.state === 'erasing' && (!ownerId || record.ownerId === ownerId));
+        } catch { return true; }
+    }
+
     function recover() {
         try {
             let records = port.read();
@@ -62,9 +80,20 @@ export function createAccountRetention({ clock, port }) {
                     port.write(records);
                 }
             }
+            for (const record of records.filter(item => item.state === 'erasing')) {
+                if (!port.removeCredentials(record)) return unavailable;
+                if (!port.purge(record)) {
+                    pendingPurge = true;
+                    continue;
+                }
+                const cleared = writeExpiry(records, records.filter(item => item.ownerId !== record.ownerId));
+                if (cleared) records = cleared;
+                else pendingPurge = true;
+            }
             const time = clock();
-            if (retentionDeadline(time) === null) return unavailable;
-            for (const record of records) {
+            const retained = records.filter(item => item.state !== 'erasing');
+            if (retentionDeadline(time) === null) return pendingPurge ? { ...unavailable, pendingPurge } : unavailable;
+            for (const record of retained) {
                 if (time < record.deadline) {
                     if (record.state === 'deleting' || observedExpiry.has(record.activationId)) pendingPurge = true;
                     continue;
@@ -167,5 +196,5 @@ export function createAccountRetention({ clock, port }) {
         } catch { return null; }
     }
 
-    return Object.freeze({ begin, recover, admit, canRestore, isEligible, donors, nextDeadline });
+    return Object.freeze({ begin, beginErase, hasPendingErase, recover, admit, canRestore, isEligible, donors, nextDeadline });
 }

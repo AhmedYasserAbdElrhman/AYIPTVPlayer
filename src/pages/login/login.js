@@ -1,6 +1,7 @@
 import { translate } from '../../i18n/translate.js';
 import { accountScope } from '../../services/AccountScope.js';
 import Settings from '../../config/settings.js';
+import { privacyText } from '../settings/PrivacyText.js';
 import XtreamAuth from '../../api/XtreamAuth.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { validateLogin } from './LoginValidator.js';
@@ -50,10 +51,11 @@ class LoginPage {
 
         this._cacheDom();
         this._bindEvents();
-        if (!XtreamAuth.prepareAccountAccess()) {
-            this.showCleanupPending();
-        } else this._loadSavedCredentials();
-        this._setFocus(0);
+        const ready = XtreamAuth.prepareAccountAccess();
+        if (XtreamAuth.hasPendingErase()) this.showErasePending();
+        else if (!ready) this.showCleanupPending();
+        else this._loadSavedCredentials();
+        this._setFocus(this._eraseRetry ? 5 : 0);
     }
 
     destroy() {
@@ -299,6 +301,11 @@ class LoginPage {
 
     async _handleLogin() {
         if (this._isLoading) return;
+        if (this._eraseRetry) {
+            if (XtreamAuth.retryLocalErase()) this.showEraseComplete();
+            else this.showErasePending();
+            return;
+        }
         if (!this._validate()) return;
 
         const host = this._els.host.value.trim();
@@ -343,6 +350,30 @@ class LoginPage {
     _setLoading(loading) {
         this._isLoading = loading;
         this._els.button.classList.toggle('login-btn--loading', loading);
+    }
+
+    showErasePending() {
+        if (!this._els.status) return;
+        this._eraseRetry = true;
+        const language = document.documentElement.lang || 'en';
+        this._els.button.querySelector('.login-btn__text').textContent = privacyText('account.eraseLocal.retry', language);
+        this._showStatus(privacyText('account.eraseLocal.pending', language), 'error');
+        this._setFocus(5);
+    }
+
+    showEraseUnverified() {
+        if (this._els.status) {
+            const language = document.documentElement.lang || 'en';
+            this._showStatus(privacyText('account.eraseLocal.unverified', language), 'error');
+        }
+    }
+
+    showEraseComplete() {
+        if (!this._els.status) return;
+        this._eraseRetry = false;
+        this._els.button.querySelector('.login-btn__text').textContent = translate('connect');
+        this._showStatus(privacyText('account.eraseLocal.done', document.documentElement.lang || 'en'), 'success');
+        this._setFocus(0);
     }
 
     showCleanupPending() {

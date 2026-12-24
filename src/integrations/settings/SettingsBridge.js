@@ -11,7 +11,7 @@ export function createSettingsBridge({
 }) {
     const repository = createPreferencesStorage(storage, catalog);
     const supports = createCapabilities(retention
-        ? { ...capabilities, [HIDE_APPEARANCE_OFFER]: true } : capabilities);
+        ? { ...capabilities, [HIDE_APPEARANCE_OFFER]: true, 'privacy.record': true, 'privacy.hideRecent': true } : capabilities);
     const core = createSettings({
         session, isCurrent, catalog, apply,
         supports, repository,

@@ -68,7 +68,11 @@ function defaults() {
     ].map(definition => ({ ...definition, section: 'media' }));
     const offer = { ...choice(HIDE_APPEARANCE_OFFER, 'account', 1, false, [false, true], 'appearance-library'),
         reset: 'preserve' };
-    return [...appearance, ...locale, ...player, ...live, ...media, offer];
+    const privacy = [
+        choice('privacy.record', 'account', 1, 'history-progress', ['history-progress', 'progress-only', 'save-neither'], 'viewing-privacy'),
+        choice('privacy.hideRecent', 'account', 2, false, [false, true], 'screen-privacy'),
+    ];
+    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, offer];
 }
 
 function scalar(value) {

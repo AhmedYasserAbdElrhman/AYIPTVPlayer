@@ -54,6 +54,7 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'captions.mode': 'source', 'captions.language': 'ui', 'captions.sdh': false,
         'captions.size': 100, 'captions.color': 'white',
         'captions.background': 'translucent', 'captions.position': 'bottom',
+        'privacy.record': 'history-progress', 'privacy.hideRecent': false,
         'account.hideAppearanceOffer': false,
     });
     for (const part of [core, view, view.saved, view.temporary, view.effective, view.revisions,

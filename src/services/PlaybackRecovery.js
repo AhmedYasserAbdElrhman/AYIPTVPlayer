@@ -1,3 +1,4 @@
+import { viewingPrivacy } from './ViewingPrivacy.js';
 import { validSleepCheckpoint } from './SleepTimer.js';
 import Settings from '../config/settings.js';
 import { accountScope } from './AccountScope.js';
@@ -63,6 +64,7 @@ export function discardSleepRecovery(page) {
 
 export function savePlayback(page, { fromDetails, listPage, listState } = {}) {
     if (accountScope() && page?.isAccountCurrent?.() !== true) return false;
+    if (!viewingPrivacy().history || page?.isRecoveryAllowed?.() === false) return false;
     clearPlayback();
     try { return stagePlayback(page, fromDetails, listPage, listState); }
     catch { return false; }
@@ -147,6 +149,7 @@ export function takePlayback() {
         storage.removeItem(key);
         if (storage.getItem(key) != null) return null;
         armedMarkers.delete(session);
+        if (!viewingPrivacy().history || viewingPrivacy().hideRecent) return null;
         const state = JSON.parse(value);
         if (session && Object.keys(session).some(field => session[field] !== state.binding?.[field])) return null;
         const age = Date.now() - state.savedAt;

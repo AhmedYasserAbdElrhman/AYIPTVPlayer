@@ -31,6 +31,8 @@ import { appearanceCapabilities, createAppearanceAdapter } from './integrations/
 import { createRetentionMaintenance } from './integrations/settings/DataActions.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
+import { createScopedViewingActions } from './services/ScopedViewingData.js';
+import { viewingPrivacy } from './services/ViewingPrivacy.js';
 import { savePlayback, clearPlayback, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
@@ -226,6 +228,11 @@ export class App {
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
             account: bridge?.account, library: bridge?.appearanceLibrary,
+            viewingActions: createScopedViewingActions(scope, kind => {
+                if (kind === 'favourites') FavouritesService.refresh();
+                if (kind === 'progress') PlaybackProgressService.invalidate();
+            }),
+            eraseLocal: () => this._currentPage === page && this._eraseLocal(),
             readSummary: scope && bridge ? XtreamAuth.captureAccountSummary() : null,
             reviewSignOut: language => signOutReview(scope, language),
             signOut: minute => this._currentPage === page && this._signOut(minute),
@@ -289,6 +296,19 @@ export class App {
         });
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo, recovery);
+    }
+
+    async _eraseLocal() {
+        const result = XtreamAuth.eraseLocal();
+        if (!result.retired) return result;
+        this._retentionMaintenance?.run();
+        this._applyAppearance();
+        history.replaceState({ page: PAGES.LOGIN }, '');
+        await this._showLogin(true);
+        if (XtreamAuth.hasPendingErase()) this._currentPage?.showErasePending?.();
+        else if (result.unverified) this._currentPage?.showEraseUnverified?.();
+        else this._currentPage?.showEraseComplete?.();
+        return result;
     }
 
     async _signOut(expectedDeadlineMinute) {
@@ -456,7 +476,7 @@ export class App {
     }
 
     _openHistoryItem(itemId) {
-        const entry = WatchHistoryService.getById(itemId);
+        const entry = viewingPrivacy().hideRecent ? null : WatchHistoryService.getById(itemId);
         const scopedLive = accountScope()?.bridge?.reader;
         if (entry) {
             if (scopedLive && entry.contentType === 'live') {

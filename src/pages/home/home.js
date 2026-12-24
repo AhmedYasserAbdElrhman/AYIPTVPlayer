@@ -2,6 +2,7 @@ import { countLabel, daysLeft, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
 import { accountText, signOutPickerOptions, signOutReview } from '../settings/AccountText.js';
+import { viewingPrivacy } from '../../services/ViewingPrivacy.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -144,7 +145,7 @@ class HomePage {
     _buildFocusGrid() {
         this._rows = [
             [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
-            [this._els.tabRecent, this._els.tabFavourites],
+            viewingPrivacy().hideRecent ? [this._els.tabFavourites] : [this._els.tabRecent, this._els.tabFavourites],
             [], // Row 2: content cards (recent or favourites)
             [], // Row 3: new episodes (hidden when empty)
             [this._els.btnSettings, this._els.btnLogout],
@@ -160,7 +161,7 @@ class HomePage {
         if (this._focusRow !== 2) return;
         const cards = this._rows[2];
         if (!cards.length) {
-            this._setFocus(1, this._showFavourites ? 1 : 0);
+            this._setFocus(1, this._rows[1].indexOf(this._showFavourites ? this._els.tabFavourites : this._els.tabRecent));
             return;
         }
         const id = this._prevFocused?.dataset.itemId;
@@ -372,11 +373,15 @@ class HomePage {
     // ─── Tab Toggle ────────────────────────────────────────────
 
     _selectTab(showFavourites) {
-        this._setFocus(1, showFavourites ? 1 : 0);
+        const tab = showFavourites ? this._els.tabFavourites : this._els.tabRecent;
+        const index = this._rows[1].indexOf(tab);
+        if (index < 0) return;
+        this._setFocus(1, index);
         this._switchTab(showFavourites);
     }
 
     _switchTab(showFavourites) {
+        if (!showFavourites && viewingPrivacy().hideRecent) return;
         if (this._showFavourites === showFavourites) return;
         this._showFavourites = showFavourites;
 
@@ -428,7 +433,7 @@ class HomePage {
     restoreSettingsReturn({ showFavourites, position }) {
         this._switchTab(showFavourites);
         const cards = this._rows[2];
-        if (position && cards.length) {
+        if (showFavourites === this._showFavourites && position && cards.length) {
             const match = cards.findIndex(card => card.dataset.itemId === position.id);
             const col = match < 0 ? Math.min(position.col, cards.length - 1) : match;
             this._contentPositions[Number(showFavourites)] = { id: cards[col].dataset.itemId, col };
@@ -524,8 +529,12 @@ class HomePage {
 
     _loadRecentItems() {
         if (!this._accountCurrent()) return;
-        // Load real watch history from service
-        const entries = WatchHistoryService.getRecent(10);
+        const hidden = viewingPrivacy().hideRecent;
+        if (hidden) {
+            this._els.tabRecent.hidden = true;
+            this._switchTab(true);
+        }
+        const entries = hidden ? [] : WatchHistoryService.getRecent(10);
         this._recentItems = entries.map(entry => {
             const progress = PlaybackProgressService.get(entry.getProgressKey());
             return entry.toRecentCard(progress);
@@ -609,7 +618,7 @@ class HomePage {
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
 
-        const raw = EpisodeNotificationsService.getNewEpisodes();
+        const raw = viewingPrivacy().hideRecent ? [] : EpisodeNotificationsService.getNewEpisodes();
         const results = raw.filter(r => !this._hasCaughtUp(r));
 
         const same = results.length === this._newEpisodeItems.length &&
@@ -654,7 +663,7 @@ class HomePage {
         if (this._focusRow === 3) {
             if (this._newEpisodeCards.length === 0) {
                 if (this._rows[2].length) this._setFocus(2, Math.min(this._focusCol, this._rows[2].length - 1));
-                else this._setFocus(1, this._showFavourites ? 1 : 0);
+                else this._setFocus(1, this._rows[1].indexOf(this._showFavourites ? this._els.tabFavourites : this._els.tabRecent));
             } else {
                 this._setFocus(3, Math.min(this._focusCol, this._newEpisodeCards.length - 1));
             }
@@ -757,7 +766,7 @@ class HomePage {
     }
 
     _openRecentItem(itemId) {
-        if (!this._accountCurrent() || !itemId) return;
+        if (!this._accountCurrent() || !itemId || (viewingPrivacy().hideRecent && !FavouritesService.has(itemId))) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_OPEN_ITEM, {
                 detail: { itemId },

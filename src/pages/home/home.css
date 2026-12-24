@@ -313,6 +313,10 @@
     transition: border-color 80ms ease, color 80ms ease, background-color 80ms ease;
 }
 
+.home-row__tab[hidden] {
+    display: none;
+}
+
 .home-row__tab svg {
     width: 22px;
     height: 22px;

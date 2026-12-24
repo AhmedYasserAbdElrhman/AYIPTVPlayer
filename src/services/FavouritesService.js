@@ -48,6 +48,7 @@ class FavouritesService {
     }
 
     getAll() { return this._load(); }
+    refresh() { this.invalidate(); this._dispatch(); }
     clear() { if (this._save([])) this._dispatch(); }
 
     _load(forWrite = false) {

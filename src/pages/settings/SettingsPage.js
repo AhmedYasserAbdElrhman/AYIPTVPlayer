@@ -1,5 +1,7 @@
 import { translate as localeText } from '../../i18n/translate.js';
 import { formatters } from '../../i18n/formatters.js';
+import PrivacyControls from './PrivacyControls.js';
+import { privacyText } from './PrivacyText.js';
 import AccountControls from './AccountControls.js';
 import { accountText } from './AccountText.js';
 import { PAGES } from '../../config/AppConstants.js';
@@ -169,7 +171,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -181,7 +183,7 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, readSummary, reviewSignOut, signOut }) {
+        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal }) {
         this.reader = reader;
         this.writer = writer;
         this.applyAppearance = applyAppearance;
@@ -190,6 +192,7 @@ export default class SettingsPage {
         this.rowMemory = new Map();
         this.keydown = event => this._onKey(event);
         this.t = (key, fallback = key) => this.translate(key, this.language || 'en') ?? fallback;
+        if (viewingActions) this.privacyControls = new PrivacyControls(this, viewingActions, eraseLocal);
         if (reviewSignOut) this.accountControls = new AccountControls(this, { account, library, readSummary, reviewSignOut, signOut });
     }
 
@@ -276,7 +279,7 @@ export default class SettingsPage {
     }
 
     _accountItems(section) {
-        return this.accountControls?.items(section) ?? [];
+        return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? [])];
     }
 
     _renderRows() {
@@ -354,7 +357,7 @@ export default class SettingsPage {
             return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
         }
         if (item.section === 'player' && typeof value === 'number') return this._seconds(value);
-        if (item.id === 'live.wrap' || item.section === 'media' && typeof value === 'boolean') {
+        if (item.id === 'live.wrap' || ['media', 'privacy'].includes(item.section) && typeof value === 'boolean') {
             return this.t('settings.' + item.id + '.value.' + value);
         }
         return typeof value === 'boolean' ? this.t(value ? 'on' : 'off') :
@@ -469,12 +472,12 @@ export default class SettingsPage {
             preview: cueSample ? value => {
                 captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
                 return { ok: true };
-            } : item.effectiveAt === 'now' && item.section !== 'locale' && item.section !== 'media' ? value => {
+            } : item.effectiveAt === 'now' && item.section !== 'locale' && item.section !== 'media' && item.section !== 'privacy' ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
             } : undefined,
-            cancelPreview: item.section === 'locale' || item.section === 'media' ? undefined : () => {
+            cancelPreview: ['locale', 'media', 'privacy'].includes(item.section) ? undefined : () => {
                 this.writer.cancelPreview();
                 this.applyAppearance?.();
             },

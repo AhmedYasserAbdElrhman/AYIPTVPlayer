@@ -6,6 +6,7 @@ import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import Settings from '../../config/settings.js';
 import { validSleepCheckpoint } from '../../services/SleepTimer.js';
 import { capturePlaybackReference, matchesPlaybackReference, resolvePlaybackReference } from '../../services/PlaybackReference.js';
+import { captureViewingWrite, viewingPrivacy } from '../../services/ViewingPrivacy.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -158,6 +159,8 @@ class LiveTVPage {
     isAccountCurrent() { return !this._destroyed && this._accountCurrent(); }
 
     getSleepCheckpoint() { return this._returnTune?.sleep ?? this._restoreSleep ?? this._player.getSleepCheckpoint(); }
+
+    isRecoveryAllowed() { return this._historyCurrent?.() !== false; }
 
     getRecoveryReference() { return this._returnTune?.reference ?? this._recoveryReference; }
 
@@ -480,7 +483,7 @@ class LiveTVPage {
         }
 
         // Build last-watched list from watch history
-        const liveHistory = WatchHistoryService.getRecent(50)
+        const liveHistory = viewingPrivacy().hideRecent ? [] : WatchHistoryService.getRecent(50)
             .filter(e => e.contentType === 'live');
         this._lastWatchedList = [];
         for (const entry of liveHistory) {
@@ -770,6 +773,7 @@ class LiveTVPage {
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
         const previous = this._tuneRequest?.previous ?? { decision: this._outputDecision, candidate: this._autoCandidate };
+        const historyCurrent = captureViewingWrite('history', 'live:' + stream.stream_id);
         const request = this._tuneRequest = { previous };
         const current = () => this._tuneRequest === request && this.isAccountCurrent() &&
             this._liveSession() === session && !globalThis.document?.hidden;
@@ -785,7 +789,7 @@ class LiveTVPage {
             }
             this._returnTune = null;
         }
-        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint, options.acceptedChannelOutput);
+        if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint, options.acceptedChannelOutput, historyCurrent);
         if (options.acceptedChannelOutput !== undefined) this._stop();
         this._setOutputInfo(result, result.retryable && autoOnce ? previous.candidate : null);
         if (this._isFS) this._goBack();
@@ -799,7 +803,8 @@ class LiveTVPage {
         this._setOutputInfo(pending.previous.decision, pending.previous.candidate);
     }
 
-    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, acceptedChannelOutput) {
+    _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, acceptedChannelOutput,
+        historyCurrent = captureViewingWrite('history', 'live:' + stream.stream_id)) {
         if (!this.isAccountCurrent() || !this._player.checkSleep()) return false;
         if (sleepCheckpoint && !validSleepCheckpoint(sleepCheckpoint, Date.now(), true)) {
             this._player.stopExpiredRecovery(fullscreen);
@@ -876,7 +881,8 @@ class LiveTVPage {
         });
         const scope = accountScope();
         this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
-        if (record) WatchHistoryService.add(entry, this._accountCurrent);
+        if (record || !this._historyCurrent) this._historyCurrent = historyCurrent;
+        if (record && historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
         return true;
     }
 

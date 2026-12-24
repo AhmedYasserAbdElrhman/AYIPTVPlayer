@@ -8,6 +8,7 @@
  * to prevent losing "Continue" state for partially watched content.
  */
 
+import { viewingPrivacy } from './ViewingPrivacy.js';
 import Settings from '../config/settings.js';
 import { accountScope } from './AccountScope.js';
 import { readScopedHistoryEntry, scopedHistoryEntry } from './AccountMigration.js';
@@ -32,7 +33,7 @@ class WatchHistoryService {
      * Existing entries are moved to the top with updated timestamp.
      */
     add(entry, current = () => true) {
-        if (!current()) return false;
+        if (!current() || !viewingPrivacy().history) return false;
         const scope = accountScope();
         if (scope) {
             const converted = scopedHistoryEntry(entry, scope.capture(), Settings);

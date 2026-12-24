@@ -577,3 +577,50 @@ test('manual retry completes the verified legacy upgrade in the same process and
     await f.login('provider-b.invalid');
     assert.equal(f.style(), false);
 });
+
+test('immediate scoped erasure survives a denied purge and removes the original while preserving a committed copy', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const a = f.scope().capture();
+    assert.equal((await f.setStyle()).ok, true);
+    assert.equal(f.progress.saveImmediate('movie:7', 40, 100), true);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+
+    await f.login('provider-b.invalid');
+    const b = f.scope().capture();
+    const library = f.scope().bridge.appearanceLibrary;
+    assert.equal(library.preview(library.list()[0].id).ok, true);
+    assert.equal((await library.copy()).ok, true);
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+
+    await f.login('provider-a.invalid');
+    const pending = f.captureAccountGuard();
+    const dataKey = 'iptv_account_data.' + a.ownerId;
+    const aStyle = 'iptv_appearance.' + a.styleId;
+    const bStyle = 'iptv_appearance.' + b.styleId;
+    const copied = f.map.get(bStyle);
+    const remove = f.storage.removeItem;
+    f.storage.removeItem = key => {
+        if (key === dataKey) throw new Error('Synthetic storage denial');
+        remove(key);
+    };
+    assert.deepEqual(f.auth.eraseLocal(), { ok: false, retired: true });
+    assert.equal(f.auth.hasPendingErase(), true);
+    assert.equal(pending(), false);
+    assert.equal(f.map.has('iptv_settings'), false);
+    assert.equal(f.map.has(dataKey), true);
+    assert.equal(f.map.get(bStyle), copied);
+    assert.equal(f.scope().retention.donors(b).some(item => item.ownerId === a.ownerId), false);
+
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.auth.hasPendingErase(), true);
+    f.storage.removeItem = remove;
+    assert.equal(f.auth.retryLocalErase(), true);
+    assert.equal(f.map.has(dataKey), false);
+    assert.equal(f.map.has(aStyle), false);
+    assert.equal(f.map.get(bStyle), copied);
+    await f.login('provider-a.invalid');
+    assert.notEqual(f.scope().capture().ownerId, a.ownerId);
+    assert.equal(f.progress.get('movie:7'), null);
+});

@@ -3,6 +3,7 @@ import { Endpoint } from '../api/router.js';
 import XtreamAuth from '../api/XtreamAuth.js';
 import EpisodeNotificationsService from '../services/EpisodeNotificationsService.js';
 import WatchHistoryService from '../services/WatchHistoryService.js';
+import { captureViewingWrite, viewingPrivacy } from '../services/ViewingPrivacy.js';
 import PlaybackProgressService from '../services/PlaybackProgressService.js';
 
 const CHECK_CONCURRENCY = 3;
@@ -12,10 +13,11 @@ const CHECK_CONCURRENCY = 3;
  * History first; progress fallback for trimmed history.
  */
 function _watchedEpisodeId(seriesId) {
-    const history = WatchHistoryService.getById('series:' + seriesId);
+    const policy = viewingPrivacy();
+    const history = policy.history && WatchHistoryService.getById('series:' + seriesId);
     if (history?.contentId) return String(history.contentId);
 
-    const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
+    const latest = policy.progress && PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
     if (latest?.key) {
         const contentId = latest.key.split(':')[3];
         if (contentId) return String(contentId);
@@ -72,7 +74,15 @@ function _findNextNew(subscription, flatEpisodes, rawEpisodes, watchedId) {
 class EpisodeCheckTask {
     static async run() {
         if (!EpisodeNotificationsService.isEnabled() || !XtreamAuth.isAuthenticated()) return;
-        const current = XtreamAuth.captureSessionGuard();
+        const accountCurrent = XtreamAuth.captureSessionGuard();
+        const historyCurrent = captureViewingWrite('history');
+        const progressCurrent = captureViewingWrite('progress');
+        const policy = viewingPrivacy();
+        const current = () => {
+            if (!accountCurrent() || !historyCurrent() || !progressCurrent()) return false;
+            const now = viewingPrivacy();
+            return now.history === policy.history && now.progress === policy.progress;
+        };
         const subscriptions = EpisodeNotificationsService.getSubscriptions();
         if (!subscriptions.length) return;
 

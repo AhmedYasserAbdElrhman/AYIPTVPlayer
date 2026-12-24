@@ -1,3 +1,4 @@
+import { viewingPrivacy } from './ViewingPrivacy.js';
 import { accountScope } from './AccountScope.js';
 import { readCollection, writeCollection } from './ScopedAccountData.js';
 
@@ -35,7 +36,7 @@ class PlaybackProgressService {
      * @param {number} duration — seconds
      */
     save(entryId, currentTime, duration, current = () => true) {
-        if (!current()) return false;
+        if (!current() || !viewingPrivacy().progress) return false;
         this._syncThrottle();
         const now = Date.now();
         if (this._lastSaveTime[entryId] && (now - this._lastSaveTime[entryId]) < MIN_SAVE_INTERVAL) {
@@ -77,8 +78,11 @@ class PlaybackProgressService {
         if (!data) return null;
 
         if (Date.now() - data.updatedAt > STALE_MS) {
-            delete progress[entryId];
-            this._save(progress);
+            // Scoped reads never rewrite a collection as a side effect of rendering.
+            if (!accountScope()) {
+                delete progress[entryId];
+                this._save(progress);
+            }
             return null;
         }
 
@@ -99,7 +103,7 @@ class PlaybackProgressService {
      * Force-saves without throttle (used on player exit).
      */
     saveImmediate(entryId, currentTime, duration, current = () => true) {
-        if (!current()) return false;
+        if (!current() || !viewingPrivacy().progress) return false;
         this._syncThrottle();
         this._lastSaveTime[entryId] = 0;
         return this.save(entryId, currentTime, duration, current);
@@ -108,17 +112,19 @@ class PlaybackProgressService {
     /**
      * Returns the most recently updated progress entry
      * whose key starts with the given prefix (e.g. "episode:{seriesId}:").
-     * No stale filter — used as fallback for reconstructing resume state.
+     * Ignores expired entries in the scoped account store.
      * Returns { key, ...data } or null if none found.
      */
     getLatestByPrefix(prefix) {
         const progress = this._load();
         let best = null;
         let bestKey = null;
+        const staleBefore = accountScope() ? Date.now() - STALE_MS : -Infinity;
 
         for (const key of Object.keys(progress)) {
             if (!key.startsWith(prefix)) continue;
             const data = progress[key];
+            if (data.updatedAt < staleBefore) continue;
             if (!best || data.updatedAt > best.updatedAt) {
                 best = data;
                 bestKey = key;

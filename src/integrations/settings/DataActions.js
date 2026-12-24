@@ -16,8 +16,9 @@ function validRecords(records) {
         if (![ownerId, styleId, sourceId, activationId].every(isOpaque)
             || owners.has(ownerId) || styles.has(styleId) || sources.has(sourceId)
             || !Number.isSafeInteger(generation) || generation < 1
-            || retentionDeadline(logoutAt) === null || deadline !== retentionDeadline(logoutAt)
-            || !['signing-out', 'retained', 'deleting'].includes(state)) return false;
+            || !['signing-out', 'retained', 'deleting', 'erasing'].includes(state)) return false;
+        if (state === 'erasing' ? logoutAt !== null || deadline !== null
+            : retentionDeadline(logoutAt) === null || deadline !== retentionDeadline(logoutAt)) return false;
         owners.add(ownerId);
         styles.add(styleId);
         sources.add(sourceId);
@@ -83,7 +84,8 @@ export function createDataActions({ storage, removeCredentials }) {
                         (key === keys[3] && data.styleId !== record.styleId)) return false;
                 }
             }
-            if (!removeCredentials(record, { expired: true }) || !keys.every(remove)) return false;
+            if (record.state !== 'erasing' && !removeCredentials(record, { expired: true })) return false;
+            if (!keys.every(remove)) return false;
             if (storage.getItem(ACCOUNT_DIRECTORY) !== raw) return false;
             persist(ACCOUNT_DIRECTORY, JSON.stringify({
                 version: 1, owners: directory.owners.filter(row => row !== rows[0]),

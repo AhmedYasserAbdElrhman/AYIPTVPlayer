@@ -1,6 +1,7 @@
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
+import { viewingPrivacy } from '../../services/ViewingPrivacy.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 /**
  * MediaDetailsPage — shared detail page for Movies & Series.
@@ -282,7 +283,7 @@ class MediaDetailsPage {
         const episodes = data?.episodes || {};
         this._seasonKeys = Object.keys(episodes).sort((a, b) => Number(a) - Number(b));
         const seriesId = String(this._item.series_id || this._item.id);
-        const watched = this._resolveWatchPosition(seriesId, episodes);
+        const watched = viewingPrivacy().hideRecent ? null : this._resolveWatchPosition(seriesId, episodes);
         this._watchPosition = watched && episodes[watched.season]?.[watched.episodeIdx] ? watched : null;
 
         // Back from the player should return to the episode selected, even if the
@@ -535,7 +536,7 @@ class MediaDetailsPage {
 
     _renderResetBtn() {
         const historyId = this._getHistoryId();
-        if (!historyId) return;
+        if (!historyId || viewingPrivacy().hideRecent) return;
         if (!WatchHistoryService.getById(historyId)) return;
         const btn = document.createElement('button');
         btn.id = 'details-reset';
@@ -600,7 +601,7 @@ class MediaDetailsPage {
         if (this._type !== 'series') return;
         const seriesId = String(this._item.series_id || this._item.id);
         const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        this._canSubscribe = subscribed || !!this._watchPosition;
+        this._canSubscribe = subscribed || !!this._watchPosition || !!accountScope()?.retention;
 
         const btn = document.createElement('button');
         btn.id = 'details-notify';

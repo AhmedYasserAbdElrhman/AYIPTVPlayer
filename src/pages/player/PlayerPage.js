@@ -3,6 +3,7 @@ import { translate as t } from '../../i18n/translate.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import Settings from '../../config/settings.js';
+import { captureViewingWrite, viewingPrivacy } from '../../services/ViewingPrivacy.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
 import LiveService from '../../api/LiveService.js';
@@ -289,6 +290,8 @@ class PlayerPage {
         this._clearLiveStatus();
     }
 
+    isRecoveryAllowed() { return this._historyCurrent?.() !== false && this._progressCurrent?.() !== false; }
+
     getRecoveryState() {
         const pending = this._suspendedLiveTune?.info;
         if (pending?.liveReference && this.isAccountCurrent()) {
@@ -314,15 +317,17 @@ class PlayerPage {
 
     // ─── Watch History ────────────────────────────────────────
 
-    _recordHistory(streamInfo) {
+    _recordHistory(streamInfo, historyCurrent) {
         if (!this._accountCurrent() || !streamInfo?.contentId) return;
 
         const entry = WatchHistoryEntry.fromPlayRequest(streamInfo);
         const scope = accountScope();
         this._recoveryReference = scope && capturePlaybackReference(entry, scope.capture(), Settings);
-        WatchHistoryService.add(entry, this._accountCurrent);
+        this._historyCurrent = historyCurrent ?? captureViewingWrite('history', entry.id);
         this._historyEntry = entry;
         this._progressKey = entry.getProgressKey();
+        this._progressCurrent = captureViewingWrite('progress', this._progressKey);
+        if (this._historyCurrent()) WatchHistoryService.add(entry, this._accountCurrent);
     }
 
     // ─── Resume Alert ─────────────────────────────────────────
@@ -335,6 +340,8 @@ class PlayerPage {
             return;
         }
         const session = this._liveSession();
+        const historyCurrent = info.historyCurrent ?? captureViewingWrite('history', 'live:' + info.contentId);
+        info = { ...info, historyCurrent };
         const request = this._pendingLiveTune = { info, autoOnce, record, acceptedChannelOutput };
         if (!record) {
             this._player.cancelPendingRetry();
@@ -451,7 +458,7 @@ class PlayerPage {
         }
         this._cancelResume();
         this._activatePending?.();
-        if (record) this._recordHistory(info);
+        if (record) this._recordHistory(info, info.historyCurrent);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
         this._player.load({
             url: info.url,
@@ -491,7 +498,7 @@ class PlayerPage {
     }
 
     _prepareResume() {
-        if (!this._progressKey || document.hidden) return;
+        if (!this._progressKey || document.hidden || viewingPrivacy().hideRecent) return;
         const snapshot = this._reader.getSnapshot();
         if (!snapshot?.ready) return;
         const policy = playbackPolicy(snapshot.effective);
@@ -499,7 +506,8 @@ class PlayerPage {
         const progress = PlaybackProgressService.get(this._progressKey);
         if (resumePosition(progress) === null) return;
         const attempt = this._resumeAttempt = {};
-        const current = () => this.isAccountCurrent() && this._resumeAttempt === attempt && !document.hidden;
+        const current = () => this.isAccountCurrent() && this._progressCurrent?.() !== false &&
+            this._resumeAttempt === attempt && !document.hidden && !viewingPrivacy().hideRecent;
         this._releaseSeekReady = this._player.onSeekReady(async (duration, ranges) => {
             if (!current()) return;
             const position = resumePosition(progress, duration, ranges);
@@ -561,7 +569,7 @@ class PlayerPage {
     }
 
     _saveCurrentProgress(immediate = false) {
-        if (!this._accountCurrent() || !this._progressKey) return;
+        if (!this._accountCurrent() || !this._progressKey || this._progressCurrent?.() === false) return;
         if (this._progressKey.startsWith('live:')) return;
 
         const currentTime = this._player.getCurrentTime();
