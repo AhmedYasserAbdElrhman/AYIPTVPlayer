@@ -108,6 +108,7 @@ class MediaDetailsPage {
             this._posterImage = null;
         }
         document.removeEventListener('keydown', this._keyHandler);
+        if (this._notifyChanged) document.removeEventListener(EVENTS.EPISODES_NEW, this._notifyChanged);
         if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
         this._el.actions?.removeEventListener('click', this._onActionClick);
         this._el.seasons?.removeEventListener('click', this._onSeasonClick);
@@ -200,6 +201,8 @@ class MediaDetailsPage {
             if (span) span.textContent = isFav ? t('favourited') : t('favourite');
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
+        this._notifyChanged = () => this._updateNotifyButton();
+        document.addEventListener(EVENTS.EPISODES_NEW, this._notifyChanged);
     }
 
     /* ═══════════════ DATA LOADING ═══════════════ */
@@ -606,23 +609,30 @@ class MediaDetailsPage {
 
     _renderNotifyBtn() {
         if (this._type !== 'series') return;
-        const seriesId = String(this._item.series_id || this._item.id);
-        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        this._canSubscribe = subscribed || !!this._watchPosition || !!accountScope()?.retention;
-
         const btn = document.createElement('button');
         btn.id = 'details-notify';
-        let cls = 'details-notify';
-        if (subscribed) cls += ' details-notify--active';
-        if (!this._canSubscribe) cls += ' details-notify--disabled';
-        btn.className = cls;
-        btn.innerHTML = BELL_SVG + '<span>' + (subscribed ? t('following') : t('notifyMe')) + '</span>';
-        if (!this._canSubscribe) {
-            btn.title = t('watchToSubscribe');
-            btn.disabled = true;
-        }
+        btn.className = 'details-notify';
+        btn.innerHTML = BELL_SVG + '<span></span>';
         this._el.actions.appendChild(btn);
         this._notifyBtn = btn;
+        this._updateNotifyButton();
+    }
+
+    _updateNotifyButton() {
+        const btn = this._notifyBtn;
+        if (!btn || !this._accountCurrent()) return;
+        const seriesId = String(this._item.series_id || this._item.id);
+        const enabled = EpisodeNotificationsService.isEnabled();
+        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
+        this._canSubscribe = subscribed || enabled && (!!this._watchPosition || !!accountScope()?.retention);
+        btn.className = 'details-notify' + (subscribed ? ' details-notify--active' : '') +
+            (this._canSubscribe ? '' : ' details-notify--disabled');
+        btn.disabled = !this._canSubscribe;
+        btn.setAttribute?.('aria-pressed', String(subscribed));
+        btn.title = enabled ? this._canSubscribe ? '' : t('watchToSubscribe') : t('episodeChecksDisabled');
+        const span = btn.querySelector('span');
+        if (span) span.textContent = t(enabled ? subscribed ? 'following' : 'notifyMe' :
+            subscribed ? 'followingChecksDisabled' : 'episodeChecksDisabled');
     }
 
     _toggleNotify() {
@@ -632,7 +642,7 @@ class MediaDetailsPage {
 
         if (EpisodeNotificationsService.isSubscribed(seriesId)) {
             EpisodeNotificationsService.unsubscribe(seriesId);
-        } else {
+        } else if (EpisodeNotificationsService.isEnabled()) {
             // Baseline = episodes up to and including the last-watched one.
             // Anything after that position (existing or future) counts as "new".
             const episodes = this._info?.episodes || {};
@@ -658,10 +668,7 @@ class MediaDetailsPage {
             }, baselineIds);
         }
 
-        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        this._notifyBtn.classList.toggle('details-notify--active', subscribed);
-        const span = this._notifyBtn.querySelector('span');
-        if (span) span.textContent = subscribed ? t('following') : t('notifyMe');
+        this._updateNotifyButton();
     }
 
     /* ═══════════════ SHARED RENDERING ═══════════════ */

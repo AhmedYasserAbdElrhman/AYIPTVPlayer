@@ -38,18 +38,19 @@ export function isolate(value) {
     return isRtl() ? '\u2068' + value + '\u2069' : String(value);
 }
 
-export function createFormatters({ language, clock, digits }) {
+export function createFormatters({ language, clock, digits, timeZone }) {
     // Use Gregorian dates in both languages. Keep numeral selection independent of language.
     const numbering = digits === 'arabic-indic' || (digits === 'locale' && language === 'ar') ? 'arab' : 'latn';
     const locale = (language === 'ar' ? 'ar' : 'en-US') + '-u-ca-gregory-nu-' + numbering;
-    const clockOptions = { hour: '2-digit', minute: '2-digit' };
+    const dateZone = timeZone ? { timeZone } : {};
+    const clockOptions = { hour: '2-digit', minute: '2-digit', ...dateZone };
     if (clock === '12-hour') clockOptions.hour12 = true;
     if (clock === '24-hour') clockOptions.hourCycle = 'h23';
     const time = new Intl.DateTimeFormat(locale, clockOptions);
     // Older webOS Intl may ignore hourCycle and use h24 for hour12:false.
     const useManualClock = clock === '24-hour' && time.resolvedOptions().hourCycle !== 'h23';
-    const longDate = new Intl.DateTimeFormat(locale, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-    const shortDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    const longDate = new Intl.DateTimeFormat(locale, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', ...dateZone });
+    const shortDate = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'short', day: 'numeric', ...dateZone });
     const timestamp = new Intl.DateTimeFormat(locale, {
         ...clockOptions, hour: 'numeric', year: 'numeric', month: 'short', day: 'numeric', timeZoneName: 'short',
     });
@@ -65,6 +66,11 @@ export function createFormatters({ language, clock, digits }) {
     function timeOfDay(value) {
         if (!valid(value)) return '';
         if (!useManualClock) return time.format(value);
+        if (timeZone && time.formatToParts) {
+            const parts = time.formatToParts(value);
+            return parts.map(part => part.type === 'hour' && ['24', '٢٤'].includes(part.value) ?
+                displayDigits('00') : part.value).join('');
+        }
         const local = new Date(value);
         return displayDigits(two(local.getHours()) + ':' + two(local.getMinutes()));
     }
@@ -93,16 +99,16 @@ export function createFormatters({ language, clock, digits }) {
 
 let cachedKey;
 let cachedFormatters;
-export function formatters(language = documentLanguage()) {
+export function formatters(language = documentLanguage(), timeZone) {
     const root = globalThis.document?.documentElement;
     const options = localeOptions({
         'locale.language': language,
         'locale.clock': root?.getAttribute?.('data-locale-clock'),
         'locale.digits': root?.getAttribute?.('data-locale-digits'),
     });
-    const key = [options.language, options.clock, options.digits].join('/');
+    const key = [options.language, options.clock, options.digits, timeZone].join('/');
     if (cachedKey !== key) {
-        cachedFormatters = createFormatters(options);
+        cachedFormatters = createFormatters({ ...options, timeZone });
         cachedKey = key;
     }
     return cachedFormatters;

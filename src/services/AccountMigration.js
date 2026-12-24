@@ -148,7 +148,9 @@ function cleanNotifications(value) {
         episodeTitle: safeText(r.episodeTitle), season: String(r.season),
         episodeNum: number(r.episodeNum), episodeIdx: r.episodeIdx, containerExtension: r.containerExtension,
     })) : [];
-    return { enabled: value?.enabled !== false, subscriptions, results };
+    return { enabled: value?.enabled !== false, subscriptions, results,
+        ...(Number.isSafeInteger(value?.lastSuccess) && value.lastSuccess >= 0 && { lastSuccess: value.lastSuccess }),
+    };
 }
 
 function cleanChannelOutputs(values) {
@@ -170,6 +172,13 @@ export function readAccountData(storage, session) {
         throw new Error('Account data unavailable');
     }
     return value;
+}
+
+/** Existing owners keep their verified episode switch as the reset baseline. */
+export function initialEpisodeChecks(storage, session) {
+    try {
+        return readAccountData(storage, session).collections.notifications?.enabled !== false;
+    } catch { return true; }
 }
 
 export function cleanAccountCollection(collection, value) {

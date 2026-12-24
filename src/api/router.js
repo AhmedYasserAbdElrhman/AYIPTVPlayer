@@ -122,7 +122,10 @@ class Router {
     static timeshift(streamId, duration, start) {
         const base = Settings.getBaseUrl();
         const { username, password } = Settings.credentials;
-        return `${base}/timeshift/${username}/${password}/${duration}/${start}/${streamId}.ts`;
+        if (!/^\d{1,24}$/.test(String(streamId)) || Number(streamId) <= 0 ||
+            !Number.isSafeInteger(duration) || duration <= 0 ||
+            !/^\d{4}-\d{2}-\d{2}:\d{2}-\d{2}$/.test(start)) return null;
+        return `${base}/timeshift/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${duration}/${start}/${streamId}.ts`;
     }
 
     /**

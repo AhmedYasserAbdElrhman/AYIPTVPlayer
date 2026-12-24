@@ -13,6 +13,7 @@ export const PAGES = {
     SERIES: 'series',
     DETAILS: 'details',
     PLAYER: 'player',
+    CATCHUP: 'catchup',
 };
 
 // Custom Events

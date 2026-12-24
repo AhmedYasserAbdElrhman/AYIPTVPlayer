@@ -7,8 +7,12 @@ import { createPreferencesStorage } from './PreferencesStorage.js';
  * Action handlers own their confirmations and must recheck current before late effects.
  */
 export function createSettingsBridge({
-    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention,
+    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention, notificationDefault = true,
 }) {
+    if (!notificationDefault) {
+        catalog = createCatalog(catalog.definitions.map(item => item.id === 'notifications.enabled'
+            ? { ...item, defaultValue: false } : item));
+    }
     const repository = createPreferencesStorage(storage, catalog);
     const supports = createCapabilities(retention
         ? { ...capabilities, [HIDE_APPEARANCE_OFFER]: true, 'privacy.record': true, 'privacy.hideRecent': true } : capabilities);

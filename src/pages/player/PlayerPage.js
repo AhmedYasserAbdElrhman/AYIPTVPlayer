@@ -162,6 +162,14 @@ class PlayerPage {
                 await this._prepareLivePlayback(streamInfo);
             }
             if (!this.isAccountCurrent()) return;
+        } else if (streamInfo?.contentType === 'catchup') {
+            this._transientArchive = true;
+            const url = streamInfo.archiveSource?.();
+            if (!url) {
+                this._showLiveBlocked({ reason: 'catchup-unavailable' });
+                return;
+            }
+            this._preparePlayback({ ...streamInfo, url }, false, true, false);
         } else if (streamInfo) {
             this._resumeLive = streamInfo.contentType === 'live' && document.hidden;
             this._preparePlayback(streamInfo, !!streamInfo.episodes?.length, true);
@@ -290,7 +298,9 @@ class PlayerPage {
         this._clearLiveStatus();
     }
 
-    isRecoveryAllowed() { return this._historyCurrent?.() !== false && this._progressCurrent?.() !== false; }
+    isRecoveryAllowed() {
+        return !this._transientArchive && this._historyCurrent?.() !== false && this._progressCurrent?.() !== false;
+    }
 
     getRecoveryState() {
         const pending = this._suspendedLiveTune?.info;
@@ -398,7 +408,7 @@ class PlayerPage {
         panel.className = 'player-page__live-status';
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
-        message.textContent = liveOutputLabel(output, arabic);
+        message.textContent = output.reason === 'catchup-unavailable' ? t('guideArchiveUnavailable') : liveOutputLabel(output, arabic);
         const back = document.createElement('button');
         back.type = 'button';
         back.textContent = arabic ? 'رجوع' : 'Back';

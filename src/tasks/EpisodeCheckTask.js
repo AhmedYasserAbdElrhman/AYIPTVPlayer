@@ -28,8 +28,10 @@ function _watchedEpisodeId(seriesId) {
 function _flattenEpisodes(episodes) {
     const list = [];
     for (const seasonKey of Object.keys(episodes || {})) {
-        const epList = episodes[seasonKey] || [];
+        const epList = episodes[seasonKey];
+        if (!Array.isArray(epList)) throw new Error('Invalid episode listing');
         for (const ep of epList) {
+            if (!ep || !/^\d{1,24}$/.test(String(ep.id))) throw new Error('Invalid episode');
             list.push({
                 id: String(ep.id),
                 season: seasonKey,
@@ -72,19 +74,21 @@ function _findNextNew(subscription, flatEpisodes, rawEpisodes, watchedId) {
 }
 
 class EpisodeCheckTask {
-    static async run() {
-        if (!EpisodeNotificationsService.isEnabled() || !XtreamAuth.isAuthenticated()) return;
+    static async run({ current: scheduled = () => !globalThis.document?.hidden, signal, clock = Date.now } = {}) {
+        if (!EpisodeNotificationsService.isEnabled() || !XtreamAuth.isAuthenticated()) return 'unavailable';
+        const check = EpisodeNotificationsService.captureCheck();
         const accountCurrent = XtreamAuth.captureSessionGuard();
         const historyCurrent = captureViewingWrite('history');
         const progressCurrent = captureViewingWrite('progress');
         const policy = viewingPrivacy();
         const current = () => {
-            if (!accountCurrent() || !historyCurrent() || !progressCurrent()) return false;
+            if (!scheduled() || signal?.aborted || !accountCurrent() || !check.current() ||
+                !historyCurrent() || !progressCurrent()) return false;
             const now = viewingPrivacy();
             return now.history === policy.history && now.progress === policy.progress;
         };
         const subscriptions = EpisodeNotificationsService.getSubscriptions();
-        if (!subscriptions.length) return;
+        if (!subscriptions.length) return 'empty';
 
         const previous = EpisodeNotificationsService.getNewEpisodes();
         const results = [];
@@ -96,10 +100,13 @@ class EpisodeCheckTask {
                 const sub = subscriptions[nextIdx++];
                 try {
                     const info = await client.execute(Endpoint.seriesInfo(sub.seriesId), {
-                        requestId: `epcheck_${sub.seriesId}`, current,
+                        requestId: `epcheck_${sub.seriesId}`, current, signal,
                     });
                     if (!current()) return;
-                    const flat = _flattenEpisodes(info?.episodes);
+                    if (!info?.episodes || typeof info.episodes !== 'object' || Array.isArray(info.episodes)) {
+                        throw new Error('Invalid series response');
+                    }
+                    const flat = _flattenEpisodes(info.episodes);
                     const watchedId = _watchedEpisodeId(sub.seriesId);
                     const result = _findNextNew(sub, flat, info?.episodes, watchedId);
                     if (result) results.push(result);
@@ -125,7 +132,11 @@ class EpisodeCheckTask {
             if (prev) results.push(prev);
         }
 
-        if (current()) EpisodeNotificationsService.setCheckResults(results, current);
+        if (!current()) return 'cancelled';
+        if (failedIds.size === subscriptions.length) return 'failed';
+        const successTime = failedIds.size ? undefined : clock();
+        if (!EpisodeNotificationsService.setCheckResults(results, current, successTime)) return 'failed';
+        return failedIds.size ? 'partial' : 'complete';
     }
 }
 

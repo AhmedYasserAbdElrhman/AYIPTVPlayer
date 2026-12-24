@@ -19,13 +19,16 @@ import HomePage from './pages/home/home.js';
 import { signOutReview } from './pages/settings/AccountText.js';
 import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
+import LiveService from './api/LiveService.js';
+import { validGuideZone } from './models/EpgEntry.js';
+import { archiveRequest } from './services/GuidePolicy.js';
 import { isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
 import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
-import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
+import { browseCapabilities, browseValues, createBrowseVisit, eligibleItems } from './services/BrowsePolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
@@ -51,6 +54,7 @@ import PlaybackProgressService from './services/PlaybackProgressService.js';
 import EpisodeNotificationsService from './services/EpisodeNotificationsService.js';
 import ImageCache from './utils/ImageCache.js';
 import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
+import { EpisodeCheckScheduler } from './tasks/EpisodeCheckScheduler.js';
 
 function saveDefaultFit(bridge) {
     if (!bridge) return undefined;
@@ -78,9 +82,18 @@ function legacySettings(current) {
 }
 
 export class App {
-    constructor(scope = null, createTrackAdapter) {
+    constructor(scope = null, createTrackAdapter, verifyCatchup) {
         this._scope = scope;
         this._createTrackAdapter = createTrackAdapter;
+        this._verifyCatchup = verifyCatchup;
+        this._episodes = new EpisodeCheckScheduler({
+            run: options => EpisodeCheckTask.run(options),
+            settings: () => {
+                const enabled = XtreamAuth.isAuthenticated() && EpisodeNotificationsService.isEnabled();
+                const check = accountScope()?.bridge?.reader.getSnapshot().effective?.['notifications.check'] ?? 'startup';
+                return { enabled, check, lastSuccess: enabled && check === 'daily' ? EpisodeNotificationsService.lastSuccess() : undefined };
+            },
+        });
         this._locale = scope ? createLocaleAdapter(document.documentElement) : null;
         this._appearance = scope ? createAppearanceAdapter(document.documentElement, layoutMetrics) : null;
         this._container = null;
@@ -120,6 +133,9 @@ export class App {
         }
         XtreamAuth.onConnectionChanged = () => {
             WebOSBackHandler.resetNavigation();
+            this._episodes.stop();
+            this._unwatchEpisodeSettings?.();
+            this._unwatchEpisodeSettings = null;
             WatchHistoryService.invalidate();
             FavouritesService.invalidate();
             PlaybackProgressService.invalidate();
@@ -141,6 +157,7 @@ export class App {
             if (!document.hidden) this._retentionMaintenance?.run();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
+                this._episodes.hide();
                 this._currentPage?.onBackground?.();
                 savePlayback(this._currentPage, {
                     fromDetails: this._playerFromDetails,
@@ -150,6 +167,7 @@ export class App {
             } else {
                 clearPlayback();
                 this._currentPage?.onForeground?.();
+                this._episodes.opportunity();
             }
         });
 
@@ -161,10 +179,92 @@ export class App {
 
         await this._splash.dismiss();
 
-        // Background new-episode check — never blocks UI
-        if (session) {
-            EpisodeCheckTask.run().catch(() => {});
-        }
+        if (session === XtreamAuth.getSession() && session) this._startEpisodeChecks(session);
+    }
+
+    _startEpisodeChecks(session) {
+        if (session !== XtreamAuth.getSession()) return;
+        this._episodes.start(session);
+        this._unwatchEpisodeSettings?.();
+        const reader = accountScope()?.bridge?.reader;
+        let previous = reader?.getSnapshot();
+        this._unwatchEpisodeSettings = reader?.subscribe(() => {
+            const snapshot = reader.getSnapshot();
+            const enabledChanged = previous.saved['notifications.enabled'] !== snapshot.saved['notifications.enabled'];
+            const scheduleChanged = previous.effective['notifications.check'] !== snapshot.effective['notifications.check'];
+            const privacyChanged = previous.effective['privacy.record'] !== snapshot.effective['privacy.record'];
+            previous = snapshot;
+            if (enabledChanged || scheduleChanged || privacyChanged) this._episodes.hide();
+            if (enabledChanged) EpisodeNotificationsService.notifyEnabledChange();
+        });
+        this._episodes.opportunity();
+    }
+
+    _guideContext() {
+        if (!accountScope()?.bridge) return undefined;
+        return {
+            providerZone: () => {
+                const zone = XtreamAuth.getSession()?.serverInfo?.timezone;
+                return validGuideZone(zone) ? zone : undefined;
+            },
+            catchup: () => this._catchupContract(),
+            checkNow: () => this._episodes.checkNow(),
+            playArchive: (entry, channel, current) => this._prepareCatchup(entry, channel, current),
+        };
+    }
+
+    _catchupContract() {
+        const binding = accountScope()?.capture();
+        if (!binding || !this._verifyCatchup || !XtreamAuth.getSession()) return null;
+        try {
+            const contract = this._verifyCatchup({ ownerId: binding.ownerId, sourceId: binding.sourceId });
+            return contract?.allowed === true && contract.format === 'xtream-seconds' && validGuideZone(contract.zone)
+                ? { ...contract } : null;
+        } catch { return null; }
+    }
+
+    async _prepareCatchup(entry, selected, current) {
+        const page = this._currentPage;
+        const session = XtreamAuth.getSession();
+        const bridge = accountScope()?.bridge;
+        const sameAccount = XtreamAuth.captureSessionGuard();
+        const active = () => current() && sameAccount() && session === XtreamAuth.getSession() &&
+            page === this._currentPage && !document.hidden;
+        if (!active() || !bridge?.reader.getSnapshot().effective['guide.catchup']) return null;
+        try {
+            const [{ channel }, categories] = await Promise.all([
+                LiveService.getPlaybackChannel(selected.stream_id, { session, current: active }),
+                LiveService.getCategories(),
+            ]);
+            if (!active() || !channel || String(channel.stream_id) !== String(selected.stream_id) || !eligibleItems([channel], 'live', {}, categories).length ||
+                !archiveRequest(entry, channel, Date.now(), this._catchupContract())) return null;
+            return () => {
+                if (!sameAccount() || page !== this._currentPage || document.hidden) return;
+                this._showCatchup(page, entry, channel, session, bridge, sameAccount);
+            };
+        } catch { return null; }
+    }
+
+    async _showCatchup(livePage, entry, channel, session, bridge, sameAccount) {
+        this._savedPageId = PAGES.LIVETV;
+        this._savedPageState = { ...livePage.getState(), playingId: null, fullscreen: false };
+        clearPlayback();
+        this._destroyCurrent();
+        const page = this._currentPage = new PlayerPage({
+            reader: bridge.reader, navigation: WebOSBackHandler, createTrackAdapter: this._createTrackAdapter,
+        });
+        WebOSBackHandler.pushPageState(PAGES.CATCHUP);
+        await page.mount(this._container, {
+            contentType: 'catchup',
+            title: entry.title || translate('guideUnknownProgram'),
+            subtitle: translate('guideWatchArchive'),
+            archiveSource: () => {
+                if (page !== this._currentPage || document.hidden || !sameAccount() || session !== XtreamAuth.getSession() ||
+                    session.userInfo?.isExpired?.() || !bridge.reader.getSnapshot().effective['guide.catchup']) return null;
+                const request = archiveRequest(entry, channel, Date.now(), this._catchupContract());
+                return request && LiveService.getTimeshiftUrl(request.streamId, request.duration, request.start);
+            },
+        });
     }
 
     _applyLocale(reader) {
@@ -254,7 +354,7 @@ export class App {
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
-            account: bridge?.account, library: bridge?.appearanceLibrary,
+            account: bridge?.account, library: bridge?.appearanceLibrary, guideContext: this._guideContext(),
             viewingActions: createScopedViewingActions(scope, kind => {
                 if (kind === 'favourites') FavouritesService.refresh();
                 if (kind === 'progress') PlaybackProgressService.invalidate();
@@ -276,7 +376,7 @@ export class App {
         const visit = bridge ? createBrowseVisit(bridge, 'live', XtreamAuth.captureSessionGuard()) : undefined;
         const page = this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
             bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
-            this._createTrackAdapter, visit);
+            this._createTrackAdapter, visit, this._guideContext());
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, recoveryReference, sleepCheckpoint, callback), unavailable);
     }
@@ -380,10 +480,12 @@ export class App {
             this._applyAppearance();
             this._retentionMaintenance?.run();
             await this._showAuthenticated(session);
+            this._startEpisodeChecks(session);
         });
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
+            this._episodes.opportunity();
             const { target, homeReturn } = e.detail;
             if (target === PAGES.SETTINGS) {
                 if (this._currentPage?.constructor.PAGE_ID === PAGES.HOME) this._showSettings(homeReturn);
@@ -402,6 +504,7 @@ export class App {
 
         this._container.addEventListener(EVENTS.HOME_OPEN_ITEM, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
+            this._episodes.opportunity();
             const { itemId } = e.detail;
             this._openHistoryItem(itemId);
         });
@@ -409,6 +512,7 @@ export class App {
         // Listen for detail page requests
         this._container.addEventListener(EVENTS.SHOW_DETAILS, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
+            this._episodes.opportunity();
             this._savedPageState = this._currentPage?.getState?.() || null;
             this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
             this._showDetails(e.detail);
@@ -417,6 +521,7 @@ export class App {
         // Any page can request playback — navigate to PlayerPage
         this._container.addEventListener(EVENTS.PLAY_REQUEST, (e) => {
             if (!XtreamAuth.isAuthenticated()) return;
+            this._episodes.opportunity();
             if (!this._savedPageState) {
                 this._savedPageState = this._currentPage?.getState?.() || null;
                 this._savedPageId = this._currentPage?.constructor?.PAGE_ID || null;
@@ -455,6 +560,7 @@ export class App {
 
                 switch (state.page) {
                     case PAGES.HOME: {
+                        this._episodes.opportunity();
                         const homeReturn = this._homeReturn;
                         this._homeReturn = null;
                         await this._showHome(XtreamAuth.getSession(), true, homeReturn);
@@ -612,7 +718,8 @@ export class App {
 
 // Keep the combined storage and lifecycle mode gated until approved for activation.
 const RETENTION_ENABLED = false;
-export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1' } = {}) {
+export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1',
+    verifyCatchup } = {}) {
     const verified = enabled && mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
     const mediaCapabilities = {};
     if (verified) {
@@ -633,7 +740,10 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
         settingsOptions: { capabilities: {
             ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(),
+            'guide.mode': true, 'guide.zone': true, 'guide.offsetMinutes': true, 'guide.freshness': true,
+            'guide.catchup': typeof verifyCatchup === 'function',
+            'notifications.enabled': true, 'notifications.check': true,
         } },
     }) : null;
-    return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined);
+    return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined, verifyCatchup);
 }

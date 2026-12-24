@@ -1,3 +1,5 @@
+import GuideControls from './GuideControls.js';
+import { guideText } from './GuideText.js';
 import LibraryControls from './LibraryControls.js';
 import { libraryText } from './LibraryText.js';
 import { translate as localeText } from '../../i18n/translate.js';
@@ -173,7 +175,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -185,10 +187,12 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal }) {
+        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext }) {
         this.reader = reader;
         this.writer = writer;
         this.libraryControls = new LibraryControls(this);
+        this.guideControls = new GuideControls(this, guideContext);
+        this.guideContext = guideContext;
         this.applyAppearance = applyAppearance;
         this.translate = translate;
         this.navigation = navigation;
@@ -282,7 +286,7 @@ export default class SettingsPage {
     }
 
     _accountItems(section) {
-        return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? [])];
+        return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? []), ...this.guideControls.items(section)];
     }
 
     _renderRows() {
@@ -290,7 +294,8 @@ export default class SettingsPage {
         const paired = available.find(item => item.id === 'player.fastSeekSeconds');
         const items = available.filter(item =>
             (item.id !== paired?.id || !available.some(choice => choice.id === paired.minimumFrom)) &&
-            (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask'));
+            (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask') &&
+            (item.id !== 'guide.catchup' || this.guideContext?.catchup()));
         items.push(...this._accountItems(this.section));
         const remembered = this.rowMemory.get(this.section);
         const target = remembered?.id ?? (!remembered ? CONTRAST : undefined);
@@ -298,7 +303,8 @@ export default class SettingsPage {
         this.rowIndex = match >= 0 ? match : Math.min(remembered?.index ?? 0, Math.max(0, items.length - 1));
         this.rows.textContent = '';
         this.rowButtons = items.map((item, index) => {
-            const value = this.snapshot.effective[item.id];
+            const value = item.id === 'notifications.enabled'
+                ? this.guideControls.enabled(this.snapshot.effective[item.id]) : this.snapshot.effective[item.id];
             const title = this.t(item.nameKey, item.id);
             const help = this.t(item.helpKey, '');
             const partner = paired?.minimumFrom === item.id ? paired : null;
@@ -356,6 +362,11 @@ export default class SettingsPage {
 
     _value(item, value) {
         if (item.consumer === 'browse-library') return this.libraryControls.value(item, value);
+        if (item.section === 'guide') {
+            const displayed = this.guideControls.value(item, value);
+            if (typeof value === 'number') return displayed;
+            value = displayed;
+        }
         if (item.id === 'player.sleep') {
             const key = value === 'off' ? 'sleepOff' : value === 'end' ? 'sleepEnd' : 'sleepMinutes';
             return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
@@ -442,7 +453,9 @@ export default class SettingsPage {
         }
         if (item.control === 'toggle') {
             this.busy = true;
-            const result = await this._commit(this._request(item, !snapshot.effective[item.id], snapshot));
+            const effective = snapshot.effective[item.id];
+            const enabled = item.id === 'notifications.enabled' ? this.guideControls.enabled(effective) : effective;
+            const result = await this._commit(this._request(item, !enabled, snapshot));
             if (!this.root) return;
             this.busy = false;
             this.refresh();
@@ -469,6 +482,11 @@ export default class SettingsPage {
             });
             return;
         }
+        const noProviderZone = item.id === 'guide.zone' && !this.guideContext?.providerZone();
+        if (noProviderZone) {
+            this.status.textContent = this.t('guide.providerUnavailable');
+            return;
+        }
         const saved = snapshot.saved[item.id];
         let base = snapshot;
         const cueSample = captionStyleIds.includes(item.id) ? this._captionSample(snapshot.effective) : null;
@@ -480,12 +498,12 @@ export default class SettingsPage {
             preview: cueSample ? value => {
                 captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
                 return { ok: true };
-            } : item.effectiveAt === 'now' && item.section !== 'locale' && item.section !== 'media' && item.section !== 'privacy' ? value => {
+            } : item.effectiveAt === 'now' && !['locale', 'media', 'privacy', 'guide', 'notifications'].includes(item.section) ? value => {
                 const result = this.writer.preview(this._request(item, value, base));
                 this.applyAppearance?.();
                 return result;
             } : undefined,
-            cancelPreview: ['locale', 'media', 'privacy'].includes(item.section) ? undefined : () => {
+            cancelPreview: ['locale', 'media', 'privacy', 'guide', 'notifications'].includes(item.section) ? undefined : () => {
                 this.writer.cancelPreview();
                 this.applyAppearance?.();
             },

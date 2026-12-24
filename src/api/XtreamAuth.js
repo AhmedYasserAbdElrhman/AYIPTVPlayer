@@ -9,7 +9,7 @@ import Settings from '../config/settings.js';
 import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
-import { clearLegacyAccountData, hasUnretiredLegacyAccountData } from '../services/AccountMigration.js';
+import { clearLegacyAccountData, hasUnretiredLegacyAccountData, initialEpisodeChecks } from '../services/AccountMigration.js';
 import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
@@ -160,6 +160,7 @@ class XtreamAuth {
 
         const bridge = scope && createSettingsBridge({
             ...scope.settingsOptions, session: binding, storage: scope.storage, retention: scope.retention,
+            notificationDefault: initialEpisodeChecks(scope.storage, binding),
             isCurrent: candidate => candidate.ownerId === binding.ownerId && candidate.styleId === binding.styleId
                 && candidate.generation === binding.generation && (bindLegacy ? mayPublish() : scope.isCurrent(binding)),
         });

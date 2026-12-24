@@ -1,0 +1,286 @@
+import EpgService from '../../api/EpgService.js';
+import EpgEntry from '../../models/EpgEntry.js';
+import { archiveRequest, guideCorrection, nowNext } from '../../services/GuidePolicy.js';
+import { translate as t } from '../../i18n/translate.js';
+import { formatters, isRtl } from '../../i18n/formatters.js';
+import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
+import { RemoteActions as Keys } from '../../input/RemoteActions.js';
+import navigation from '../../utils/WebOSBackHandler.js';
+
+const SETTLE = 200;
+
+function programTitle(entry) {
+    const title = document.createElement('bdi');
+    title.textContent = entry.title || t('guideUnknownProgram');
+    return title;
+}
+
+export default class LiveGuide {
+    constructor({ root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, catchup, playArchive, restoreFocus }) {
+        Object.assign(this, { root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, catchup, playArchive, restoreFocus });
+        this.keydown = event => this._onKey(event);
+        this.focusin = event => {
+            if (this.layer && !this.dialog.contains(event.target)) this.layer.close.focus();
+        };
+        this.open.addEventListener('click', () => this.show());
+        this.refresh.addEventListener('click', () => this.refreshSummary());
+    }
+
+    select(channel) {
+        if (channel && !this.allowChannel(channel)) channel = null;
+        if (this.channel === channel) return;
+        this._cancelSummary();
+        this.channel = channel;
+        this.short = null;
+        this.painted = null;
+        this._paintSummary();
+        if (channel && this.current() && !document.hidden) {
+            this.timer = setTimeout(() => this._loadSummary(false), SETTLE);
+        }
+    }
+
+    _cancelSummary() {
+        clearTimeout(this.timer);
+        this.request?.abort();
+        this.request = null;
+    }
+
+    refreshSummary() {
+        return this._loadSummary(true);
+    }
+
+    async _loadSummary(force) {
+        if (!this.channel || !this.current() || document.hidden) return;
+        this._cancelSummary();
+        const channel = this.channel;
+        const request = this.request = new AbortController();
+        const active = () => this.request === request && this.current() && !document.hidden && this.allowChannel(channel);
+        this._paintSummary();
+        const data = await EpgService.getShortEpg(channel.stream_id, null, this._options(request, active, force));
+        if (!active()) return;
+        this.request = null;
+        this.short = this._entries(data);
+        this._paintSummary();
+    }
+
+    _entries({ data, stale }) {
+        return { entries: EpgEntry.fromApiResponse(data, this.providerZone()), stale };
+    }
+
+    _options(request, current, force) {
+        return { signal: request.signal, current, force, freshness: this.values['guide.freshness'] };
+    }
+
+    _paintSummary() {
+        const selected = !!this.channel;
+        this.summary.hidden = !selected;
+        if (this.actions) this.actions.hidden = !selected;
+        this.open.hidden = !selected || this.values['guide.mode'] !== 'channel';
+        this.refresh.hidden = !selected;
+        if (!selected) {
+            this.summary.textContent = '';
+            return;
+        }
+        const channelName = this.channel.name || t('unknown');
+        this.open.setAttribute('aria-label', t('guideOpen') + ' · ' + channelName);
+        this.refresh.setAttribute('aria-label', t('guideRefresh') + ' · ' + channelName);
+        if (!this.short?.entries.length) {
+            this.summary.textContent = t(this.short ? 'guideUnavailable' : 'guideLoading');
+            return;
+        }
+        const entries = nowNext(this.short.entries, Date.now(), this.values['guide.offsetMinutes']);
+        if (this.painted?.response === this.short && entries.every((entry, index) => entry === this.painted.entries[index])) return;
+        this.painted = { response: this.short, entries };
+        this.summary.textContent = '';
+        if (!entries.some(Boolean)) this.summary.textContent = t('guideUnavailable');
+        const formatter = this._formatter();
+        const offset = guideCorrection(this.values['guide.offsetMinutes']);
+        for (const [index, entry] of entries.entries()) {
+            if (!entry) continue;
+            const row = document.createElement('div');
+            const label = document.createElement('span');
+            const time = formatter.clock(entry.startTimestamp.getTime() + offset);
+            label.textContent = t(index === 0 ? 'guideNow' : 'guideNext') + ' · ' + time + ' · ';
+            row.append(label, programTitle(entry));
+            this.summary.append(row);
+        }
+        if (this.short.stale) {
+            const status = document.createElement('small');
+            status.textContent = t('guideStale');
+            this.summary.append(status);
+        }
+    }
+
+    tick() {
+        if (this.short && this.current() && !document.hidden) this._paintSummary();
+    }
+
+    show() {
+        const channel = this.channel;
+        if (this.layer || !channel || this.open.hidden || !this.current() || !this.allowChannel(channel) ||
+            document.hidden || navigation.backRepairDelay()) return;
+        const q = selector => this.dialog.querySelector(selector);
+        const layer = this.layer = { channel, close: q('#guide-close'), refresh: q('#guide-refresh'),
+            status: q('#guide-status'), list: q('#guide-programs') };
+        q('#guide-channel').textContent = channel.name || t('unknown');
+        layer.close.onclick = () => this._requestClose();
+        layer.refresh.onclick = () => this._loadFull(true);
+        layer.list.textContent = '';
+        this.dialog.hidden = false;
+        this.root.setAttribute('inert', '');
+        this.root.setAttribute('aria-hidden', 'true');
+        document.addEventListener('keydown', this.keydown, true);
+        document.addEventListener('focusin', this.focusin);
+        this.unpush = navigation.pushLayer(() => this._close(true));
+        layer.close.focus();
+        this._loadFull(false);
+    }
+
+    async _loadFull(force) {
+        const layer = this.layer;
+        if (!layer || layer.closing || !this.current() || document.hidden) return;
+        layer.request?.abort();
+        const request = layer.request = new AbortController();
+        const active = () => this.layer === layer && !layer.closing && layer.request === request && this.current() &&
+            !document.hidden && this.allowChannel(layer.channel);
+        layer.status.textContent = t('guideLoading');
+        const result = await EpgService.getFullEpg(layer.channel.stream_id, this._options(request, active, force));
+        if (!active()) return;
+        layer.request = null;
+        const { entries, stale } = this._entries(result);
+        layer.status.textContent = t(stale ? 'guideStale' : entries.length ? '' : 'guideUnavailable');
+        this._paintPrograms(entries, layer);
+    }
+
+    _formatter() {
+        return formatters(undefined, this.values['guide.zone'] === 'provider' ? this.providerZone() : undefined);
+    }
+
+    _paintPrograms(entries, layer) {
+        const formatter = this._formatter();
+        const offset = guideCorrection(this.values['guide.offsetMinutes']);
+        const oldFocus = document.activeElement;
+        const refocus = layer.list.contains(oldFocus);
+        layer.list.textContent = '';
+        layer.list.tabIndex = entries.length ? 0 : -1;
+        for (const entry of entries) {
+            const start = entry.startTimestamp.getTime() + offset;
+            const end = entry.stopTimestamp.getTime() + offset;
+            const row = document.createElement('li');
+            const time = document.createElement('bdi');
+            time.textContent = formatter.timestamp(start) + ' – ' + formatter.timestamp(end);
+            row.append(programTitle(entry), time);
+            if (entry.description) {
+                const description = document.createElement('p');
+                description.dir = 'auto';
+                description.textContent = entry.description;
+                row.append(description);
+            }
+            if (this._archive(entry, layer.channel)) {
+                const button = document.createElement('button');
+                button.className = 'info-panel__btn info-panel__btn--fs';
+                button.type = 'button';
+                button.textContent = t('guideWatchArchive');
+                button.setAttribute('aria-label', t('guideWatchArchive') + ' · ' + (entry.title || t('guideUnknownProgram')));
+                button.addEventListener('click', () => this._play(entry, layer));
+                row.append(button);
+            }
+            layer.list.append(row);
+        }
+        if (refocus) (entries.length ? layer.list : layer.close).focus();
+    }
+
+    _archive(entry, channel) {
+        return this.values['guide.catchup'] && this.allowChannel(channel) &&
+            archiveRequest(entry, channel, Date.now(), this.catchup());
+    }
+
+    async _play(entry, layer) {
+        if (layer.closing || layer.openingArchive || this.layer !== layer || !this.current()) return;
+        const current = () => this.layer === layer && !layer.closing && this.current() && !document.hidden;
+        const request = this._archive(entry, layer.channel);
+        if (!request) {
+            layer.status.textContent = t('guideArchiveUnavailable');
+            return;
+        }
+        layer.openingArchive = true;
+        const play = await this.playArchive(entry, layer.channel, current);
+        if (!current()) return;
+        layer.openingArchive = false;
+        if (!play) {
+            layer.status.textContent = t('guideArchiveUnavailable');
+            return;
+        }
+        layer.afterClose = play;
+        this._requestClose();
+    }
+
+    _onKey(event) {
+        const layer = this.layer;
+        const action = mapRemoteEvent(event);
+        const tab = event.key === 'Tab';
+        if (action === Keys.OTHER && !tab) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (action === Keys.BACK) return this._requestClose(event);
+        if (!layer || layer.closing) return;
+        const focused = document.activeElement;
+        if (action === Keys.OK && !event.repeat && this.dialog.contains(focused) && focused !== layer.list) return focused.click();
+        const vertical = action === Keys.UP || action === Keys.DOWN;
+        const horizontal = action === Keys.LEFT || action === Keys.RIGHT;
+        if (!vertical && !horizontal && !tab) return;
+        const forward = tab ? !event.shiftKey :
+            vertical ? action === Keys.DOWN : (action === Keys.RIGHT) !== isRtl();
+        const archive = [...layer.list.querySelectorAll('button')];
+        if (vertical && focused === layer.list) {
+            const start = layer.list.scrollTop;
+            layer.list.scrollTop += (forward ? 1 : -1) * Math.max(layer.list.clientHeight * 0.7, 80);
+            if (layer.list.scrollTop !== start) return;
+        }
+        const items = [layer.close, layer.refresh];
+        if (layer.list.tabIndex === 0) items.push(layer.list, ...archive);
+        const index = items.indexOf(focused) + (forward ? 1 : -1);
+        const target = tab ? items[(index + items.length) % items.length] : items[index];
+        target?.focus();
+    }
+
+    _requestClose(event) {
+        if (!this.layer || this.layer.closing || event?.repeat) return;
+        this.layer.closing = true;
+        this.layer.request?.abort();
+        navigation.requestBack(event);
+    }
+
+    _close(restore) {
+        const layer = this.layer;
+        if (!layer) return;
+        this.layer = null;
+        layer.request?.abort();
+        this.unpush?.();
+        this.unpush = null;
+        document.removeEventListener('keydown', this.keydown, true);
+        document.removeEventListener('focusin', this.focusin);
+        layer.list.textContent = '';
+        this.root.removeAttribute('inert');
+        this.root.removeAttribute('aria-hidden');
+        this.dialog.hidden = true;
+        if (restore && this.current()) {
+            if (layer.afterClose && !document.hidden) layer.afterClose();
+            else this.restoreFocus();
+        }
+    }
+
+    hide() {
+        this._cancelSummary();
+        this._requestClose();
+    }
+
+    resume() {
+        if (this.channel) this._loadSummary(false);
+    }
+
+    destroy() {
+        this._cancelSummary();
+        this._close(false);
+    }
+}

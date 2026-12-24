@@ -1,4 +1,5 @@
-import { allowsArtwork, eligibleItems, initialCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
+import LiveGuide from './LiveGuide.js';
+import { allowsArtwork, eligibleItems, initialCategory, lockedCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
@@ -43,6 +44,8 @@ import FavouritesService from '../../services/FavouritesService.js';
  *  5 = Fullscreen button
  *  6 = Stop button
  *  7 = Use Auto once
+ *  8 = Channel guide
+ *  9 = Refresh now and next
  */
 
 const ALL_CAT_ID = '__all__';
@@ -56,8 +59,9 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse, guideContext) {
         this._browse = browse;
+        this._guideContext = guideContext;
         this._activatePending = activatePending;
         this._reader = reader;
         this._liveSession = liveSession;
@@ -128,6 +132,7 @@ class LiveTVPage {
         this._container.style.outline = 'none';
 
         this._cache();
+        this._mountGuide();
         this._bind();
         this._clockStart();
         this._setupImgObserver();
@@ -142,6 +147,7 @@ class LiveTVPage {
 
     destroy() {
         this._destroyed = true;
+        this._guide?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
         this._unwatchBack?.();
         if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
@@ -185,6 +191,7 @@ class LiveTVPage {
     }
 
     onBackground() {
+        this._guide?.hide();
         this._cancelTune();
         if (!this._player.checkSleep()) return;
         if (this._player.pause()) this._resumeLive = true;
@@ -194,6 +201,7 @@ class LiveTVPage {
     }
 
     onForeground() {
+        this._guide?.resume();
         if (!this._player.checkSleep()) return;
         if (this._returnTune) {
             if (this._waitOnReturn()) {
@@ -306,7 +314,47 @@ class LiveTVPage {
             playerPanel: q('#info-panel'),
             outputStatus: q('#live-output-status'),
             outputAuto: q('#live-output-auto'),
+            guideOpen: q('#guide-open'),
+            guideRefresh: q('#guide-summary-refresh'),
         };
+    }
+
+    _mountGuide() {
+        const values = this._reader?.getSnapshot().effective;
+        if (!this._guideContext || !values || values['guide.mode'] === 'off' || !this._el.guideOpen) return;
+        const q = selector => this._container.querySelector(selector);
+        this._guide = new LiveGuide({
+            root: q('.livetv-layout'), summary: q('#guide-summary'), actions: q('#guide-summary-actions'),
+            open: this._el.guideOpen,
+            refresh: this._el.guideRefresh, dialog: q('#guide-dialog'), values,
+            current: () => this.isAccountCurrent(),
+            allowChannel: channel => this._guideChannelAllowed(channel),
+            ...this._guideContext,
+            restoreFocus: () => {
+                this._focusTo(8, 0);
+                if (!this._el.guideOpen.hidden) this._el.guideOpen.focus();
+            },
+        });
+    }
+
+    _guideChannelAllowed(channel) {
+        const session = this._liveSession?.();
+        return this.isAccountCurrent() && !!session && !session.userInfo?.isExpired?.() && !lockedCategory(channel) &&
+            /^\d{1,24}$/.test(String(channel.stream_id)) && Number(channel.stream_id) > 0 &&
+            !this._lockedGuideGroups?.has(String(channel.category_id));
+    }
+
+    _syncGuideChannel() {
+        if (!this._guide) return;
+        const focused = this._region >= 4;
+        this._guide.select((focused && this._viewStreams[this._chIdx]) || this._guidePlaying || null);
+    }
+
+    _focusInfo() {
+        if (this._autoCandidate) this._focusTo(7, 0);
+        else if (this._el.guideOpen && !this._el.guideOpen.hidden) this._focusTo(8, 0);
+        else if (this._el.guideRefresh && !this._el.guideRefresh.hidden) this._focusTo(9, 0);
+        else if (this._player.isActive()) this._focusTo(5, 0);
     }
 
     /* ═══════════════ LAZY IMAGE OBSERVER ═══════════════ */
@@ -427,6 +475,7 @@ class LiveTVPage {
                 : { categories: cats, items: streams };
             if (!catalogue.items.length && unavailable) return unavailable();
             this._cats = catalogue.categories;
+            if (this._guide) this._lockedGuideGroups = new Set(cats.filter(lockedCategory).map(cat => String(cat.category_id)));
             this._allStreams = catalogue.items;
             this._buildIndex();
 
@@ -682,6 +731,7 @@ class LiveTVPage {
         this._chIdx = 0;
         if (render) this._renderCh();
         this._player.refreshChannelNavigation();
+        this._syncGuideChannel();
     }
 
     /* ═══════════════ SEARCH ═══════════════ */
@@ -724,6 +774,7 @@ class LiveTVPage {
         this._chIdx = 0;
         this._renderCh(scrollTop);
         this._player.refreshChannelNavigation();
+        this._syncGuideChannel();
     }
 
     /* ═══════════════ PLAYBACK ═══════════════ */
@@ -843,6 +894,8 @@ class LiveTVPage {
         const url = output?.url ?? this._streamUrl(stream);
 
         this._playingId = stream.stream_id;
+        this._guidePlaying = stream;
+        this._syncGuideChannel();
         this._el.infoName.textContent = stream.name || t('unknown');
         this._el.playerPanel.classList.add('info-panel--active');
 
@@ -927,9 +980,11 @@ class LiveTVPage {
             this._el.outputStatus.hidden = false;
         }
         this._playingId = null;
+        this._guidePlaying = null;
         if (!this._isFS) this._el.playerPanel.classList.remove('info-panel--active');
         this._el.infoName.textContent = t('noSelectedChannel');
         if (this._region >= 5) this._focusTo(4, this._chIdx);
+        this._syncGuideChannel();
 
         for (const el of this._el.chList.querySelectorAll('.ch-card--playing')) {
             el.classList.toggle('ch-card--playing', false);
@@ -1007,7 +1062,7 @@ class LiveTVPage {
     /* ═══════════════ KEY HANDLER ═══════════════ */
 
     _onKey(e) {
-        if (this._isFS) return;  // player handles keys in fullscreen
+        if (this._isFS || this._guide?.layer) return;
 
         const action = mapRemoteEvent(e);
         if (!action) return;
@@ -1104,8 +1159,13 @@ class LiveTVPage {
                 if (this._chIdx > 0) this._focusTo(4, this._chIdx - 1);
                 else this._focusTo(3, 0);
                 break;
-            case 7: case 5:
-                this._focusTo(4, this._chIdx);
+            case 9:
+                if (this._el.guideOpen && !this._el.guideOpen.hidden) this._focusTo(8, 0);
+                else this._focusTo(4, this._chIdx);
+                break;
+            case 7: case 5: case 8:
+                if (this._region === 5 && this._el.guideRefresh && !this._el.guideRefresh.hidden) this._focusTo(9, 0);
+                else this._focusTo(4, this._chIdx);
                 break;
             case 6:
                 this._focusTo(5, 0);
@@ -1131,8 +1191,17 @@ class LiveTVPage {
                 break;
             case 4:
                 if (this._chIdx < this._viewStreams.length - 1) this._focusTo(4, this._chIdx + 1);
-                else if (this._autoCandidate) this._focusTo(7, 0);
-                else if (this._player.isActive()) this._focusTo(5, 0);
+                else this._focusInfo();
+                break;
+            case 7:
+                if (this._el.guideOpen && !this._el.guideOpen.hidden) this._focusTo(8, 0);
+                else if (this._el.guideRefresh && !this._el.guideRefresh.hidden) this._focusTo(9, 0);
+                break;
+            case 8:
+                this._focusTo(9, 0);
+                break;
+            case 9:
+                if (this._player.isActive()) this._focusTo(5, 0);
                 break;
             case 5:
                 this._focusTo(6, 0);
@@ -1144,12 +1213,10 @@ class LiveTVPage {
         switch (this._region) {
             case 0: case 1: case 2:
                 if (this._viewStreams.length) this._focusTo(4, this._chIdx);
-                else if (this._autoCandidate) this._focusTo(7, 0);
-                else if (this._player.isActive()) this._focusTo(5, 0);
+                else this._focusInfo();
                 break;
             case 3: case 4:
-                if (this._autoCandidate) this._focusTo(7, 0);
-                else if (this._player.isActive()) this._focusTo(5, 0);
+                this._focusInfo();
                 break;
         }
     }
@@ -1159,7 +1226,7 @@ class LiveTVPage {
             case 3: case 4:
                 this._focusTo(2, this._catIdx);
                 break;
-            case 5: case 6: case 7:
+            case 5: case 6: case 7: case 8: case 9:
                 this._focusTo(4, this._chIdx);
                 break;
         }
@@ -1189,6 +1256,10 @@ class LiveTVPage {
                 break;
             case 7:
                 return this._useAutoOnce();
+            case 8:
+                return this._guide?.show();
+            case 9:
+                return this._guide?.refreshSummary();
             case 6:
                 this._stop();
                 break;
@@ -1210,7 +1281,8 @@ class LiveTVPage {
             region = 4;
             index = this._chIdx;
         }
-        if (region === 7 && !this._autoCandidate) { region = 4; index = this._chIdx; }
+        if ((region === 7 && !this._autoCandidate) || (region === 8 && this._el.guideOpen?.hidden !== false) ||
+            (region === 9 && this._el.guideRefresh?.hidden !== false)) { region = 4; index = this._chIdx; }
         if (region === 2 && !this._visCatEls.length) region = 1;
         if (region === 4 && !this._vlist) region = 3;
         this._region = region;
@@ -1244,6 +1316,12 @@ class LiveTVPage {
             case 5:
                 target = this._el.infoFs;
                 break;
+            case 8:
+                target = this._el.guideOpen;
+                break;
+            case 9:
+                target = this._el.guideRefresh;
+                break;
             case 7:
                 target = this._el.outputAuto;
                 break;
@@ -1258,6 +1336,7 @@ class LiveTVPage {
             if (region === 2) this._scrollTarget(target);
             this._prev = target;
         }
+        this._syncGuideChannel();
     }
 
     _scrollTarget(el) {
@@ -1281,6 +1360,7 @@ class LiveTVPage {
 
     _clockTick() {
         this._el.time.textContent = formatters().clock(new Date());
+        this._guide?.tick();
     }
 
     _goBack(event) {

@@ -55,6 +55,8 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'captions.size': 100, 'captions.color': 'white',
         'captions.background': 'translucent', 'captions.position': 'bottom',
         'privacy.record': 'history-progress', 'privacy.hideRecent': false,
+        'guide.mode': 'off', 'guide.zone': 'tv', 'guide.offsetMinutes': 0, 'guide.freshness': 5, 'guide.catchup': false,
+        'notifications.enabled': true, 'notifications.check': 'startup',
         'account.hideAppearanceOffer': false,
         'home.start': 'home', 'home.tab': 'recent', 'home.recentCount': 10,
         'browse.artwork': 'normal', 'live.recentDays': 7,

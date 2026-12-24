@@ -93,7 +93,18 @@ function defaults() {
             ];
         }),
     ];
-    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, ...library, offer];
+    const guide = [
+        choice('guide.mode', 'account', 1, 'off', ['off', 'now-next', 'channel'], 'guide'),
+        choice('guide.zone', 'account', 2, 'tv', ['tv', 'provider'], 'guide'),
+        choice('guide.offsetMinutes', 'account', 3, 0, Array.from({ length: 105 }, (_, index) => -720 + 15 * index), 'guide'),
+        choice('guide.freshness', 'account', 4, 5, [5, 15, 30, 60], 'guide'),
+        choice('guide.catchup', 'account', 5, false, [false, true], 'catchup'),
+    ];
+    const notifications = [
+        choice('notifications.enabled', 'account', 1, true, [true, false], 'episode-check'),
+        choice('notifications.check', 'account', 2, 'startup', ['startup', 'daily', 'manual'], 'episode-check'),
+    ];
+    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, ...library, ...guide, ...notifications, offer];
 }
 
 function scalar(value) {

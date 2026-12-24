@@ -637,7 +637,8 @@ class HomePage {
         if (!section || !list) return;
 
         const policy = viewingPrivacy();
-        const raw = policy.hideRecent ? [] : EpisodeNotificationsService.getNewEpisodes();
+        const enabled = EpisodeNotificationsService.isEnabled();
+        const raw = policy.hideRecent || !enabled ? [] : EpisodeNotificationsService.getNewEpisodes();
         const results = raw.filter(result => !this._hasCaughtUp(result, policy));
 
         const same = results.length === this._newEpisodeItems.length &&
@@ -694,7 +695,7 @@ class HomePage {
         const item = this._newEpisodeItems.find(
             r => String(r.seriesId) === String(seriesId)
         );
-        if (!item) return;
+        if (!item || !this._accountCurrent() || !EpisodeNotificationsService.isEnabled() || viewingPrivacy().hideRecent) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.SHOW_DETAILS, {
                 detail: {
