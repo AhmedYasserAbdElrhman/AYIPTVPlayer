@@ -270,6 +270,8 @@ test('episode checks honor deliberate subscriptions and disregard viewing infere
             progress: { 'episode:7:1:2': { currentTime: 20, duration: 100, percentage: 20, updatedAt: Date.now() } },
         },
     }));
+    const { default: series } = await import('../src/api/SeriesService.js');
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['7', {}]]));
     t.mock.method(auth, 'isAuthenticated', () => true);
     t.mock.method(client, 'execute', async () => ({ episodes: { 1: [
         { id: 1, episode_num: 1 }, { id: 2, episode_num: 2 }, { id: 3, episode_num: 3 },
@@ -331,6 +333,8 @@ test('Home leaves a deliberate new-episode result visible under Save neither des
     const { element } = fixture(t);
     scoped(t, 'save-neither');
     const result = { seriesId: '7', seriesName: 'Synthetic series', season: '1', episodeNum: 2, episodeId: '2' };
+    const { default: series } = await import('../src/api/SeriesService.js');
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['7', { name: 'Synthetic series' }]]));
     t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => [result]);
     const history = t.mock.method(WatchHistoryService, 'getById', () => ({ contentId: '2' }));
     const progress = t.mock.method(PlaybackProgressService, 'getLatestByPrefix', () => ({ key: 'episode:7:1:2' }));
@@ -338,8 +342,8 @@ test('Home leaves a deliberate new-episode result visible under Save neither des
     const page = new HomePage();
     page._els = { newEpisodesSection: element(), newEpisodesList: element() };
     page._buildFocusGrid();
-    page._renderNewEpisodes();
-    assert.deepEqual(page._newEpisodeItems, [result]);
+    await page._renderNewEpisodes();
+    assert.deepEqual(page._newEpisodeItems, [{ ...result, thumbnail: '' }]);
     assert.equal(history.mock.callCount(), 0);
     assert.equal(progress.mock.callCount(), 0);
 });

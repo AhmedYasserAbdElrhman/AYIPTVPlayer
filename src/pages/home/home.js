@@ -98,8 +98,19 @@ class HomePage {
         this._setFocus(0, 0);
     }
 
+    onBackground() {
+        this._episodeAccess?.abort();
+        this._episodeAccess = null;
+        this._applyEpisodeResults([]);
+    }
+
+    onForeground() {
+        this._renderNewEpisodes();
+    }
+
     destroy() {
         this._isDestroyed = true;
+        this._episodeAccess?.abort();
         this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
@@ -630,17 +641,39 @@ class HomePage {
         return caught;
     }
 
-    _renderNewEpisodes() {
-        if (!this._accountCurrent()) return;
+    async _renderNewEpisodes() {
+        if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
+        this._episodeAccess?.abort();
+        this._applyEpisodeResults([]);
+        const policy = viewingPrivacy();
+        if (policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) return;
+        const seriesIds = EpisodeNotificationsService.getNewEpisodes().map(result => result.seriesId);
+        if (!seriesIds.length) return;
+        const controller = this._episodeAccess = new AbortController();
+        const current = () => !this._isDestroyed && this._accountCurrent() && !document.hidden &&
+            this._episodeAccess === controller && !controller.signal.aborted;
+        try {
+            const access = await SeriesService.getEpisodeAccess({ current, signal: controller.signal, seriesIds });
+            if (!current() || !EpisodeNotificationsService.isEnabled()) return;
+            const policy = viewingPrivacy();
+            if (policy.hideRecent) return;
+            const results = EpisodeNotificationsService.getNewEpisodes().filter(result =>
+                access.has(String(result.seriesId)) && !this._hasCaughtUp(result, policy));
+            this._applyEpisodeResults(results.map(result => {
+                const series = access.get(String(result.seriesId));
+                return { ...result, seriesName: series.name || '', thumbnail: series.cover || '' };
+            }));
+        } catch {
+            // Unavailable access stays hidden until the provider can confirm it.
+        } finally {
+            if (this._episodeAccess === controller) this._episodeAccess = null;
+        }
+    }
+
+    _applyEpisodeResults(results) {
         const section = this._els.newEpisodesSection;
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
-
-        const policy = viewingPrivacy();
-        const enabled = EpisodeNotificationsService.isEnabled();
-        const raw = policy.hideRecent || !enabled ? [] : EpisodeNotificationsService.getNewEpisodes();
-        const results = raw.filter(result => !this._hasCaughtUp(result, policy));
-
         const same = results.length === this._newEpisodeItems.length &&
             results.every((r, i) => {
                 const previous = this._newEpisodeItems[i];
@@ -699,12 +732,7 @@ class HomePage {
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.SHOW_DETAILS, {
                 detail: {
-                    item: {
-                        series_id: item.seriesId,
-                        id: item.seriesId,
-                        name: item.seriesName,
-                        cover: item.thumbnail || '',
-                    },
+                    notificationSeriesId: String(item.seriesId),
                     type: 'series',
                 },
                 bubbles: true,

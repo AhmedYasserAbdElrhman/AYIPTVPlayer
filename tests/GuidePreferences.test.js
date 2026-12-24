@@ -47,7 +47,7 @@ test('cache freshness, forced refresh and failures retain the last good result o
     let now = 0;
     EpgService.clearCache();
     t.after(() => EpgService.clearCache());
-    const data = { epg_listings: [{ id: 1 }] };
+    const data = { epg_listings: [entry('2026-12-21T10:00Z', '2026-12-21T11:00Z', 'Synthetic')] };
     const request = t.mock.method(client, 'execute', async () => data);
     const options = { freshness: 5, clock: () => now };
     assert.deepEqual(await EpgService.getShortEpg(3, null, options), { data, stale: false });
@@ -73,6 +73,8 @@ test('verified archive windows use the provider day, reject expiry and ignore di
     assert.deepEqual(archiveRequest(program, channel, ms('2026-12-22T00:00Z'), verified),
         { streamId: 8, duration: 1800, start: '2026-12-22:01-30' });
     assert.equal(archiveRequest(program, channel, ms('2026-12-22T22:30Z'), verified), null);
+    assert.equal(archiveRequest(program, { ...channel, tv_archive_duration: true }, ms('2026-12-22T00:00Z'), verified), null);
+    assert.equal(archiveRequest(program, { ...channel, is_locked: 'unknown' }, ms('2026-12-22T00:00Z'), verified), null);
 });
 
 test('the Live guide requests short data after the selection settles and full data only on opening', async t => {
@@ -91,7 +93,7 @@ test('the Live guide requests short data after the selection settles and full da
     list.querySelectorAll = () => [];
     const close = dialog.querySelector('#guide-close');
     let release;
-    const short = t.mock.method(EpgService, 'getShortEpg', async () => ({ data: { epg_listings: [] }, stale: false }));
+    const short = t.mock.method(EpgService, 'getShortEpg', async () => ({ data: { epg_listings: [] }, stale: true }));
     const full = t.mock.method(EpgService, 'getFullEpg', () => new Promise(resolve => { release = resolve; }));
     let restored = 0;
 
@@ -108,6 +110,7 @@ test('the Live guide requests short data after the selection settles and full da
     assert.deepEqual(short.mock.calls.map(call => call.arguments[0]), [2]);
     assert.equal(full.mock.callCount(), 0);
     assert.match(summary.textContent, /الدليل غير متاح/);
+    assert.match(summary.textContent, /تعذّر التحديث/);
     open.click();
     assert.equal(full.mock.callCount(), 1);
     assert.equal(full.mock.calls[0].arguments[0], 2);
@@ -165,8 +168,7 @@ test('a synthetic verified catch-up route uses the original archive request and 
     t.mock.method(auth, 'getSession', () => session);
     t.mock.method(Date, 'now', () => ms('2026-12-22T00:00Z'));
     const channel = { stream_id: 8, tv_archive: 1, tv_archive_duration: 1, category_id: '2' };
-    t.mock.method(LiveService, 'getCategories', async () => [{ category_id: '2' }]);
-    t.mock.method(LiveService, 'getPlaybackChannel', async () => ({ channel }));
+    t.mock.method(LiveService, 'getArchiveChannel', async () => channel);
     t.mock.method(VideoPlayer.prototype, 'mount', async () => {});
     t.mock.method(VideoPlayer.prototype, 'destroy', () => {});
     t.mock.method(VideoPlayer.prototype, 'checkSleep', () => true);
@@ -193,4 +195,50 @@ test('a synthetic verified catch-up route uses the original archive request and 
     assert.equal(saveHistory.mock.callCount(), 0);
     assert.equal(savePlayback(app._currentPage), false);
     assert.equal(storage.size, 0);
+});
+
+test('Refresh now bypasses browser HTTP cache and malformed rows preserve the last valid guide', async t => {
+    EpgService.clearCache();
+    t.after(() => EpgService.clearCache());
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; });
+    const valid = { epg_listings: [entry('2026-12-21T10:00Z', '2026-12-21T11:00Z', 'Synthetic')] };
+    let body = valid;
+    const requested = [];
+    globalThis.fetch = async (_url, options) => {
+        requested.push(options.cache);
+        return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+    };
+    assert.deepEqual(await EpgService.getShortEpg(3), { data: valid, stale: false });
+    body = { epg_listings: [{ start: 'unknown' }] };
+    assert.deepEqual(await EpgService.getShortEpg(3, null, { force: true }), { data: valid, stale: true });
+    assert.equal(requested.at(-1), 'no-store');
+    body = { epg_listings: [...valid.epg_listings, null] };
+    assert.deepEqual(await EpgService.getShortEpg(3, null, { force: true }), { data: valid, stale: true });
+
+    body = { epg_listings: [] };
+    assert.equal((await EpgService.getShortEpg(4)).stale, false);
+    body = { failure: true };
+    assert.deepEqual(await EpgService.getShortEpg(4, null, { force: true }), {
+        data: { epg_listings: [] }, stale: true,
+    });
+});
+
+test('archive admission bypasses warm categories and denies malformed group or lock data', async t => {
+    const { default: service } = await import('../src/api/LiveService.js');
+    service.clearCache();
+    t.after(() => service.clearCache());
+    const channel = { stream_id: '3', category_id: '2', tv_archive: 1 };
+    let categories = [{ category_id: '2', is_locked: '0' }];
+    t.mock.method(client, 'execute', async endpoint => endpoint.action === 'get_live_categories' ? categories : [channel]);
+    const options = { session: {}, current: () => true };
+    await service.getCategories();
+    categories = [{ category_id: '2', locked: 1 }];
+    assert.equal(await service.getArchiveChannel(3, options), null);
+    categories = [{ category_id: '2', locked: 'unknown' }];
+    assert.equal(await service.getArchiveChannel(3, options), null);
+    categories = [{ unrelated: true }];
+    assert.equal(await service.getArchiveChannel(3, options), null);
+    categories = [{ category_id: '2' }];
+    assert.deepEqual(await service.getArchiveChannel(3, options), channel);
 });

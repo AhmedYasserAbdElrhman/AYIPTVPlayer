@@ -1,16 +1,18 @@
 import client from './XtreamClient.js';
+import EpgEntry from '../models/EpgEntry.js';
 import { Endpoint, Router } from './router.js';
 import { captureAccountGuard } from '../services/AccountScope.js';
 
 const EMPTY = Object.freeze({ data: null, stale: false });
 const CACHE_LIMIT = 32;
+const LISTING_LIMIT = 256;
 const GUIDE_FIELDS = {
     id: 100, epg_id: 100, channel_id: 100, title: 960, description: 4800, start: 32, end: 32, stop: 32,
     start_timestamp: 13, stop_timestamp: 13, has_archive: 5,
 };
 
 function boundedListings(listings) {
-    return listings.slice(0, 256).filter(item => item && typeof item === 'object')
+    return listings.slice(0, LISTING_LIMIT).filter(item => item && typeof item === 'object')
         .map(item => Object.fromEntries(Object.entries(GUIDE_FIELDS).flatMap(([key, limit]) => {
             const value = item[key];
             return Number.isSafeInteger(value) || typeof value === 'boolean' ||
@@ -33,7 +35,7 @@ class EpgService {
         return this._load('full:' + streamId, Endpoint.fullEpg(streamId), options);
     }
 
-    async _load(key, endpoint, { freshness = 5, force = false, clock = Date.now, current = () => true, signal } = {}) {
+    async _load(key, endpoint, { freshness = 5, force = false, clock = Date.now, current = () => true, signal, providerZone } = {}) {
         const accountCurrent = captureAccountGuard();
         const epoch = this._epoch;
         const active = () => this._epoch === epoch && accountCurrent() && current() && !signal?.aborted;
@@ -50,10 +52,14 @@ class EpgService {
         this._requests.set(key, invocation);
         const ownsRequest = () => active() && this._requests.get(key) === invocation;
         try {
-            const data = await client.execute(endpoint, { requestId: 'guide:' + key, current: ownsRequest, signal });
+            const data = await client.execute(endpoint, { requestId: 'guide:' + key, current: ownsRequest, signal, bypassHttpCache: force });
             if (!ownsRequest()) return EMPTY;
             if (!Array.isArray(data?.epg_listings)) throw new Error('Invalid guide response');
             const bounded = { epg_listings: boundedListings(data.epg_listings) };
+            const expected = Math.min(data.epg_listings.length, LISTING_LIMIT);
+            if (EpgEntry.fromApiResponse(bounded, providerZone).length !== expected) {
+                throw new Error('Invalid guide entries');
+            }
             if (this._cache.size >= CACHE_LIMIT && !this._cache.has(key)) {
                 this._cache.delete(this._cache.keys().next().value);
             }

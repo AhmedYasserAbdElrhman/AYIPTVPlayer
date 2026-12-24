@@ -1,3 +1,4 @@
+import { providerItemAllowed, providerOpenCategories } from '../services/BrowsePolicy.js';
 import { channelOutput, liveChannelEditor } from '../services/LiveChannelOutput.js';
 import { selectLiveOutput } from '../services/LiveOutputPolicy.js';
 import { isMediaId } from '../services/PlaybackReference.js';
@@ -111,6 +112,21 @@ class LiveService {
             if (!this._canAdmit(id, session, current) || error?.statusCode === 401 || error?.statusCode === 403) return denied;
             return { reason: 'catalogue-unavailable', retryable: true };
         }
+    }
+
+    async getArchiveChannel(id, { session, current, signal }) {
+        if (!this._canAdmit(id, session, current)) return null;
+        const options = { current, signal, bypassHttpCache: true };
+        try {
+            const [categories, channels] = await Promise.all([
+                client.execute(Endpoint.liveCategories(), options),
+                client.execute(Endpoint.liveStreams(), options),
+            ]);
+            if (!this._canAdmit(id, session, current) || !Array.isArray(channels)) return null;
+            const matches = channels.filter(channel => isMediaId(channel?.stream_id) && String(channel.stream_id) === String(id));
+            const open = providerOpenCategories(categories);
+            return matches.length === 1 && providerItemAllowed(matches[0], open) ? matches[0] : null;
+        } catch { return null; }
     }
 
     async checkReopen(id, options) {

@@ -87,6 +87,8 @@ test('failed individual checks retain prior results and daily time advances afte
     const earlier = { seriesId: '6', seriesName: 'Second', episodeId: '4', season: '1',
         episodeIdx: 1, episodeNum: 2, containerExtension: 'mp4' };
     assert.equal(notifications.setCheckResults([earlier], () => true, 8), true);
+    const { default: series } = await import('../src/api/SeriesService.js');
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['5', {}], ['6', {}]]));
     const execute = t.mock.method(client, 'execute', async ({ params }) => params.series_id === '6' ?
         { failure: true } : { episodes: { 1: [{ id: 1 }, { id: 2 }] } });
     assert.equal(await task.run({ clock: () => 9 }), 'partial');
@@ -189,4 +191,172 @@ test('Arabic Settings preserves a migrated Off value and confirms removal withou
     pop();
     assert.equal(EpisodeNotificationsService.isSubscribed(7), false);
     assert.deepEqual(JSON.parse(records.get(keyForData)).collections.progress, progress);
+});
+
+test('an interrupted authenticated startup resumes on the first foreground opportunity', async () => {
+    const { EpisodeCheckScheduler } = await import('../src/tasks/EpisodeCheckScheduler.js');
+    let visible = true;
+    let release;
+    let checks = 0;
+    const scheduler = new EpisodeCheckScheduler({
+        visible: () => visible,
+        settings: () => ({ enabled: true, check: 'startup' }),
+        run: async ({ current }) => {
+            checks++;
+            if (checks === 1) await new Promise(resolve => { release = resolve; });
+            return current() ? 'complete' : 'cancelled';
+        },
+    });
+    scheduler.start({});
+    const pending = scheduler.opportunity();
+    visible = false;
+    scheduler.hide();
+    release();
+    assert.equal(await pending, 'cancelled');
+    visible = true;
+    assert.equal(await scheduler.opportunity(), 'complete');
+    assert.equal(await scheduler.opportunity(), 'not-due');
+    assert.equal(checks, 2);
+});
+
+test('an invalid provider season or container preserves the previous result and timestamp', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    fixture(t);
+    const notifications = EpisodeNotificationsService;
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(notifications, 'isEnabled', () => true);
+    t.mock.method(notifications, 'getSubscriptions', () => [{ seriesId: '3', baselineEpisodeIds: [] }]);
+    t.mock.method(notifications, 'getNewEpisodes', () => [{ seriesId: '3', episodeId: '4' }]);
+    const publish = t.mock.method(notifications, 'setCheckResults', () => true);
+    const { default: series } = await import('../src/api/SeriesService.js');
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['3', {}]]));
+    let episodes = { invalid: [{ id: 6 }] };
+    t.mock.method(client, 'execute', async () => ({ episodes }));
+    assert.equal(await task.run({ clock: () => 5 }), 'failed');
+    episodes = { 1: [{ id: 6, container_extension: '.invalid/ext' }] };
+    assert.equal(await task.run({ clock: () => 6 }), 'failed');
+    assert.equal(publish.mock.callCount(), 0);
+});
+
+test('access uses the fresh category and series documents and rejects missing or malformed locks', async t => {
+    const { default: service } = await import('../src/api/SeriesService.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    service.clearCache();
+    t.after(() => service.clearCache());
+    const series = [{ series_id: '3', category_id: '1' }, { series_id: '4', category_id: '2', locked: 'unknown' }];
+    let groups = [{ category_id: '1' }, { category_id: '2' }];
+    t.mock.method(client, 'execute', async endpoint => endpoint.action === 'get_series_categories' ? groups : series);
+    await service.getCategories();
+    assert.deepEqual([...await service.getEpisodeAccess({ current: () => true })], [['3', series[0]]]);
+    groups = [{ category_id: '1', locked: 1 }, { category_id: '2' }];
+    assert.equal((await service.getEpisodeAccess({ current: () => true })).size, 0);
+    groups = { denied: true };
+    await assert.rejects(service.getEpisodeAccess({ current: () => true }), /Invalid/);
+});
+
+test('episode publishing excludes a series locked during lookup and skips already denied series', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    fixture(t);
+    const service = EpisodeNotificationsService;
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(service, 'isEnabled', () => true);
+    t.mock.method(service, 'getSubscriptions', () => ['3', '4', '5'].map(seriesId => ({ seriesId, baselineEpisodeIds: [] })));
+    t.mock.method(service, 'getNewEpisodes', () => []);
+    const published = t.mock.method(service, 'setCheckResults', () => true);
+    const visited = [];
+    let changed = false;
+    t.mock.method(client, 'execute', async endpoint => {
+        if (endpoint.action === 'get_series_categories') {
+            return [{ category_id: '1' }, { category_id: '2', locked: changed }, { category_id: '3', locked: true }];
+        }
+        if (endpoint.action === 'get_series') return [
+            { series_id: '3', category_id: '1' }, { series_id: '4', category_id: '2' }, { series_id: '5', category_id: '3' },
+        ];
+        visited.push(endpoint.params.series_id);
+        changed = true;
+        return { episodes: { 1: [{ id: 6 }] } };
+    });
+    await task.run();
+    assert.deepEqual(visited.sort(), ['3', '4']);
+    assert.deepEqual(published.mock.calls[0].arguments[0].map(result => result.seriesId), ['3']);
+});
+
+test('Home revalidates old notification cards and Details does not open a newly locked series', async t => {
+    const { register } = await import('node:module');
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
+    const { element, app } = fixture(t);
+    const result = { seriesId: '3', seriesName: 'Synthetic', season: '1', episodeNum: 2, episodeId: '2' };
+    t.mock.method(EpisodeNotificationsService, 'isEnabled', () => true);
+    t.mock.method(EpisodeNotificationsService, 'isSubscribed', () => true);
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => [result]);
+    t.mock.method(RecentCard, 'create', () => element());
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(auth, 'getSession', () => session);
+    const session = {};
+    const access = t.mock.method(SeriesService, 'getEpisodeAccess', async () => new Map([['3', { series_id: '3', name: 'Synthetic' }]]));
+    const home = new HomePage();
+    home._container = app;
+    home._els = { newEpisodesSection: element(), newEpisodesList: element() };
+    home._buildFocusGrid();
+    await home._renderNewEpisodes();
+    assert.deepEqual(home._newEpisodeItems, [{ ...result, thumbnail: '' }]);
+
+    access.mock.mockImplementation(async () => new Map());
+    const nav = new App();
+    nav._container = app;
+    nav._currentPage = home;
+    const mount = t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+    await nav._showDetails({ notificationSeriesId: '3', type: 'series' });
+    assert.equal(mount.mock.callCount(), 0);
+    await home._renderNewEpisodes();
+    assert.equal(home._newEpisodeItems.length, 0);
+    assert.equal(home._els.newEpisodesSection.style.display, 'none');
+});
+
+test('same-page remote and pointer inputs offer a due foreground daily check', async t => {
+    const { register } = await import('node:module');
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { EpisodeCheckScheduler } = await import('../src/tasks/EpisodeCheckScheduler.js');
+    const { app, doc, key } = fixture(t);
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
+    let now = 86_399_999;
+    let lastSuccess = 0;
+    let calls = 0;
+    const session = {};
+    t.mock.method(auth, 'getSession', () => session);
+    const nav = new App();
+    nav._episodes = new EpisodeCheckScheduler({
+        visible: () => !doc.hidden,
+        clock: () => now,
+        settings: () => ({ enabled: true, check: 'daily', lastSuccess }),
+        run: async () => { calls++; lastSuccess = now; return 'complete'; },
+    });
+    nav._container = app;
+    nav._bindGlobalEvents();
+    nav._episodes.start(session);
+    key('ArrowRight');
+    assert.equal(calls, 0);
+    now++;
+    key('ChannelUp');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 1);
+    now += 86_400_000;
+    doc.dispatchEvent({ type: 'click', target: app });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls, 2);
 });

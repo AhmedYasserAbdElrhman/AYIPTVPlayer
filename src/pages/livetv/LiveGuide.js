@@ -68,7 +68,7 @@ export default class LiveGuide {
     }
 
     _options(request, current, force) {
-        return { signal: request.signal, current, force, freshness: this.values['guide.freshness'] };
+        return { signal: request.signal, current, force, freshness: this.values['guide.freshness'], providerZone: this.providerZone() };
     }
 
     _paintSummary() {
@@ -85,7 +85,8 @@ export default class LiveGuide {
         this.open.setAttribute('aria-label', t('guideOpen') + ' · ' + channelName);
         this.refresh.setAttribute('aria-label', t('guideRefresh') + ' · ' + channelName);
         if (!this.short?.entries.length) {
-            this.summary.textContent = t(this.short ? 'guideUnavailable' : 'guideLoading');
+            this.summary.textContent = t(this.short ? 'guideUnavailable' : 'guideLoading') +
+                (this.short?.stale ? ' · ' + t('guideStale') : '');
             return;
         }
         const entries = nowNext(this.short.entries, Date.now(), this.values['guide.offsetMinutes']);
@@ -148,7 +149,8 @@ export default class LiveGuide {
         if (!active()) return;
         layer.request = null;
         const { entries, stale } = this._entries(result);
-        layer.status.textContent = t(stale ? 'guideStale' : entries.length ? '' : 'guideUnavailable');
+        const unavailable = entries.length ? '' : t('guideUnavailable');
+        layer.status.textContent = stale ? [unavailable, t('guideStale')].filter(Boolean).join(' · ') : unavailable;
         this._paintPrograms(entries, layer);
     }
 
@@ -204,9 +206,11 @@ export default class LiveGuide {
             return;
         }
         layer.openingArchive = true;
-        const play = await this.playArchive(entry, layer.channel, current);
+        const controller = layer.archive = new AbortController();
+        const play = await this.playArchive(entry, layer.channel, current, controller.signal);
         if (!current()) return;
         layer.openingArchive = false;
+        layer.archive = null;
         if (!play) {
             layer.status.textContent = t('guideArchiveUnavailable');
             return;
@@ -248,6 +252,7 @@ export default class LiveGuide {
         if (!this.layer || this.layer.closing || event?.repeat) return;
         this.layer.closing = true;
         this.layer.request?.abort();
+        this.layer.archive?.abort();
         navigation.requestBack(event);
     }
 
@@ -256,6 +261,7 @@ export default class LiveGuide {
         if (!layer) return;
         this.layer = null;
         layer.request?.abort();
+        layer.archive?.abort();
         this.unpush?.();
         this.unpush = null;
         document.removeEventListener('keydown', this.keydown, true);

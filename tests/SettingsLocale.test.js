@@ -167,6 +167,8 @@ test('a new-episode check stores provider titles and leaves a missing title empt
     const write = t.mock.method(notifications, 'setCheckResults', () => {});
     t.mock.method(history, 'getById', () => null);
     t.mock.method(progress, 'getLatestByPrefix', () => null);
+    const { default: series } = await import('../src/api/SeriesService.js');
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['11', {}], ['12', {}]]));
     t.mock.method(client, 'execute', async (_query, { requestId }) => ({
         episodes: { 1: [{ id: 5, episode_num: 5, ...(requestId === 'epcheck_12' && { title: 'Episode 5' }) }] },
     }));

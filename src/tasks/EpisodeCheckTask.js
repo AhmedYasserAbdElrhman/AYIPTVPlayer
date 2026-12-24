@@ -1,4 +1,6 @@
+import { isMediaExtension, isMediaId } from '../services/PlaybackReference.js';
 import client from '../api/XtreamClient.js';
+import SeriesService from '../api/SeriesService.js';
 import { Endpoint } from '../api/router.js';
 import XtreamAuth from '../api/XtreamAuth.js';
 import EpisodeNotificationsService from '../services/EpisodeNotificationsService.js';
@@ -29,15 +31,16 @@ function _flattenEpisodes(episodes) {
     const list = [];
     for (const seasonKey of Object.keys(episodes || {})) {
         const epList = episodes[seasonKey];
-        if (!Array.isArray(epList)) throw new Error('Invalid episode listing');
+        if (!isMediaId(seasonKey) || !Array.isArray(epList)) throw new Error('Invalid episode listing');
         for (const ep of epList) {
-            if (!ep || !/^\d{1,24}$/.test(String(ep.id))) throw new Error('Invalid episode');
+            const extension = ep?.container_extension ?? 'mp4';
+            if (!isMediaId(ep?.id) || !isMediaExtension(extension)) throw new Error('Invalid episode');
             list.push({
                 id: String(ep.id),
                 season: seasonKey,
                 episodeNum: Number(ep.episode_num || ep.sort || 0),
                 title: ep.title || ep.name || '',
-                containerExtension: ep.container_extension || 'mp4',
+                containerExtension: extension,
             });
         }
     }
@@ -87,7 +90,13 @@ class EpisodeCheckTask {
             const now = viewingPrivacy();
             return now.history === policy.history && now.progress === policy.progress;
         };
-        const subscriptions = EpisodeNotificationsService.getSubscriptions();
+        const followed = EpisodeNotificationsService.getSubscriptions();
+        if (!followed.length) return 'empty';
+        let access;
+        try { access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: followed.map(sub => sub.seriesId) }); }
+        catch { return current() ? 'failed' : 'cancelled'; }
+        if (!current()) return 'cancelled';
+        const subscriptions = followed.filter(sub => access.has(sub.seriesId));
         if (!subscriptions.length) return 'empty';
 
         const previous = EpisodeNotificationsService.getNewEpisodes();
@@ -134,9 +143,17 @@ class EpisodeCheckTask {
 
         if (!current()) return 'cancelled';
         if (failedIds.size === subscriptions.length) return 'failed';
-        const successTime = failedIds.size ? undefined : clock();
-        if (!EpisodeNotificationsService.setCheckResults(results, current, successTime)) return 'failed';
-        return failedIds.size ? 'partial' : 'complete';
+        try { access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: subscriptions.map(sub => sub.seriesId) }); }
+        catch { return current() ? 'failed' : 'cancelled'; }
+        if (!current()) return 'cancelled';
+        const admitted = subscriptions.filter(sub => access.has(sub.seriesId));
+        if (!admitted.length) return 'empty';
+        const failures = admitted.filter(sub => failedIds.has(sub.seriesId)).length;
+        if (failures === admitted.length) return 'failed';
+        const successTime = failures || admitted.length !== subscriptions.length ? undefined : clock();
+        const allowedResults = results.filter(result => access.has(result.seriesId));
+        if (!EpisodeNotificationsService.setCheckResults(allowedResults, current, successTime)) return 'failed';
+        return successTime === undefined ? 'partial' : 'complete';
     }
 }
 

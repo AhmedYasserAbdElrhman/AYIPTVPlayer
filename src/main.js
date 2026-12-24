@@ -20,6 +20,9 @@ import { signOutReview } from './pages/settings/AccountText.js';
 import SettingsPage from './pages/settings/SettingsPage.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import LiveService from './api/LiveService.js';
+import { mapRemoteEvent } from './input/RemoteKeyMapper.js';
+import { RemoteActions } from './input/RemoteActions.js';
+import SeriesService from './api/SeriesService.js';
 import { validGuideZone } from './models/EpgEntry.js';
 import { archiveRequest } from './services/GuidePolicy.js';
 import { isMediaId } from './services/PlaybackReference.js';
@@ -28,7 +31,7 @@ import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
 import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
-import { browseCapabilities, browseValues, createBrowseVisit, eligibleItems } from './services/BrowsePolicy.js';
+import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
@@ -158,6 +161,7 @@ export class App {
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
                 this._episodes.hide();
+                this._notificationDetailsRequest?.abort();
                 this._currentPage?.onBackground?.();
                 savePlayback(this._currentPage, {
                     fromDetails: this._playerFromDetails,
@@ -209,7 +213,7 @@ export class App {
             },
             catchup: () => this._catchupContract(),
             checkNow: () => this._episodes.checkNow(),
-            playArchive: (entry, channel, current) => this._prepareCatchup(entry, channel, current),
+            playArchive: (entry, channel, current, signal) => this._prepareCatchup(entry, channel, current, signal),
         };
     }
 
@@ -223,7 +227,7 @@ export class App {
         } catch { return null; }
     }
 
-    async _prepareCatchup(entry, selected, current) {
+    async _prepareCatchup(entry, selected, current, signal) {
         const page = this._currentPage;
         const session = XtreamAuth.getSession();
         const bridge = accountScope()?.bridge;
@@ -232,11 +236,8 @@ export class App {
             page === this._currentPage && !document.hidden;
         if (!active() || !bridge?.reader.getSnapshot().effective['guide.catchup']) return null;
         try {
-            const [{ channel }, categories] = await Promise.all([
-                LiveService.getPlaybackChannel(selected.stream_id, { session, current: active }),
-                LiveService.getCategories(),
-            ]);
-            if (!active() || !channel || String(channel.stream_id) !== String(selected.stream_id) || !eligibleItems([channel], 'live', {}, categories).length ||
+            const channel = await LiveService.getArchiveChannel(selected.stream_id, { session, current: active, signal });
+            if (!active() || !channel || String(channel.stream_id) !== String(selected.stream_id) ||
                 !archiveRequest(entry, channel, Date.now(), this._catchupContract())) return null;
             return () => {
                 if (!sameAccount() || page !== this._currentPage || document.hidden) return;
@@ -420,10 +421,39 @@ export class App {
     }
 
     async _showDetails(itemInfo, skipPush) {
+        let details = itemInfo;
+        if (itemInfo.notificationSeriesId != null) {
+            const seriesId = String(itemInfo.notificationSeriesId);
+            const page = this._currentPage;
+            const sessionCurrent = XtreamAuth.captureSessionGuard();
+            this._notificationDetailsRequest?.abort();
+            const request = this._notificationDetailsRequest = new AbortController();
+            const current = () => sessionCurrent() && page === this._currentPage && !document.hidden &&
+                this._notificationDetailsRequest === request && !request.signal.aborted;
+            const allowed = () => current() && XtreamAuth.isAuthenticated() && !viewingPrivacy().hideRecent &&
+                EpisodeNotificationsService.isEnabled() && EpisodeNotificationsService.isSubscribed(seriesId) &&
+                EpisodeNotificationsService.getNewEpisodes().some(result => String(result.seriesId) === seriesId);
+            let item;
+            try {
+                if (allowed()) {
+                    const access = await SeriesService.getEpisodeAccess({ current, signal: request.signal, seriesIds: [seriesId] });
+                    item = access.get(seriesId);
+                }
+            } catch { /* Keep the previous screen when the provider cannot verify access. */ }
+            if (!current()) return;
+            const admitted = !!item && allowed();
+            this._notificationDetailsRequest = null;
+            if (!admitted) {
+                if (skipPush) WebOSBackHandler.requestBack();
+                else page?.onForeground?.();
+                return;
+            }
+            details = { ...itemInfo, item, type: 'series' };
+        }
         this._destroyCurrent();
         this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork']);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
-        await this._currentPage.mount(this._container, itemInfo);
+        await this._currentPage.mount(this._container, details);
     }
 
     async _showPlayer(streamInfo, recovery = false) {
@@ -474,6 +504,15 @@ export class App {
     // ─── Global events ───────────────────────────────────────────
 
     _bindGlobalEvents() {
+        document.addEventListener('keydown', event => {
+            if (mapRemoteEvent(event) !== RemoteActions.OTHER) this._episodes.opportunity();
+        }, true);
+        const pointerUse = event => {
+            if (this._container.contains(event.target)) this._episodes.opportunity();
+        };
+        document.addEventListener('click', pointerUse, true);
+        document.addEventListener('wheel', pointerUse, { capture: true, passive: true });
+
         this._container.addEventListener(EVENTS.LOGIN_SUCCESS, async (e) => {
             const { session } = e.detail;
             if (!session || session !== XtreamAuth.getSession()) return;
@@ -707,6 +746,8 @@ export class App {
     }
 
     _destroyCurrent() {
+        this._notificationDetailsRequest?.abort();
+        this._notificationDetailsRequest = null;
         if (this._currentPage?.destroy) {
             this._currentPage.destroy();
         }

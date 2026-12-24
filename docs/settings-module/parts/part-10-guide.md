@@ -48,3 +48,21 @@ git --no-optional-locks diff --check
 ## Next agent
 
 The last author checkpoint is the focused and full Node suites with staged scope, whitespace and sensitive-data inspection. Review the final candidate against `0e73fa6331bbc94387093a8b66d517bb84c8847c`. First exercise rapid channel changes, failure after previous data, and a stale response after reauthentication. Then verify the Arabic guide and management flows, disable episode checks during an in-flight task, and confirm B07 prevents image requests in both restricted modes. Run both isolated builds and record the independent review. Keep catch-up gated until authorized provider and physical LG evidence exists. The candidate SHA is supplied separately.
+
+### Independent review corrections
+
+The correction starts at author candidate `599581fd86ac603aca8b7b734fa68b6572cfaac9`.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| G03 · Explicit Refresh now could reuse the HTTP cache and malformed guide data could replace the last result | Forced guide fetches bypass the browser cache. Malformed listings in the bounded response are treated as a refresh failure. A previously successful empty guide shows both the unavailable and stale messages after a failed refresh. Synthetic fetch tests inspect the actual request option. |
+| G04 · Archive admission used warm provider categories | Admission uses fresh channel and category responses. The selected channel must have one valid record in a recognized, unlocked group. Malformed category data, ambiguous or missing groups, unknown lock flags and invalid archive metadata deny replay. Source or view changes cancel pending admissions. |
+| N01 · Publication, Home or Details could expose results for a now-ineligible series | The task verifies provider series and category access before querying and again before publishing. Home validates fresh access before displaying eligible results, clears the row across hiding, and reapplies H01, H04 and B07. Opening from an old card or a Details history entry verifies current access, the current subscription and result, and the session again. History stores the notification's series ID and Details focus. |
+| N02 · Startup interrupted by hiding could be skipped, and daily checks could miss same-page activity | Startup stays eligible after cancellation. D-pad, channel keys, pointer clicks and wheel use are foreground opportunities. A due check coalesces with any in-flight run. Until the due time, remote events skip storage reads. Failed, partial or empty daily checks wait up to one minute before another same-page automatic retry. Foreground return and Check now can retry sooner. |
+| N03 · An invalid provider season or extension could discard a result while recording a successful time | Validate source episode data before finding, publishing or recording a result. An individual malformed series response behaves like another failed check and preserves its prior eligible result. |
+
+**AUTOMATED · Node v20.12.2.** Review regressions reproduced against the author candidate. After correction, the focused suites passed 240/240 and the full suite passed 471/471, with zero failures, cancellations or skips. The focused command above also included `tests/LiveEntryPoints.test.js`. Whitespace and scoped sensitive-data checks passed.
+
+**SIMULATED.** Verification used mocked provider responses and a synthetic account. The tests cover a previously warm category locking, unknown archive flags, actual browser fetch cache options, stale empty guide feedback, a series locked while its episode request was pending, a denied old Details route and same-page remote and pointer scheduling. No network or hardware was used.
+
+The last author checkpoint is green focused and full suites with a scoped diff inspection. Re-review this delta against `599581f`, then run both isolated package builds. Production catch-up remains gated pending an authorized provider sample and physical LG verification. The correction SHA is supplied separately.

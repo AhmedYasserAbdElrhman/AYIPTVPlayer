@@ -20,6 +20,7 @@ class XtreamClient {
      * @param {Object} [options={}]
      * @param {string} [options.requestId] - Unique ID to allow aborting
      * @param {AbortSignal} [options.signal] - View lifetime
+     * @param {boolean} [options.bypassHttpCache] - Require a fresh provider response
      * @returns {Promise<any>} Parsed JSON response
      */
     async execute(endpoint, options = {}) {
@@ -56,14 +57,14 @@ class XtreamClient {
         const onAbort = () => { if (ownsRequest()) this.abort(requestId); };
         signal?.addEventListener('abort', onAbort, { once: true });
         try {
-            return await this._attemptRequest(urlRequest, catalogue, isCurrent, invocation, !!options.connection);
+            return await this._attemptRequest(urlRequest, catalogue, isCurrent, invocation, !!options.connection, options.bypassHttpCache);
         } finally {
             signal?.removeEventListener('abort', onAbort);
             if (ownsRequest()) this._abortControllers.delete(requestId);
         }
     }
 
-    async _attemptRequest(urlRequest, catalogue, isCurrent, invocation, verifying) {
+    async _attemptRequest(urlRequest, catalogue, isCurrent, invocation, verifying, bypassHttpCache) {
         const { timeout, retryAttempts, retryDelay } = Settings.api;
 
         let lastError = null;
@@ -80,6 +81,7 @@ class XtreamClient {
                 const fetchOptions = {
                     ...urlRequest.toFetchOptions(),
                     signal: controller.signal,
+                    ...(bypassHttpCache && { cache: 'no-store' }),
                 };
 
                 const response = await fetch(urlRequest.url, fetchOptions);

@@ -21,6 +21,7 @@ export class EpisodeCheckScheduler {
 
     hide() {
         const pending = this.pending;
+        this.automaticAt = undefined;
         this.pending = null;
         pending?.controller.abort();
     }
@@ -39,15 +40,24 @@ export class EpisodeCheckScheduler {
     }
 
     _check(manual) {
+        if (!manual && this.automaticAt !== undefined && this.clock() < this.automaticAt) {
+            return Promise.resolve('not-due');
+        }
         if (!this.session || !this.currentAccount() || !this.visible()) return Promise.resolve('unavailable');
         const { enabled, check, lastSuccess } = this.settings();
-        if (!enabled) return Promise.resolve('unavailable');
+        if (!enabled) {
+            this.automaticAt = Infinity;
+            return Promise.resolve('unavailable');
+        }
         if (this.pending) return this.pending.promise;
         if (!manual) {
             const now = this.clock();
             const due = check === 'daily' && Number.isFinite(now) &&
                 (lastSuccess == null || now >= lastSuccess + day);
-            if (!due && (check !== 'startup' || this.checkedStartup)) return Promise.resolve('not-due');
+            if (!due && (check !== 'startup' || this.checkedStartup)) {
+                this.automaticAt = check === 'daily' && Number.isFinite(lastSuccess) ? lastSuccess + day : Infinity;
+                return Promise.resolve('not-due');
+            }
         }
 
         const controller = new AbortController();
@@ -55,14 +65,22 @@ export class EpisodeCheckScheduler {
         const current = () => this.pending === pending && this.currentAccount() && this.visible() && !controller.signal.aborted;
         const run = async () => {
             try {
-                return await this.run({ current, clock: this.clock, signal: controller.signal });
+                const result = await this.run({ current, clock: this.clock, signal: controller.signal });
+                if (check === 'startup' && current() && result !== 'cancelled' && result !== 'unavailable') {
+                    this.checkedStartup = true;
+                    this.automaticAt = Infinity;
+                }
+                if (check === 'daily' && current() && ['empty', 'partial', 'failed'].includes(result)) {
+                    // Repeated remote events should not immediately repeat a failed lookup.
+                    this.automaticAt = this.clock() + 60_000;
+                }
+                return result;
             } catch {
                 return current() ? 'failed' : 'cancelled';
             } finally {
                 if (this.pending === pending) this.pending = null;
             }
         };
-        if (check === 'startup') this.checkedStartup = true;
         pending.promise = run();
         return pending.promise;
     }

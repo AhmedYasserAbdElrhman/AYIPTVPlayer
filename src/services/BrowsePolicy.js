@@ -37,6 +37,30 @@ export function lockedCategory(category) {
     return ['locked', 'is_locked'].some(key => Number(category[key]) === 1);
 }
 
+const providerId = id => (typeof id === 'string' || Number.isSafeInteger(id)) && /^\d{1,24}$/.test(id);
+const lockValues = [undefined, false, true, 0, 1, '0', '1'];
+export function providerUnlocked(item) {
+    return !!item && lockValues.includes(item.locked) && lockValues.includes(item.is_locked) && !lockedCategory(item);
+}
+
+/** Source-specific access checks require known, unambiguous provider categories. */
+export function providerOpenCategories(categories) {
+    if (!Array.isArray(categories)) throw new TypeError('Invalid provider categories');
+    const open = new Set();
+    const known = new Set();
+    for (const category of categories) {
+        const id = String(category?.category_id);
+        if (!providerId(category?.category_id) || known.has(id)) throw new TypeError('Invalid provider category');
+        known.add(id);
+        if (providerUnlocked(category)) open.add(id);
+    }
+    return open;
+}
+
+export function providerItemAllowed(item, openCategories) {
+    return providerId(item?.category_id) && openCategories.has(String(item.category_id)) && providerUnlocked(item);
+}
+
 export function eligibleItems(items, type, values, categories = []) {
     const blocked = hiddenCategoryIds(values, type);
     for (const category of categories) if (lockedCategory(category)) blocked.add(String(category.category_id));

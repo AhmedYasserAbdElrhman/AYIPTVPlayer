@@ -1,3 +1,5 @@
+import { providerItemAllowed, providerOpenCategories } from '../services/BrowsePolicy.js';
+import { isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
 import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
@@ -45,6 +47,30 @@ class SeriesService {
             });
             return Array.isArray(data) ? data : [];
         }, { forceRefresh, ttl: categoryId ? undefined : Infinity });
+    }
+
+    /** Resolve the current source catalogue before revealing or checking followed series. */
+    async getEpisodeAccess({ current, signal, seriesIds }) {
+        const options = { current, signal, bypassHttpCache: true };
+        const [categories, series] = await Promise.all([
+            client.execute(Endpoint.seriesCategories(), options),
+            client.execute(Endpoint.series(), options),
+        ]);
+        if (!current() || signal?.aborted) return new Map();
+        const open = providerOpenCategories(categories);
+        if (!Array.isArray(series)) throw new TypeError('Invalid provider series');
+        const requested = seriesIds && new Set(seriesIds.map(String));
+        const eligible = new Map();
+        const seen = new Set();
+        for (const item of series) {
+            if (!isMediaId(item?.series_id)) continue;
+            const id = String(item.series_id);
+            if (requested && !requested.has(id)) continue;
+            if (seen.has(id)) eligible.delete(id);
+            else if (providerItemAllowed(item, open)) eligible.set(id, item);
+            seen.add(id);
+        }
+        return eligible;
     }
 
     /**
