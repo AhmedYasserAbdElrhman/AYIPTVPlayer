@@ -4,7 +4,7 @@ const PIN = /^[0-9]{4}$/;
 const CODE = /^[A-F0-9]{32}$/;
 const ID = /^[a-z0-9_-]{1,128}$/i;
 const TYPES = ['live', 'movie', 'series'];
-const LOCK = /^(live|movie|series)\/(item|category)\/[a-z0-9_-]{1,128}$/i;
+const LOCK = /^(?:[a-z0-9_-]{1,128}\/)?(live|movie|series)\/(item|category)\/[a-z0-9_-]{1,128}$/i;
 const ATTEMPT_LIMIT = 5;
 const RETRY_DELAY = 5 * 60_000;
 export const FAMILY_GRANT_MS = 15 * 60_000;
@@ -35,8 +35,13 @@ function equalHash(left, right) {
 }
 
 /** Storage is owner-bound. Every target also carries the independently verified source ID. */
-export function createContentAccess({ binding, storage, protect, unprotect, crypto, current, clock = Date.now }) {
-    const { ownerId, sourceId } = binding;
+export function createContentAccess({ binding, sourceId = binding.sourceId, storage, protect, unprotect, crypto,
+    current, clock = Date.now }) {
+    const { ownerId } = binding;
+    const prefix = sourceId === binding.sourceId ? '' : sourceId + '/';
+    const storageLock = target => prefix + keyFor(target);
+    const ownKeys = locks => [...locks].filter(key => prefix ? key.startsWith(prefix) : key.split('/').length === 3)
+        .map(key => key.slice(prefix.length));
     const storageKey = familyStorageKey(ownerId);
     let snapshot;
     let grant;
@@ -51,8 +56,9 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
         const data = raw === null ? null : JSON.parse(raw);
         if (raw !== null && !validRecord(data, binding)) throw new Error('Family record unavailable');
         const locks = new Set(data?.locks);
-        const lockTypes = new Set([...locks].map(key => key.split('/')[0]));
-        const groupTypes = new Set([...locks].filter(key => key.includes('/category/')).map(key => key.split('/')[0]));
+        const relevant = ownKeys(locks);
+        const lockTypes = new Set(relevant.map(key => key.split('/')[0]));
+        const groupTypes = new Set(relevant.filter(key => key.includes('/category/')).map(key => key.split('/')[0]));
         if (snapshot && (snapshot.data?.verifier !== data?.verifier ||
             snapshot.locks.size !== locks.size || [...snapshot.locks].some(lock => !locks.has(lock)))) revoke();
         return snapshot = { raw, data, locks, groupTypes, lockTypes };
@@ -74,10 +80,10 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
     function reason(target, { data, locks, groupTypes }) {
         if (!targetValid(target)) return 'unavailable';
         if (!data) return null;
-        if (locks.has(keyFor(target))) return target.category ? 'category' : 'item';
+        if (locks.has(storageLock(target))) return target.category ? 'category' : 'item';
         if (target.category || !groupTypes.has(target.type)) return null;
         if (!validId(target.categoryId)) return 'unavailable';
-        return locks.has(keyFor({ type: target.type, id: target.categoryId, category: true })) ? 'category' : null;
+        return locks.has(storageLock({ type: target.type, id: target.categoryId, category: true })) ? 'category' : null;
     }
 
     function lockReason(target) {
@@ -128,7 +134,7 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
         const recovery = hex(crypto.getRandomValues(new Uint8Array(16)));
         const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
         const hashes = await Promise.all([digest(pin, salt, 'pin'), digest(recovery, salt, 'recovery')]);
-        const value = JSON.stringify({ ownerId, sourceId, salt, pin: hashes[0], recovery: hashes[1] });
+        const value = JSON.stringify({ ownerId, sourceId: binding.sourceId, salt, pin: hashes[0], recovery: hashes[1] });
         const verifier = await protect(value);
         if (verifier === value) throw new Error('Family verifier unavailable');
         return { verifier, recovery };
@@ -136,7 +142,7 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
 
     async function verify(secret, kind, data) {
         const info = JSON.parse(await unprotect(data.verifier));
-        if (info.ownerId !== ownerId || info.sourceId !== sourceId || !CODE.test(info.salt) ||
+        if (info.ownerId !== ownerId || info.sourceId !== binding.sourceId || !CODE.test(info.salt) ||
             !/^[A-F0-9]{64}$/.test(info[kind])) throw new Error('Family verifier unavailable');
         const pattern = kind === 'pin' ? PIN : CODE;
         return pattern.test(secret) && equalHash(info[kind], await digest(secret, info.salt, kind));
@@ -227,6 +233,11 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
 
     return Object.freeze({
         sourceId, status, lockReason, allows, remaining, beginPlayback, revoke,
+        forSource(id, active) {
+            if (prefix || !validId(id) || id === sourceId || typeof active !== 'function') return null;
+            return createContentAccess({ binding, sourceId: id, storage, protect, unprotect, crypto,
+                current: () => current() && active(), clock });
+        },
         refresh() {
             const generation = epoch;
             try { read(); }
@@ -242,7 +253,7 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
             } catch { return () => true; }
         },
         hasLock(target) {
-            try { return targetValid(target) && read().locks.has(keyFor(target)); }
+            try { return targetValid(target) && read().locks.has(storageLock(target)); }
             catch { return false; }
         },
         hasLocks(type) {
@@ -276,7 +287,7 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
                 if (previous.data || typeof pin !== 'string' || !PIN.test(pin)) return failure('invalid');
                 const { recovery, verifier } = await newVerifier(pin);
                 if (!check()) return failure('unavailable');
-                const record = { version: 1, ownerId, sourceId, verifier, locks: [], failures: 0, blockedUntil: 0, lastAttempt: now };
+                const record = { version: 1, ownerId, sourceId: binding.sourceId, verifier, locks: [], failures: 0, blockedUntil: 0, lastAttempt: now };
                 return stage(previous, record, recovery, unchanged);
             }, authorized);
         },
@@ -306,7 +317,7 @@ export function createContentAccess({ binding, storage, protect, unprotect, cryp
                 if (!targetValid(target) || typeof locked !== 'boolean') return failure('invalid');
                 const { next, attempted, error } = await prove(previous, now, check, proof, kind);
                 if (error) return error;
-                const key = keyFor(target);
+                const key = storageLock(target);
                 const locks = new Set(next.locks);
                 if (locked) locks.add(key);
                 else locks.delete(key);

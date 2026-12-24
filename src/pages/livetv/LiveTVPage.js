@@ -64,7 +64,9 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse, guideContext, family) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse, guideContext, family, playlist, xtreamLive = LiveService) {
+        this._playlist = playlist;
+        this._xtreamLive = xtreamLive;
         this._family = family?.access;
         this._familyPrompt = family?.prompt;
         this._browse = browse;
@@ -119,6 +121,7 @@ class LiveTVPage {
         this._player = new VideoPlayer({
             reader, saveFit, createTrackAdapter, navigation: reader ? WebOSBackHandler : undefined,
             canOpenPlaybackLayer: () => !this._tuneRequest,
+            canResumeLive: playlist ? () => this.isAccountCurrent() && this._familyCanPlay(this._guidePlaying) : undefined,
             onSleep: () => this._clearPlaybackState(true),
         });
         this._vlist = null;   // VirtualList instance
@@ -128,7 +131,7 @@ class LiveTVPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, restoreState, recoveryReference = null, sleepCheckpoint, unavailable) {
+    async mount(container, restoreState, recoveryReference = null, sleepCheckpoint, unavailable, selectedChannel) {
         this._restoreSleep = sleepCheckpoint;
         this._container = container;
         this._restoreState = restoreState || null;
@@ -148,8 +151,19 @@ class LiveTVPage {
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = t('loadingChannels');
-        this._loadData(unavailable);
+        const loading = this._loadData(unavailable);
         this._focusTo(0, 0);
+        if (selectedChannel && this._playlist && await loading && this.isAccountCurrent()) {
+            const intent = typeof selectedChannel === 'object' ? selectedChannel : null;
+            const stream = this._streamById.get(String(intent?.id ?? selectedChannel));
+            if (stream && !intent) await this._activateChannel(stream, true);
+            if (stream && intent?.automatic && !this._familyLocked(stream) &&
+                (!intent.sleep || validSleepCheckpoint(intent.sleep, Date.now(), true))) {
+                this._returnTune = { stream, fullscreen: intent.fullscreen, sleep: intent.sleep };
+                if (this._waitOnReturn()) this._offerReturnedTune({ reason: 'wait-for-ok' });
+                else await this._resumeReturnedTune();
+            }
+        }
     }
 
     destroy() {
@@ -174,7 +188,7 @@ class LiveTVPage {
         this._el = {};
     }
 
-    isAccountCurrent() { return !this._destroyed && this._accountCurrent(); }
+    isAccountCurrent() { return !this._destroyed && this._accountCurrent() && (!this._playlist || this._playlist.current()); }
 
     getSleepCheckpoint() { return this._returnTune?.sleep ?? this._restoreSleep ?? this._player.getSleepCheckpoint(); }
 
@@ -184,8 +198,17 @@ class LiveTVPage {
     }
 
     isRecoveryAllowed() {
+        if (this._playlist) return false;
         const stream = this._guidePlaying ?? this._returnTune?.stream;
         return !this._familyLocked(stream) && this._historyCurrent?.() !== false;
+    }
+
+    getPlaylistRecovery() {
+        const stream = this._guidePlaying ?? this._returnTune?.stream;
+        if (!this._playlist || !this.isAccountCurrent() || !stream || this._familyLocked(stream) ||
+            this._historyCurrent?.() === false) return null;
+        return { id: stream.stream_id, sourceId: this._playlist.id, fullscreen: this._returnTune?.fullscreen ?? this._isFS,
+            sleep: this.getSleepCheckpoint() };
     }
 
     getRecoveryReference() { return this._returnTune?.reference ?? this._recoveryReference; }
@@ -258,7 +281,8 @@ class LiveTVPage {
         try {
             const [, verified] = await Promise.all([
                 browsing ? this._loadData() : null,
-                playing ? LiveService.getArchiveChannel(playing.stream_id, { session, current }) : null,
+                playing ? this._playlist ? this._playlist.item(playing.stream_id) :
+                    this._xtreamLive.getArchiveChannel(playing.stream_id, { session, current }) : null,
             ]);
             if (!current()) return;
             if (playing && (!verified || String(verified.stream_id) !== String(playing.stream_id) ||
@@ -305,7 +329,7 @@ class LiveTVPage {
     }
 
     _waitOnReturn() {
-        return this._liveSession && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
+        return (this._liveSession || this._playlist) && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
     }
 
     _offerReturnedTune(status) {
@@ -587,7 +611,7 @@ class LiveTVPage {
                 if (this._region === 4) this._focusTo(4, index);
             } else {
                 for (const el of this._el.chList.querySelectorAll('.ch-card')) {
-                    el.classList.toggle('ch-card--fav', !el.dataset.familyProtected && FavouritesService.has('live:' + el.dataset.sid));
+                    el.classList.toggle('ch-card--fav', !el.dataset.familyProtected && this._hasFavourite(el.dataset.sid));
                 }
             }
             // Update fav category count in sidebar
@@ -611,9 +635,9 @@ class LiveTVPage {
 
     async _loadData(unavailable) {
         const access = this._family;
-        const fresh = access?.hasLocks('live');
+        const fresh = !this._playlist && access?.hasLocks('live');
         const request = this._familyLoad = {};
-        const current = () => !this._destroyed && this._accountCurrent() && (!fresh ||
+        const current = () => this.isAccountCurrent() && (!fresh && !this._playlist ||
             this._familyLoad === request && !globalThis.document?.hidden);
         try {
             const verified = fresh ? await familyCatalogue(access, 'live', current, { fresh: true }) : null;
@@ -621,8 +645,9 @@ class LiveTVPage {
             const timed = Number.isFinite(catalogueFreshness());
             const [cats, streams] = verified ? [verified.groups, [...verified.entries.values()].map(entry => entry.item)]
                 : await Promise.all([
-                    LiveService.getCategories(),
-                    this._liveSession && !timed ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
+                    this._playlist ? this._playlist.getCategories() : this._xtreamLive.getCategories(),
+                    this._playlist ? this._playlist.getStreams() : this._liveSession && !timed ?
+                        this._xtreamLive.getPlaybackStreams() : this._xtreamLive.getStreams(),
                 ]);
             if (!current()) return false;
 
@@ -687,8 +712,8 @@ class LiveTVPage {
         }
 
         // Build last-watched list from watch history
-        const liveHistory = viewingPrivacy().hideRecent ? [] : WatchHistoryService.getRecent(50)
-            .filter(e => e.contentType === 'live');
+        const liveHistory = viewingPrivacy().hideRecent ? [] : this._playlist ? this._playlist.history() :
+            WatchHistoryService.getRecent(50).filter(e => e.contentType === 'live');
         this._lastWatchedList = [];
         for (const entry of liveHistory) {
             const stream = this._streamById.get(String(entry.contentId));
@@ -699,11 +724,24 @@ class LiveTVPage {
     }
 
     _rebuildFavChannelList() {
-        const favs = FavouritesService.getAll().filter(f => f.type === 'live');
-        this._favChannelList = favs.map(f => {
-            const sid = String(f.id).replace('live:', '');
-            return this._streamById.get(sid);
-        }).filter(Boolean);
+        const ids = this._playlist ? this._playlist.favourites().map(item => item.contentId) :
+            FavouritesService.getAll().filter(item => item.type === 'live').map(item => item.id.replace('live:', ''));
+        this._playlistFavouriteIds = this._playlist ? new Set(ids) : null;
+        this._favChannelList = ids.map(id => this._streamById.get(id)).filter(Boolean);
+    }
+
+    _hasFavourite(id) {
+        return this._playlist ? this._playlistFavouriteIds?.has(String(id)) : FavouritesService.has('live:' + id);
+    }
+
+    _toggleChannelFavourite(stream) {
+        if (!this.isAccountCurrent() || !stream || this._familyLocked(stream)) return;
+        if (!this._playlist) {
+            FavouritesService.toggle({ id: 'live:' + stream.stream_id, name: stream.name || '', type: 'live',
+                thumbnail: stream.stream_icon || '', meta: '' });
+        } else if (this._playlist.toggleFavourite(stream.stream_id)) {
+            this._favChangedHandler?.();
+        }
     }
 
     _updateFavCatCount() {
@@ -731,7 +769,7 @@ class LiveTVPage {
         if (this._lastWatchedList.length > 0) {
             this._addCat(LAST_WATCHED_CAT_ID, '★ ' + t('lastWatched'), this._lastWatchedList.length);
         }
-        this._addCat(RECENT_CAT_ID, '★ ' + t('recentlyAdded'), this._recentList.length);
+        if (!this._playlist) this._addCat(RECENT_CAT_ID, '★ ' + t('recentlyAdded'), this._recentList.length);
 
         for (let i = 0, n = this._cats.length; i < n; i++) {
             const c = this._cats[i];
@@ -745,7 +783,7 @@ class LiveTVPage {
 
     _addCat(id, name, count) {
         const access = this._family;
-        const locked = access && /^\d+$/.test(id) && access.isLocked(familyTarget(access, 'live', { id }, true));
+        const locked = access && (/^\d+$/.test(id) || this._playlist && /^[a-f0-9]{64}$/.test(id)) && access.isLocked(familyTarget(access, 'live', { id }, true));
         if (locked) name = familyText('protectedGroup');
         const el = document.createElement('button');
         el.className = 'cat-item';
@@ -845,7 +883,14 @@ class LiveTVPage {
         favDiv.className = 'ch-card__fav';
         favDiv.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
         el.appendChild(favDiv);
-        if (!locked && FavouritesService.has('live:' + sid)) el.classList.add('ch-card--fav');
+        if (!locked && this._hasFavourite(sid)) el.classList.add('ch-card--fav');
+        if (this._playlist && !locked) {
+            favDiv.setAttribute('title', t('favourites'));
+            favDiv.addEventListener('click', event => {
+                event.stopPropagation();
+                this._toggleChannelFavourite(stream);
+            });
+        }
 
         el.addEventListener('click', () => {
             this._chIdx = index;
@@ -940,7 +985,7 @@ class LiveTVPage {
     /* ═══════════════ PLAYBACK ═══════════════ */
 
     _streamUrl(stream) {
-        return LiveService.getStreamUrl(stream.stream_id, stream.container_extension || 'm3u8');
+        return this._xtreamLive.getStreamUrl(stream.stream_id, stream.container_extension || 'm3u8');
     }
 
     _matchesRecoveryStream(reference, stream) {
@@ -951,7 +996,7 @@ class LiveTVPage {
         return !!url && url === this._streamUrl(stream);
     }
 
-    async _activateChannel(stream) {
+    async _activateChannel(stream, preferFullscreen = false) {
         if (!stream || this._familyVisibility) return;
         if (this._family && !this._familyCanPlay(stream)) {
             const current = () => this.isAccountCurrent() && !globalThis.document?.hidden;
@@ -965,7 +1010,8 @@ class LiveTVPage {
             this._cancelTune();
             this._goFullscreen();
         } else {
-            const fullscreen = this._liveSession && this._reader.getSnapshot().saved?.['live.openMode'] === 'fullscreen';
+            const fullscreen = preferFullscreen || (this._liveSession || this._playlist) &&
+                this._reader?.getSnapshot().saved?.['live.openMode'] === 'fullscreen';
             if (await this._requestTune(stream, true, false, fullscreen) && fullscreen) this._goFullscreen();
         }
     }
@@ -993,8 +1039,14 @@ class LiveTVPage {
     }
 
     async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, options = {}) {
-        if (this._familyVisibility || ((this._liveSession || this._family) && globalThis.document?.hidden) ||
+        if (this._familyVisibility || ((this._liveSession || this._family || this._playlist) && globalThis.document?.hidden) ||
             !this._player.checkSleep() || !this._familyCanPlay(stream)) return false;
+        if (this._playlist) {
+            const admitted = this._playlist.resolve(stream.stream_id, row => this._familyCanPlay(row));
+            if (options.returning && this._returnTune === options.returning) this._returnTune = null;
+            this._setOutputInfo(admitted ? null : { reason: 'channel-unavailable' }, null);
+            return !!admitted && this._play(admitted.channel, record, false, fullscreen, sleepCheckpoint);
+        }
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
         const previous = this._tuneRequest?.previous ?? { decision: this._outputDecision, candidate: this._autoCandidate };
@@ -1015,8 +1067,8 @@ class LiveTVPage {
         }
         this._setOutputInfo({ reason: 'channel-loading' }, null);
         let result = recovery
-            ? await LiveService.getRecoveryChannel(stream.stream_id, { session, current, signal: controller.signal })
-            : await LiveService.getPlaybackChannel(stream.stream_id, { session, current,
+            ? await this._xtreamLive.getRecoveryChannel(stream.stream_id, { session, current, signal: controller.signal })
+            : await this._xtreamLive.getPlaybackChannel(stream.stream_id, { session, current,
                 allowChannel: this._family ? channel => this._familyCanPlay(channel) : undefined });
         if (!current()) return false;
         this._tuneRequest = null;
@@ -1077,7 +1129,7 @@ class LiveTVPage {
                 tsVerified: hasVerifiedLiveTs(this._reader),
                 allowChannel: this._family ? channel => this._familyCanPlay(channel) : undefined,
                 alternate: snapshot.effective?.['live.alternate'] === true };
-            output = LiveService.resolvePlayback(stream, {
+            output = this._xtreamLive.resolvePlayback(stream, {
                 ...selection, current: () => this.isAccountCurrent() && snapshot.ready,
             });
             if (recoveryReference && output.extension !== recoveryReference.extension) {
@@ -1093,7 +1145,14 @@ class LiveTVPage {
             const { format, reason } = output;
             this._setOutputInfo({ format, reason }, null);
         }
-        const url = output?.url ?? this._streamUrl(stream);
+        const playlist = this._playlist;
+        const fromPlaylist = playlist?.resolve(stream.stream_id, row => this._familyCanPlay(row));
+        if (playlist && (!fromPlaylist || globalThis.document?.hidden)) return false;
+        const url = fromPlaylist?.url ?? output?.url ?? this._streamUrl(stream);
+        if (playlist && /\.ts(?:[?#]|$)/i.test(url) && !hasVerifiedLiveTs(this._reader)) {
+            this._setOutputInfo({ reason: 'ts-unverified' }, null);
+            return false;
+        }
 
         const target = this._family && this._familyTarget(stream);
         if (this._family && !this._familyLease?.allows(target)) {
@@ -1120,7 +1179,7 @@ class LiveTVPage {
             url,
             title: protectedItem ? familyText('protectedItem') : stream.name || t('live'),
             subtitle: 'Live',
-            mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
+            mode: this._isFS && (this._liveSession || playlist) ? 'fullscreen' : 'mini',
             live: true,
             sleepCheckpoint,
             maskReopen: !!this._family,
@@ -1131,6 +1190,15 @@ class LiveTVPage {
                 if (pending) this._guide?.hide();
                 else this._syncGuideChannel();
             } : undefined,
+            ...(playlist && {
+                channelNavigation: () => this._viewStreams.length > 1,
+                authorizeReopen: async current => {
+                    const fresh = current() && this.isAccountCurrent() &&
+                        playlist.resolve(sid, row => this._familyCanPlay(row));
+                    return fresh ? { url: fresh.url, format: /\.m3u8(?:[?#]|$)/i.test(fresh.url) ? 'hls' : 'playlist' }
+                        : { reason: 'channel-unavailable' };
+                },
+            }),
             ...(output && {
                 liveOutput: { format: output.format, reason: output.reason },
                 savedChannelOutput: acceptedChannelOutput ?? output.editor?.value(),
@@ -1138,12 +1206,12 @@ class LiveTVPage {
                 liveEditor: output.editor,
                 reopenLive: acceptedChannelOutput => this._requestTune(stream, false, false, this._isFS,
                     undefined, { acceptedChannelOutput }),
-                authorizeReopen: (current, format) => LiveService.checkReopen(sid, {
+                authorizeReopen: (current, format) => this._xtreamLive.checkReopen(sid, {
                     session, output: format ?? output.format, tsVerified: selection.tsVerified,
                     allowChannel: selection.allowChannel,
                     current: () => current() && this.isAccountCurrent() && this._familyCanPlay(stream) && this._liveSession() === session,
                 }),
-                ...(output.alternate && { resolveAlternate: current => LiveService.resolveAlternate(sid, {
+                ...(output.alternate && { resolveAlternate: current => this._xtreamLive.resolveAlternate(sid, {
                     ...selection, current: () => current() && this.isAccountCurrent() && this._familyCanPlay(stream) && this._liveSession() === session,
                 }, output.format) }),
                 onAlternate: decision => this._setOutputInfo(decision, null),
@@ -1151,6 +1219,11 @@ class LiveTVPage {
         });
 
         if (document.hidden) this._resumeLive = true;
+        if (playlist) {
+            if (record || !this._historyCurrent) this._historyCurrent = historyCurrent;
+            if (record && viewingPrivacy().history && historyCurrent()) playlist.record(sid);
+            return true;
+        }
         // Record in watch history
         const entry = WatchHistoryEntry.fromPlayRequest({
             url,
@@ -1170,9 +1243,9 @@ class LiveTVPage {
     async _switchChannel(direction) {
         const length = this._viewStreams.length;
         if (length < 2 || this._player.isWaitingForLive()) return;
-        const playingIndex = this._liveSession
+        const playingIndex = this._liveSession || this._playlist
             ? this._viewStreams.findIndex(stream => String(stream.stream_id) === String(this._playingId)) : -1;
-        const wraps = this._liveSession && this._reader?.getSnapshot().effective?.['live.wrap'] === true;
+        const wraps = (this._liveSession || this._playlist) && this._reader?.getSnapshot().effective?.['live.wrap'] === true;
         const target = (playingIndex >= 0 ? playingIndex : this._chIdx) + direction;
         const newIdx = wraps ? (target + length) % length : target;
         if (newIdx < 0 || newIdx >= length ||
@@ -1349,10 +1422,10 @@ class LiveTVPage {
                 break;
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.CHANNEL_UP:
-                if (this._liveSession && this._player.isActive()) this._switchChannel(-1);
+                if ((this._liveSession || this._playlist) && this._player.isActive()) this._switchChannel(-1);
                 break;
             case RemoteActions.CHANNEL_DOWN:
-                if (this._liveSession && this._player.isActive()) this._switchChannel(1);
+                if ((this._liveSession || this._playlist) && this._player.isActive()) this._switchChannel(1);
                 break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
@@ -1360,8 +1433,7 @@ class LiveTVPage {
             case RemoteActions.RIGHT: isRtl() ? this._left() : this._right(); break;
             case RemoteActions.RED:
                 if (this._region === 4) {
-                    const s = this._viewStreams[this._chIdx];
-                    if (s && !this._familyLocked(s)) FavouritesService.toggle({ id: 'live:' + s.stream_id, name: s.name || '', type: 'live', thumbnail: s.stream_icon || '', meta: '' });
+                    this._toggleChannelFavourite(this._viewStreams[this._chIdx]);
                 }
                 break;
         }

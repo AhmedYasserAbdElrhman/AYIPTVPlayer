@@ -25,6 +25,10 @@ import { familyTarget, familyPlayTarget, familySavedTarget } from './services/Fa
 import { familyCatalogue } from './api/FamilyCatalogue.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import LiveService from './api/LiveService.js';
+import XtreamClient from './api/XtreamClient.js';
+import VodService from './api/VodService.js';
+import EpgService from './api/EpgService.js';
+import { playlistStorageKey } from './integrations/settings/PlaylistStorage.js';
 import { mapRemoteEvent } from './input/RemoteKeyMapper.js';
 import { RemoteActions } from './input/RemoteActions.js';
 import SeriesService from './api/SeriesService.js';
@@ -46,7 +50,7 @@ import { networkCapabilities } from './services/NetworkPreferences.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
 import { accountScope, configureAccountScope } from './services/AccountScope.js';
 import { createScopedViewingActions } from './services/ScopedViewingData.js';
-import { viewingPrivacy } from './services/ViewingPrivacy.js';
+import { invalidateViewingWrites, viewingPrivacy } from './services/ViewingPrivacy.js';
 import { savePlayback, clearPlayback, familyRecoveryIntent, takePlayback } from './services/PlaybackRecovery.js';
 import LiveTVPage from './pages/livetv/LiveTVPage.js';
 import MoviesPage from './pages/movies/MoviesPage.js';
@@ -101,7 +105,7 @@ export class App {
         this._episodes = new EpisodeCheckScheduler({
             run: options => EpisodeCheckTask.run(options),
             settings: () => {
-                const enabled = XtreamAuth.isAuthenticated() && EpisodeNotificationsService.isEnabled();
+                const enabled = XtreamAuth.isAuthenticated() && !this._playlist() && EpisodeNotificationsService.isEnabled();
                 const check = accountScope()?.bridge?.reader.getSnapshot().effective?.['notifications.check'] ?? 'startup';
                 return { enabled, check, lastSuccess: enabled && check === 'daily' ? EpisodeNotificationsService.lastSuccess() : undefined };
             },
@@ -144,6 +148,11 @@ export class App {
             });
         }
         XtreamAuth.onConnectionChanged = () => {
+            this._scope?.playlists?.reset();
+            clearTimeout(this._playlistExpiryTimer);
+            this._playlistExpiryTimer = null;
+            this._playlistAccess?.access.revoke();
+            this._playlistAccess = null;
             this._familyPrompt?.cancel({ history: false });
             WebOSBackHandler.resetNavigation();
             this._episodes.stop();
@@ -172,16 +181,26 @@ export class App {
             if (document.hidden) {
                 this._familyPrompt?.cancel();
                 accountScope()?.family?.revoke();
+                this._playlistAccess?.access.revoke();
+                this._scope?.playlists?.cancel();
                 this._episodes.hide();
                 this._notificationDetailsRequest?.abort();
                 this._currentPage?.onBackground?.();
-                savePlayback(this._currentPage, {
-                    fromDetails: this._playerFromDetails,
-                    listPage: this._savedPageId,
-                    listState: this._savedPageState,
-                });
+                const playlists = this._scope?.playlists;
+                if (this._playlist()) {
+                    const intent = this._currentPage?.getPlaylistRecovery?.();
+                    if (!intent || !viewingPrivacy().history || !playlists.saveResume(intent)) playlists.clearResume();
+                } else {
+                    savePlayback(this._currentPage, {
+                        fromDetails: this._playerFromDetails,
+                        listPage: this._savedPageId,
+                        listState: this._savedPageState,
+                    });
+                }
             } else {
+                if (this._expirePlaylistIfNeeded()) return;
                 clearPlayback();
+                this._scope?.playlists?.clearResume();
                 this._currentPage?.onForeground?.();
                 this._episodes.opportunity();
             }
@@ -347,6 +366,21 @@ export class App {
     }
 
     async _showAuthenticated(session) {
+        if (this._scope?.playlists) {
+            await this._scope.playlists.hydrate();
+            if (session !== XtreamAuth.getSession()) return;
+            if (this._playlist()) {
+                this._schedulePlaylistExpiry();
+                clearPlayback();
+                const intent = this._scope.playlists.takeResume();
+                if (intent && viewingPrivacy().history) {
+                    await this._showHome(session);
+                    if (session !== XtreamAuth.getSession() || !this._playlist()) return;
+                    return this._showLiveTV(false, null, null, undefined, undefined, intent);
+                }
+                return this._showStart(session);
+            }
+        }
         const family = this._family();
         let admitted;
         if (family) {
@@ -371,7 +405,8 @@ export class App {
 
     async _showStart(session) {
         const reader = accountScope()?.bridge?.reader;
-        const start = browseValues(reader)['home.start'];
+        const preference = browseValues(reader)['home.start'];
+        const start = this._playlist() && preference !== 'live' ? 'home' : preference;
         const destinations = { live: PAGES.LIVETV, movies: PAGES.MOVIES, series: PAGES.SERIES };
         const target = Object.prototype.hasOwnProperty.call(destinations, start) ? destinations[start] : null;
         if (!target) return this._showHome(session);
@@ -395,6 +430,8 @@ export class App {
         const reader = accountScope()?.bridge?.reader;
         const page = this._currentPage = new HomePage({
             family: this._family(),
+            playlist: this._playlist(),
+            playlistAccess: this._familyForPlaylist()?.access,
             browse: reader ? browseValues(reader) : undefined,
             signOut: minute => this._currentPage === page && this._signOut(minute),
         });
@@ -411,16 +448,24 @@ export class App {
         const bridge = scope ? scope.bridge : legacySettings(current);
         const diagnostics = scope && bridge ? createDiagnosticsActions(scope,
             () => current() && XtreamAuth.isAuthenticated(), appinfo.version) : undefined;
+        const xtreamViewing = createScopedViewingActions(scope, kind => {
+            if (kind === 'favourites') FavouritesService.refresh();
+            if (kind === 'progress') PlaybackProgressService.invalidate();
+        });
+        const viewing = () => this._playlist()?.viewingActions ?? xtreamViewing;
         this._homeReturn = homeReturn;
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
             account: bridge?.account, library: bridge?.appearanceLibrary, guideContext: this._guideContext(),
-            family: scope?.family ? { access: scope.family, prompt: this._familyPrompt } : null,
-            viewingActions: createScopedViewingActions(scope, kind => {
-                if (kind === 'favourites') FavouritesService.refresh();
-                if (kind === 'progress') PlaybackProgressService.invalidate();
-            }),
+            family: scope?.family ? { access: scope.family, prompt: this._familyPrompt,
+                activePlaylist: () => this._playlist(), playlistFamily: () => this._familyForPlaylist()?.access } : null,
+            playlists: scope?.playlists?.management, activePlaylist: () => this._playlist(),
+            viewingActions: xtreamViewing && {
+                list: (...args) => viewing()?.list(...args),
+                review: (...args) => viewing()?.review(...args),
+                remove: (...args) => viewing()?.remove(...args),
+            },
             eraseLocal: () => this._currentPage === page && this._eraseLocal(),
             readSummary: scope && bridge ? XtreamAuth.captureAccountSummary() : null, diagnostics,
             reviewSignOut: language => signOutReview(scope, language),
@@ -432,15 +477,19 @@ export class App {
         });
     }
 
-    async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint, unavailable) {
+    async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint, unavailable, selectedChannel) {
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'live', XtreamAuth.captureSessionGuard()) : undefined;
+        const playlist = this._playlist();
         const page = this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
-            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
-            this._createTrackAdapter, visit, this._guideContext(), this._family());
+            bridge && !playlist ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
+            this._createTrackAdapter, playlist ? undefined : visit, playlist ? undefined : this._guideContext(),
+            playlist ? this._familyForPlaylist(playlist) : this._family(), playlist,
+            this._scope?.playlists?.selected().live);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
-        await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, recoveryReference, sleepCheckpoint, callback), unavailable);
+        await this._mountCatalogue(page, callback => page.mount(this._container, playlist ? null : restoreState,
+            playlist ? null : recoveryReference, sleepCheckpoint, callback, selectedChannel), unavailable);
     }
 
     async _mountCatalogue(page, mount, unavailable) {
@@ -462,6 +511,7 @@ export class App {
     }
 
     async _showMovies(skipPush, restoreState, unavailable) {
+        if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
         this._destroyCurrent();
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
@@ -472,6 +522,7 @@ export class App {
     }
 
     async _showSeries(skipPush, restoreState, unavailable) {
+        if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
         this._destroyCurrent();
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
@@ -479,6 +530,67 @@ export class App {
         const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit, this._family());
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
+    }
+
+    _playlist() {
+        const source = this._scope?.playlists?.selected();
+        return source?.kind === 'playlist' ? source : undefined;
+    }
+
+    _familyForPlaylist(source = this._playlist()) {
+        const base = accountScope()?.family;
+        if (!source || !base?.status().enabled) return;
+        if (this._playlistAccess?.source !== source) {
+            this._playlistAccess?.access.revoke();
+            const access = base.forSource(source.id, source.current);
+            if (!access) return;
+            this._playlistAccess = { source, access, prompt: this._familyPrompt };
+        }
+        return this._playlistAccess.access.status().enabled ? this._playlistAccess : undefined;
+    }
+
+    _schedulePlaylistExpiry() {
+        clearTimeout(this._playlistExpiryTimer);
+        this._playlistExpiryTimer = null;
+        const seconds = XtreamAuth.getSession()?.userInfo?.expiryTimestamp;
+        if (!this._playlist() || !Number.isFinite(seconds)) return;
+        const delay = Math.max(0, seconds * 1000 + 1 - Date.now());
+        this._playlistExpiryTimer = setTimeout(() => {
+            if (!this._expirePlaylistIfNeeded()) this._schedulePlaylistExpiry();
+        }, Math.min(delay, 2_147_483_647));
+    }
+
+    _expirePlaylistIfNeeded() {
+        if (this._playlistExpiryTimer === null || this._playlistExpiryTimer === undefined || !XtreamAuth.isExpired()) return false;
+        this._scope?.playlists?.reset();
+        this._onPlaylistChanged();
+        this._showHome(XtreamAuth.getSession(), true);
+        return true;
+    }
+
+    _onPlaylistChanged() {
+        this._familyPrompt?.cancel({ history: false });
+        this._scope?.family?.revoke();
+        this._playlistAccess?.access.revoke();
+        this._playlistAccess = null;
+        const binding = this._scope?.capture();
+        if (binding) {
+            invalidateViewingWrites(binding, 'history', { scope: 'all' });
+            invalidateViewingWrites(binding, 'progress', { scope: 'all' });
+        }
+        clearPlayback();
+        this._episodes.hide();
+        this._notificationDetailsRequest?.abort();
+        this._savedPageId = this._savedPageState = this._homeReturn = null;
+        this._playerFromDetails = false;
+        if (this._currentPage?.constructor.PAGE_ID !== PAGES.SETTINGS) this._destroyCurrent();
+        XtreamClient.abortAll();
+        LiveService.clearCache();
+        SeriesService.clearCache();
+        VodService.clearCache();
+        EpgService.clearCache();
+        ImageCache.clear();
+        this._schedulePlaylistExpiry();
     }
 
     _family() {
@@ -504,6 +616,7 @@ export class App {
     }
 
     async _showDetails(itemInfo, skipPush) {
+        if (this._playlist()) return;
         const family = this._family();
         const fromPage = this._currentPage;
         let details = itemInfo;
@@ -571,6 +684,7 @@ export class App {
     }
 
     async _showPlayer(streamInfo, recovery = false, priorAdmission) {
+        if (this._playlist()) return;
         const family = this._family();
         let familyPlayback;
         if (family) {
@@ -642,6 +756,19 @@ export class App {
     // ─── Global events ───────────────────────────────────────────
 
     _bindGlobalEvents() {
+        if (this._scope?.playlists) window.addEventListener('storage', async event => {
+            const source = this._scope.playlists;
+            const bound = this._scope.capture();
+            if (!bound || event.key !== playlistStorageKey(bound.ownerId)) return;
+            this._onPlaylistChanged();
+            this._destroyCurrent();
+            source.reset();
+            await source.hydrate();
+            if (this._scope.isCurrent(bound)) {
+                this._schedulePlaylistExpiry();
+                this._showHome(XtreamAuth.getSession(), true);
+            }
+        });
         if (this._familyPrompt) window.addEventListener('storage', event => {
             const scope = accountScope();
             const bound = scope?.capture();
@@ -743,6 +870,10 @@ export class App {
                     return;
                 }
 
+                if (this._playlist() && [PAGES.MOVIES, PAGES.SERIES, PAGES.DETAILS, PAGES.PLAYER].includes(state.page)) {
+                    await this._showHome(XtreamAuth.getSession(), true);
+                    return;
+                }
                 switch (state.page) {
                     case PAGES.HOME: {
                         this._episodes.opportunity();
@@ -812,6 +943,15 @@ export class App {
     }
 
     async _openHistoryItem(itemId) {
+        const source = this._playlist();
+        if (source) {
+            const [kind, sourceId, contentId, ...rest] = String(itemId).split(':');
+            if (kind !== 'playlist' || sourceId !== source.id || rest.length || !source.item(contentId)) return;
+            const known = source.favourites().some(item => item.id === itemId) ||
+                !viewingPrivacy().hideRecent && source.history().some(item => item.id === itemId);
+            if (known) await this._showLiveTV(false, null, null, undefined, undefined, contentId);
+            return;
+        }
         const family = this._family();
         const entry = viewingPrivacy().hideRecent ? null : WatchHistoryService.getById(itemId);
         const scopedLive = accountScope()?.bridge?.reader;
@@ -910,7 +1050,7 @@ export class App {
 // Keep the combined storage and lifecycle mode gated until approved for activation.
 const RETENTION_ENABLED = false;
 export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1',
-    verifyCatchup } = {}) {
+    verifyCatchup, playlists = import.meta.env?.VITE_SETTINGS_PLAYLISTS === '1' } = {}) {
     const verified = enabled && mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
     const mediaCapabilities = {};
     if (verified) {
@@ -927,7 +1067,12 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
             }
         }
     }
+    let app;
     const scope = enabled ? createRetainedAccountScope({
+        playlistOptions: playlists ? {
+            sessionActive: () => XtreamAuth.isAuthenticated() && !XtreamAuth.isExpired(),
+            changed: () => app._onPlaylistChanged(),
+        } : undefined,
         settingsOptions: { capabilities: {
             ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
@@ -936,5 +1081,5 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
             'notifications.enabled': true, 'notifications.check': true,
         } },
     }) : null;
-    return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined, verifyCatchup);
+    return app = new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined, verifyCatchup);
 }

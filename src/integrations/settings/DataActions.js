@@ -1,3 +1,4 @@
+import { clearPlaylistSecrets, playlistStorageKey } from './PlaylistStorage.js';
 import { retentionDeadline } from '../../settings/index.js';
 export const familyStorageKey = ownerId => 'iptv_family_protection.' + ownerId;
 
@@ -51,8 +52,8 @@ export function createDataActions({ storage, removeCredentials }) {
         return storage.getItem(key) === null;
     }
 
-    function clearTransient({ ownerId }) {
-        try { return remove('iptv_suspended_playback.' + ownerId); }
+    function clearTransient(record) {
+        try { return remove('iptv_suspended_playback.' + record.ownerId) && clearPlaylistSecrets(storage, record); }
         catch { return false; }
     }
 
@@ -72,6 +73,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 'iptv_appearance.' + record.styleId,
                 'iptv_suspended_playback.' + record.ownerId,
                 familyStorageKey(record.ownerId),
+                playlistStorageKey(record.ownerId),
             ];
             // An absent directory row proves completion only if its exact keys are already gone.
             if (!rows.length) return keys.every(key => storage.getItem(key) === null);
@@ -82,7 +84,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 if (key !== keys[1] && key !== keys[4]) {
                     const data = JSON.parse(value);
                     if (data?.version !== 1 || data.ownerId !== record.ownerId ||
-                        ([keys[0], keys[5]].includes(key) && data.sourceId !== record.sourceId) ||
+                        ([keys[0], keys[5], keys[6]].includes(key) && data.sourceId !== record.sourceId) ||
                         (key === keys[3] && data.styleId !== record.styleId)) return false;
                 }
             }

@@ -1,0 +1,321 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+
+async function fixture(options = {}) {
+    const { createSourceRegistry } = await import('../src/sources/SourceRegistry.js');
+    const { createXtreamSource } = await import('../src/sources/XtreamSource.js');
+    const data = new Map();
+    const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+        removeItem: key => data.delete(key) };
+    const binding = { ownerId: 'owner-00000000000001', sourceId: 'xtream-0000000000001', activationId: 'activation-00000001' };
+    let active = binding;
+    const catalog = {
+        counts: { valid: 2, rejected: 0, groups: 1 },
+        entries: [{ id: 'a', groupId: 'group', group: 'News', name: 'A', url: 'https://media.invalid/secret' },
+            { id: 'b', groupId: 'group', group: 'News', name: 'B', url: 'https://media.invalid/second' }],
+    };
+    let fetch = async () => catalog;
+    let serial = 0;
+    const switched = [];
+    const protection = new Map();
+    const registry = createSourceRegistry({ storage, crypto: webcrypto, xtream: createXtreamSource(), capture: () => active,
+        current: captured => captured === active, issueId: () => 'playlist-' + String(++serial).padStart(16, '0'),
+        protect: async value => {
+            const ref = 'protected-' + protection.size;
+            protection.set(ref, value);
+            return ref;
+        },
+        unprotect: async value => protection.get(value), fetch: (...args) => fetch(...args),
+        changed: detail => switched.push(detail), ...options });
+    return { registry: { ...registry.management, ...registry }, switched, data, catalog, binding,
+        setFetch: next => { fetch = next; }, setActive: next => { active = next; } };
+}
+
+const address = 'https://list.invalid/secret';
+async function imported(registry) {
+    return registry.confirmImport(await registry.preview(address));
+}
+
+test('preview and confirm never switch Xtream or persist usable URLs', async () => {
+    const { registry, switched, data } = await fixture();
+    const preview = await registry.preview(address);
+    assert.deepEqual(preview, { valid: 2, rejected: 0, groups: 1 });
+    assert.equal(data.size, 0);
+    registry.cancel();
+    assert.equal((await registry.confirmImport(preview)).ok, false);
+    const result = await imported(registry);
+    assert.equal(result.ok, true);
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.deepEqual(switched, []);
+    assert.doesNotMatch(JSON.stringify([...data]), /https:|secret/);
+    assert.equal(registry.select(result.id).ok, true);
+    assert.equal(registry.selected().kind, 'playlist');
+    assert.equal(switched.length, 1);
+});
+
+test('refresh preserves the last good list on failure and reconciles IDs on success', async () => {
+    const { registry, catalog, setFetch } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const old = registry.selected();
+    old.toggleFavourite('a');
+    old.record('a');
+    setFetch(async () => { throw new Error('synthetic failure'); });
+    assert.equal((await registry.refresh(id)).ok, false);
+    assert.equal(old.current(), true);
+    setFetch(async () => ({ ...catalog, entries: [{ ...catalog.entries[0], name: 'Renamed' }, catalog.entries[1]] }));
+    assert.equal((await registry.refresh(id)).ok, true);
+    assert.equal(old.current(), false);
+    const source = registry.selected();
+    assert.equal(source.favourites()[0].name, 'Renamed');
+    assert.equal(source.history()[0].name, 'Renamed');
+    assert.equal(old.record('b'), false);
+    const review = registry.reviewRemoval(id);
+    assert.deepEqual(review, { favourites: 1, history: 1 });
+    assert.equal(registry.remove(review).ok, true);
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.deepEqual(registry.list(), []);
+});
+
+test('late previews and old writes cannot cross the authenticated owner', async () => {
+    const { registry, setActive, binding, setFetch, catalog } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const old = registry.selected();
+    let done;
+    setFetch(() => new Promise(resolve => { done = resolve; }));
+    const pending = registry.preview(address);
+    setActive({ ...binding, ownerId: 'owner-00000000000002' });
+    done(catalog);
+    await assert.rejects(pending, { code: 'cancelled' });
+    assert.deepEqual(registry.list(), []);
+    assert.equal(old.resolve('a'), null);
+    assert.equal(old.toggleFavourite('a'), false);
+});
+
+test('one Family credential shares throttling while locks, grants and leases are source-local', async () => {
+    const { createContentAccess } = await import('../src/services/ContentAccess.js');
+    const data = new Map();
+    const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+    const binding = { ownerId: 'fixture-owner', sourceId: 'fixture-xtream' };
+    const access = createContentAccess({ binding, storage, crypto: webcrypto, current: () => true,
+        protect: async value => 'fixture:' + value, unprotect: async value => value.slice(8) });
+    assert.equal((await access.stageActivation('1234')).commit().ok, true);
+    assert.equal(typeof access.forSource, 'function');
+    let active = true;
+    const playlist = access.forSource('fixture-playlist', () => active);
+    const target = { type: 'live', id: '42', sourceId: playlist.sourceId };
+    const xtream = { ...target, sourceId: binding.sourceId };
+    assert.equal((await playlist.setLock(target, true, '1234')).ok, true);
+    assert.equal(playlist.allows(target), false);
+    assert.equal(access.allows(xtream), true);
+    assert.equal(access.allows(target), false);
+    assert.equal((await playlist.unlock(target, '0000')).code, 'incorrect');
+    assert.equal((await playlist.unlock(target, '1234')).ok, true);
+    const lease = playlist.beginPlayback(target);
+    assert.equal(lease.allows(target), true);
+    active = false;
+    assert.equal(lease.allows(target), false);
+    assert.equal(playlist.allows(target), false);
+});
+
+test('logout strips protected addresses and U06 or expiry removes the playlist owner slot', async () => {
+    const { createDataActions, ACCOUNT_DIRECTORY } = await import('../src/integrations/settings/DataActions.js');
+    const { registry, data, binding } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    registry.selected().record('a');
+    const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+        removeItem: key => data.delete(key) };
+    const actions = createDataActions({ storage, removeCredentials: () => true });
+    const owner = { ...binding, styleId: 'style-00000000000001' };
+    const slotKey = 'iptv_playlist_sources.' + owner.ownerId;
+    assert.equal(actions.clearTransient(owner), true);
+    assert.equal(JSON.parse(data.get(slotKey)).lists[0].sealed, null);
+    assert.equal(JSON.parse(data.get(slotKey)).lists[0].viewing.history.length, 1);
+    storage.setItem(ACCOUNT_DIRECTORY, JSON.stringify({ version: 1, owners: [{ identity: owner }] }));
+    assert.equal(actions.purge({ ...owner, state: 'erasing' }), true);
+    assert.equal(data.has(slotKey), false);
+});
+
+test('Settings opens an Arabic playlist section and requires confirmation to switch sources', async t => {
+    const { fixture: dom } = await import('./helpers/SettingsDom.js');
+    const { default: SettingsPage } = await import('../src/pages/settings/SettingsPage.js');
+    const { registry } = await fixture();
+    await imported(registry);
+    let page;
+    const { doc, app, key, pop } = dom(t, { beforeCleanup: () => page?.destroy() });
+    doc.documentElement.lang = 'ar';
+    page = new SettingsPage({ playlists: registry, reader: {
+        getSnapshot: () => ({ effective: {}, saved: {} }), listSections: () => [], subscribe: () => () => {},
+    } });
+    await page.mount(app);
+    const section = page.sectionButtons.find(button => button.textContent === 'المصادر');
+    assert.ok(section);
+    section.click();
+    page.rowButtons[1].click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.root.dir, 'rtl');
+    const playlist = page.picker.choices.at(-1).button;
+    playlist.click();
+    assert.equal(registry.selected().kind, 'xtream');
+    key('ArrowDown');
+    key('ArrowDown');
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(registry.selected().kind, 'playlist');
+    pop();
+    assert.equal(page.picker.root, null);
+});
+
+test('playlist viewing deletion and recovery are confined to the source and exact session', async () => {
+    const { registry, binding, setActive, data } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const source = registry.selected();
+    source.toggleFavourite('a');
+    source.record('a');
+    assert.equal(registry.saveResume({ sourceId: id, id: 'a', fullscreen: true }), true);
+    assert.doesNotMatch(JSON.stringify([...data]), /https:|secret/);
+    assert.deepEqual(registry.takeResume(), { id: 'a', fullscreen: true, sleep: undefined, automatic: true });
+    assert.equal(registry.takeResume(), null);
+
+    const viewing = source.viewingActions;
+    const review = viewing.review('history', { scope: 'item', id: 'live:a' });
+    assert.deepEqual(review, { count: 1 });
+    assert.equal(viewing.remove(review).ok, true);
+    assert.equal(source.history().length, 0);
+    assert.equal(source.favourites().length, 1);
+
+    assert.equal(registry.saveResume({ sourceId: id, id: 'a', fullscreen: false }), true);
+    registry.reset();
+    setActive({ ...binding, activationId: 'activation-00000002' });
+    assert.equal(await registry.hydrate(), true);
+    assert.equal(registry.takeResume(), null);
+    assert.equal(viewing.remove(review).ok, false);
+});
+
+test('Live tunes literal playlist streams with no Xtream output construction and honors H01', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { registry } = await fixture();
+    const binding = {};
+    let record = 'progress-only';
+    const reader = { getSnapshot: () => ({ ready: true, saved: { 'privacy.record': record, 'live.output': 'ts' }, effective: {} }) };
+    configureAccountScope({ retention: {}, capture: () => binding, isCurrent: captured => captured === binding,
+        bridge: { reader }, dispose() {} });
+    globalThis.document = { hidden: false };
+    t.after(() => { configureAccountScope(null); delete globalThis.document; });
+    const { id } = await imported(registry);
+    registry.select(id);
+    const source = registry.selected();
+    const xtream = { getStreamUrl: t.mock.fn(() => { throw new Error('unexpected Xtream call'); }) };
+    const page = new LiveTVPage(undefined, reader, undefined, undefined, undefined, undefined,
+        undefined, undefined, null, source, xtream);
+    page._el = { infoName: {}, playerPanel: { classList: { add() {} } }, chList: { querySelectorAll: () => [] } };
+    const load = t.mock.method(page._player, 'load', () => {});
+    assert.equal(await page._requestTune(source.item('a')), true);
+    assert.equal(load.mock.calls[0].arguments[0].url, 'https://media.invalid/secret');
+    assert.equal(source.history().length, 0);
+    record = 'history-progress';
+    assert.equal(await page._requestTune(source.item('b')), true);
+    assert.equal(source.history()[0].contentId, 'b');
+    registry.select(null);
+    assert.equal(await page._requestTune({ stream_id: 'b' }), false);
+    const retry = load.mock.calls[1].arguments[0].authorizeReopen;
+    assert.deepEqual(await retry(() => true), { reason: 'channel-unavailable' });
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(xtream.getStreamUrl.mock.callCount(), 0);
+});
+
+test('managed source changes fail closed without fresh Family authority', async () => {
+    let permitted = true;
+    const proof = { approved: true };
+    const { registry, catalog, setFetch } = await fixture({ authorize: ticket => permitted && ticket === proof });
+    const preview = await registry.preview(address);
+    assert.equal((await registry.confirmImport(preview)).ok, false);
+    const imported = await registry.confirmImport(preview, null, proof);
+    assert.equal(imported.ok, true);
+    assert.equal(registry.select(imported.id).ok, false);
+    assert.equal(registry.select(imported.id, proof).ok, true);
+
+    let done;
+    setFetch(() => new Promise(resolve => { done = resolve; }));
+    const pending = registry.refresh(imported.id, proof);
+    permitted = false;
+    done(catalog);
+    assert.equal((await pending).ok, false);
+    assert.equal(registry.selected().item('a').name, 'A');
+    assert.equal(registry.remove(registry.reviewRemoval(imported.id), proof).ok, false);
+    assert.equal(registry.selected().kind, 'playlist');
+});
+
+test('reattaching a signed-out source requires the original address and keeps stable viewing IDs', async () => {
+    const { clearPlaylistSecrets } = await import('../src/integrations/settings/PlaylistStorage.js');
+    const { registry, data, binding } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    registry.selected().record('a');
+    const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+    assert.equal(clearPlaylistSecrets(storage, binding), true);
+    registry.reset();
+    assert.equal(await registry.hydrate(), true);
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.equal((await registry.confirmImport(await registry.preview('https://other.invalid/secret'), id)).code, 'address-changed');
+    assert.equal((await registry.confirmImport(await registry.preview(address + '?updated=1'), id)).id, id);
+    registry.select(id);
+    assert.equal(registry.selected().history()[0].contentId, 'a');
+});
+
+test('identical channel IDs in different lists can only reach the selected source data', async () => {
+    const { registry, setFetch, catalog } = await fixture();
+    const first = await imported(registry);
+    setFetch(async () => ({ ...catalog, entries: catalog.entries.map(item => ({
+        ...item, name: 'Other ' + item.name, url: item.url.replace('media.invalid', 'other.invalid'),
+    })) }));
+    const second = await registry.confirmImport(await registry.preview('https://second.invalid/list'));
+    assert.notEqual(first.id, second.id);
+    registry.select(first.id);
+    const source = registry.selected();
+    source.toggleFavourite('a');
+    assert.equal(source.resolve('a').channel.name, 'A');
+    registry.select(second.id);
+    assert.equal(source.resolve('a'), null);
+    assert.equal(registry.selected().resolve('a').channel.name, 'Other A');
+    assert.deepEqual(registry.selected().favourites(), []);
+    registry.select(first.id);
+    assert.equal(registry.selected().favourites()[0].contentId, 'a');
+});
+
+test('the 14-day deadline purges only the signed-out owner playlist slot', async () => {
+    const { createDataActions, ACCOUNT_DIRECTORY } = await import('../src/integrations/settings/DataActions.js');
+    const { createAccountRetention, RETENTION_MS } = await import('../src/settings/index.js');
+    const { registry, binding, setActive, data } = await fixture();
+    const original = { ...binding, generation: 1, styleId: 'style-00000000000001' };
+    const other = { ownerId: 'owner-00000000000002', sourceId: 'xtream-0000000000002',
+        activationId: 'activation-00000002', generation: 1, styleId: 'style-00000000000002' };
+    await imported(registry);
+    setActive(other);
+    const savedForOther = await imported(registry);
+    registry.select(savedForOther.id);
+    data.set(ACCOUNT_DIRECTORY, JSON.stringify({ version: 1, owners: [original, other].map(identity => ({ identity })) }));
+    const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value),
+        removeItem: key => data.delete(key) };
+    let time = 1000;
+    const retention = createAccountRetention({
+        clock: () => time, port: createDataActions({ storage, removeCredentials: () => true }),
+    });
+    assert.equal(retention.begin(original).ok, true);
+    assert.equal(retention.recover().ok, true);
+    const originalKey = 'iptv_playlist_sources.' + original.ownerId;
+    assert.equal(JSON.parse(data.get(originalKey)).lists[0].sealed, null);
+    time += RETENTION_MS - 1;
+    assert.equal(retention.recover().ok, true);
+    assert.equal(data.has(originalKey), true);
+    time++;
+    assert.equal(retention.recover().ok, true);
+    assert.equal(data.has(originalKey), false);
+    assert.equal(registry.selected().id, savedForOther.id);
+    assert.equal(registry.selected().item('a').name, 'A');
+});

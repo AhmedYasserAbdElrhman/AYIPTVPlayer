@@ -71,6 +71,11 @@ export default class SettingPicker {
         this.cancel = this._button(options.cancelLabel || this.t(options.preview ? 'restore' : 'cancel'), () => this.close());
         this.keep = this._button(options.confirmLabel || this.t(this.hasChoice ? 'keep' : 'confirm'), () => this._confirm());
         this.buttons = [...this.choices.map(choice => choice.button), this.cancel];
+        if (options.editor) {
+            const edit = this._button(options.editorLabel, () => options.editor.focus());
+            query('.setting-picker__options').append(edit, options.editor);
+            this.buttons.unshift(edit);
+        }
         if (options.scrollDetailLabel) this.buttons.unshift(this.detail);
         actions.append(this.cancel);
         if (!options.actionChoices && options.confirm) {
@@ -255,6 +260,7 @@ export default class SettingPicker {
     close(event) {
         if (!this.root || this.closing) return;
         this.closing = true;
+        if (!this.committed) this.options.onCancel?.();
         this._cancelPreview();
         this.navigation.requestBack(event);
     }
@@ -305,12 +311,13 @@ export default class SettingPicker {
         this.committed = false;
         this.noTimeout = false;
         this.duration = undefined;
-        const { invoker, background, onClose } = this.options;
+        const { invoker, background, onClose, onDispose } = this.options;
         this.options = null;
         if (background) {
             background.inert = this.previousInert;
             background.removeAttribute('aria-hidden');
         }
+        onDispose?.();
         if (restoreFocus) {
             if (!background?.hidden) invoker?.focus({ preventScroll: true });
             onClose?.();

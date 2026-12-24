@@ -21,7 +21,7 @@ export default class PrivacyControls {
             return [this.item('account.eraseLocal', button => this.confirmErase(button))];
         }
         if (section !== 'privacy') return [];
-        return Object.entries(actions).map(([kind, id]) =>
+        return Object.entries(actions).filter(([kind]) => kind !== 'progress' || !this.page.activePlaylist?.()).map(([kind, id]) =>
             this.item(id, button => this.openScopes(kind, button)));
     }
 
@@ -74,8 +74,10 @@ export default class PrivacyControls {
 
     itemLabel({ id, name }) {
         const [type, identifier, season, episode] = id.split(':');
-        const access = this.page.family;
-        if (access?.isLocked(familyTarget(access, type === 'episode' ? 'series' : type, { id: identifier }))) {
+        const playlist = this.page.activePlaylist?.();
+        const access = playlist ? this.page.playlistFamily?.() : this.page.family;
+        const item = playlist ? playlist.item(identifier) : { id: identifier };
+        if (access?.isLocked(familyTarget(access, type === 'episode' ? 'series' : type, item))) {
             return familyText('protectedItem', this.page.language);
         }
         const { digits } = formatters(this.page.language);

@@ -1,3 +1,4 @@
+import PlaylistControls, { playlistText } from './PlaylistControls.js';
 import DiagnosticsControls from './DiagnosticsControls.js';
 import { diagnosticsText } from './DiagnosticsText.js';
 import GuideControls from './GuideControls.js';
@@ -24,7 +25,7 @@ import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 
 const CONTRAST = 'appearance.highContrast';
 const SECTION_ORDER = ['appearance', 'typography', 'accessibility', 'locale', 'player', 'live',
-    'media', 'library', 'guide', 'notifications', 'privacy', 'family', 'account', 'network', 'about'];
+    'media', 'library', 'guide', 'notifications', 'privacy', 'family', 'account', 'sources', 'network', 'about'];
 const TEXT = {
     settings: ['Settings', 'الإعدادات'],
     sections: ['Settings sections', 'أقسام الإعدادات'],
@@ -179,7 +180,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language) ?? diagnosticsText(key, language) ?? familyText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language) ?? guideText(key, language) ?? diagnosticsText(key, language) ?? familyText(key, language) ?? playlistText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -191,11 +192,14 @@ export default class SettingsPage {
     static PAGE_ID = PAGES.SETTINGS;
 
     constructor({ reader, writer, applyAppearance, translate = defaultTranslate, navigation = WebOSBackHandler,
-        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext, diagnostics, family }) {
+        account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal, guideContext, diagnostics, family, playlists, activePlaylist }) {
         this.reader = reader;
         this.writer = writer;
         this.family = family?.access;
+        this.activePlaylist = activePlaylist;
+        this.playlistFamily = family?.playlistFamily;
         if (family) this.familyControls = new FamilyControls(this, family);
+        if (playlists) this.playlistControls = new PlaylistControls(this, playlists, family);
         this.libraryControls = new LibraryControls(this);
         this.guideControls = new GuideControls(this, guideContext);
         this.guideContext = guideContext;
@@ -248,13 +252,16 @@ export default class SettingsPage {
         const previous = this.sections?.findIndex(section => section.id === this.section) ?? 0;
         const snapshot = this.reader?.getSnapshot();
         this.snapshot = snapshot;
-        const sections = [...(this.reader?.listSections() || [])];
+        const playlist = this.activePlaylist?.();
+        const sourceSections = new Set(['library', 'guide', 'notifications', 'network']);
+        const sections = (this.reader?.listSections() || []).filter(section => !playlist || !sourceSections.has(section.id));
         if (this.familyControls) sections.push({ id: 'family', items: [] });
+        if (this.playlistControls) sections.push({ id: 'sources', items: [] });
         if (this.accountControls && !sections.some(section => section.id === 'account')) {
             sections.push({ id: 'account', items: [] });
         }
         if (this.diagnosticsControls) {
-            for (const id of ['network', 'about']) {
+            for (const id of playlist ? ['about'] : ['network', 'about']) {
                 if (!sections.some(section => section.id === id)) sections.push({ id, items: [] });
             }
         }
@@ -300,13 +307,14 @@ export default class SettingsPage {
 
     _accountItems(section) {
         return [...(this.accountControls?.items(section) ?? []), ...(this.privacyControls?.items(section) ?? []), ...this.guideControls.items(section),
-            ...(this.diagnosticsControls?.items(section) ?? []), ...(this.familyControls?.items(section) ?? [])];
+            ...(this.diagnosticsControls?.items(section) ?? []), ...(this.familyControls?.items(section) ?? []), ...(this.playlistControls?.items(section) ?? [])];
     }
 
     _renderRows() {
         const available = this.sections.find(section => section.id === this.section)?.items || [];
         const paired = available.find(item => item.id === 'player.fastSeekSeconds');
         const items = available.filter(item =>
+            (!this.activePlaylist?.() || !['live.output', 'live.alternate', 'live.recentDays'].includes(item.id)) &&
             (item.id !== paired?.id || !available.some(choice => choice.id === paired.minimumFrom)) &&
             (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask') &&
             (item.id !== 'guide.catchup' || this.guideContext?.catchup()));
@@ -645,6 +653,7 @@ export default class SettingsPage {
 
     onBackground() {
         this.familyControls?.endManagement(true);
+        this.playlistControls?.cancel(true);
         this.diagnosticsControls?.cancel(true);
         this.libraryControls.backgrounded = true;
         if (this.accountControls?.closeLibrary) {
@@ -656,6 +665,7 @@ export default class SettingsPage {
 
     destroy() {
         this.familyControls?.endManagement();
+        this.playlistControls?.cancel();
         this.diagnosticsControls?.cancel();
         document.removeEventListener('keydown', this.keydown, true);
         this.unsubscribe?.();

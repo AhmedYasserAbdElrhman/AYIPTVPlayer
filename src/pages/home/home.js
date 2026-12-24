@@ -45,7 +45,9 @@ import EpisodeNotificationsService from '../../services/EpisodeNotificationsServ
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor({ signOut, browse, family } = {}) {
+    constructor({ signOut, browse, family, playlist, playlistAccess } = {}) {
+        this._playlist = playlist;
+        this._playlistAccess = playlistAccess;
         this._family = family?.access;
         this._familyCategories = new Map();
         this._signOut = signOut;
@@ -90,13 +92,19 @@ class HomePage {
         this._container.style.outline = 'none';
 
         this._cacheDom();
+        if (this._playlist) {
+            this._els.cardMovies.hidden = true;
+            this._els.cardSeries.hidden = true;
+            this._els.cardMovies.style.display = 'none';
+            this._els.cardSeries.style.display = 'none';
+        }
         this._els.btnLogout.querySelector('.action-btn__text').textContent =
             accountText('signOut', document.documentElement.lang || 'en');
         this._buildFocusGrid();
         this._bindEvents();
         this._startClock();
         this._populateExpiration();
-        if (this._family) this._checkFamilyCategories();
+        if (this._family && !this._playlist) this._checkFamilyCategories();
         else this._loadRecentItems();
         this._renderNewEpisodes();
         this._loadCounts();
@@ -176,7 +184,7 @@ class HomePage {
 
     _buildFocusGrid() {
         this._rows = [
-            [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
+            this._playlist ? [this._els.cardLive] : [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
             this._recentHidden() ? [this._els.tabFavourites] : [this._els.tabRecent, this._els.tabFavourites],
             [], // Row 2: content cards (recent or favourites)
             [], // Row 3: new episodes (hidden when empty)
@@ -206,6 +214,7 @@ class HomePage {
     _bindEvents() {
         document.addEventListener('keydown', this._keyHandler);
         this._favChangedHandler = (e) => {
+            if (this._playlist) return;
             this._favouriteItems = e.detail.list;
             this._recentCards.forEach(card => {
                 card.classList.toggle('recent-card--fav', !card.dataset.familyProtected && FavouritesService.has(card.dataset.itemId));
@@ -531,6 +540,10 @@ class HomePage {
     // ─── Counts ────────────────────────────────────────────────
 
     _loadCounts() {
+        if (this._playlist) {
+            return this._loadCount('liveCount', this._playlist, () => this._playlist.getStreams(), 'channel', 'live',
+                this._playlist.getCategories());
+        }
         // Warm the catalogue caches without blocking Home.
         const categories = service => service.getCategories().catch(() => []);
         this._loadCount('liveCount', LiveService, () => LiveService.getStreams(), 'channel', 'live', categories(LiveService));
@@ -563,7 +576,7 @@ class HomePage {
 
     _checkFamilyCategories() {
         const access = this._family;
-        if (!access) return;
+        if (!access || this._playlist) return;
         this._familyCategories.clear();
         this._loadRecentItems();
         const request = this._familyMembershipRequest = {};
@@ -588,14 +601,14 @@ class HomePage {
         const hidden = this._recentHidden();
         if (hidden) this._els.tabRecent.hidden = true;
         if (hidden || this._browse['home.tab'] === 'favorites') this._switchTab(true);
-        const entries = hidden ? [] : WatchHistoryService.getRecent(this._recentCount);
-        this._recentItems = entries.map(entry => {
+        const entries = hidden || this._playlist ? [] : WatchHistoryService.getRecent(this._recentCount);
+        this._recentItems = this._playlist && !hidden ? this._playlist.history().slice(0, this._recentCount) : entries.map(entry => {
             const progress = PlaybackProgressService.get(entry.getProgressKey());
             return entry.toRecentCard(progress);
         });
 
         // Favourites from service
-        this._favouriteItems = FavouritesService.getAll();
+        this._favouriteItems = this._playlist ? this._playlist.favourites() : FavouritesService.getAll();
 
         this._renderFavourites();
         this._renderRecentItems();
@@ -675,7 +688,7 @@ class HomePage {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
         this._episodeAccess?.abort();
         const policy = viewingPrivacy();
-        if (policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) {
+        if (this._playlist || policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) {
             this._applyEpisodeResults([]);
             return;
         }
@@ -788,8 +801,13 @@ class HomePage {
     }
 
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
-        const access = this._family;
-        if (access) {
+        const access = this._playlist ? this._playlistAccess : this._family;
+        if (access && this._playlist) {
+            const channel = this._playlist.item(item.contentId);
+            if (!channel || access.isLocked(familyTarget(access, 'live', channel))) {
+                return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
+            }
+        } else if (access) {
             const target = familySavedTarget(access, item);
             const catalogue = this._familyCategories.get(target.type);
             const verified = catalogue?.get(target.id)?.target;
@@ -805,7 +823,7 @@ class HomePage {
                 t('episodeShort', { number: locale.digits(episode[2]) })
             : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
         return RecentCard.create(
-            { ...item, meta, isFavourite: FavouritesService.has(item.id) },
+            { ...item, meta, isFavourite: this._hasFavourite(item.id) },
             {
                 resizeThumbnail, artwork: this._browse['browse.artwork'], current: this._accountCurrent,
                 onClick: (id) => this._openRecentItem(id),
@@ -814,9 +832,18 @@ class HomePage {
         );
     }
 
+    _hasFavourite(id) {
+        return this._playlist ? this._playlist.favourites().some(item => item.id === id) : FavouritesService.has(id);
+    }
+
     _toggleFavourite(item) {
         if (!this._accountCurrent()) return;
-        FavouritesService.toggle(item);
+        if (!this._playlist) FavouritesService.toggle(item);
+        else {
+            const channel = this._playlist.item(item.contentId);
+            if (!channel || this._playlistAccess?.isLocked(familyTarget(this._playlistAccess, 'live', channel))) return;
+            if (this._playlist.toggleFavourite(item.contentId)) this._loadRecentItems();
+        }
     }
 
     // ─── Navigation Events ─────────────────────────────────────
@@ -865,7 +892,7 @@ class HomePage {
     }
 
     _openRecentItem(itemId) {
-        if (!this._accountCurrent() || !itemId || (viewingPrivacy().hideRecent && !FavouritesService.has(itemId))) return;
+        if (!this._accountCurrent() || !itemId || (viewingPrivacy().hideRecent && !this._hasFavourite(itemId))) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_OPEN_ITEM, {
                 detail: { itemId },
@@ -888,7 +915,7 @@ class HomePage {
     setFavouriteItems(items) {
         if (!this._accountCurrent()) return;
         items.forEach(item => FavouritesService.add(item));
-        this._favouriteItems = FavouritesService.getAll();
+        this._favouriteItems = this._playlist ? this._playlist.favourites() : FavouritesService.getAll();
         this._renderFavourites();
     }
 

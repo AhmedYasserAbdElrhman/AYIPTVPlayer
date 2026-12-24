@@ -5,6 +5,8 @@ import Settings from '../config/settings.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { AccountMigration } from './AccountMigration.js';
 import { AccountScope } from './AccountScope.js';
+import { createSourceRegistry } from '../sources/SourceRegistry.js';
+import { createXtreamSource } from '../sources/XtreamSource.js';
 import { createContentAccess } from './ContentAccess.js';
 
 /**
@@ -14,7 +16,7 @@ import { createContentAccess } from './ContentAccess.js';
 export function createRetainedAccountScope({
     storage = globalThis.localStorage, crypto = globalThis.crypto,
     keys = createIndexedDbOwnerKeyStore(globalThis.indexedDB), clock = Date.now,
-    settingsOptions = {}, proveLegacyKey, legacyPreferences,
+    settingsOptions = {}, proveLegacyKey, legacyPreferences, playlistOptions,
 } = {}) {
     if (storage !== globalThis.localStorage) throw new Error('Account storage must match credential storage');
     const mode = storage.getItem(RETENTION_MODE);
@@ -38,7 +40,7 @@ export function createRetainedAccountScope({
     });
     const retention = createAccountRetention({ clock, port });
     const migration = new AccountMigration({ storage, proveLegacyKey });
-    return new AccountScope({
+    const scope = new AccountScope({
         storage, ...protection, migration, legacyPreferences, retention, clock,
         createFamily: (binding, current) => createContentAccess({
             storage, crypto, ...protection, binding, current, clock,
@@ -47,4 +49,14 @@ export function createRetainedAccountScope({
             catalog: createCatalog(), capabilities: { 'appearance.highContrast': true }, ...settingsOptions,
         },
     });
+    if (playlistOptions) scope.playlists = createSourceRegistry({
+        storage, crypto, clock, ...protection, ...playlistOptions,
+        xtream: createXtreamSource(), capture: () => scope.capture(),
+        current: binding => scope.isCurrent(binding) && playlistOptions.sessionActive(),
+        authorize(proof) {
+            const status = scope.family?.status();
+            return status?.available === true && (!status.enabled || proof?.current?.() === true);
+        },
+    });
+    return scope;
 }

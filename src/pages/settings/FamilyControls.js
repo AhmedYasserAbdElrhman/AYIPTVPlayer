@@ -6,10 +6,12 @@ import { familyTarget } from '../../services/FamilyTargets.js';
 const WINDOW = 36;
 
 export default class FamilyControls {
-    constructor(page, { access, prompt }) {
+    constructor(page, { access, prompt, activePlaylist, playlistFamily }) {
         this.page = page;
         this.access = access;
         this.prompt = prompt;
+        this.activePlaylist = activePlaylist;
+        this.playlistFamily = playlistFamily;
     }
 
     items(section) {
@@ -105,9 +107,11 @@ export default class FamilyControls {
         this.endManagement();
         this.management = proof;
         this.managementTimer = setTimeout(() => this.endManagement(true), 120_000);
-        this.choose(button, t('family.manage'), ['live', 'movie', 'series'].map(type => ({ label: t(type), value: type })),
-            (type, invoker) => this.choose(invoker, t(type), ['items', 'groups'].map(value => ({ value, label: t(value) })),
-                (scope, selected) => this.load(type, selected, scope === 'groups')));
+        const scopes = (type, invoker) => this.choose(invoker, t(type),
+            ['items', 'groups'].map(value => ({ value, label: t(value) })),
+            (scope, selected) => this.load(type, selected, scope === 'groups'));
+        if (this.activePlaylist?.()) return scopes('live', button);
+        this.choose(button, t('family.manage'), ['live', 'movie', 'series'].map(type => ({ label: t(type), value: type })), scopes);
     }
 
     async load(type, button, groups) {
@@ -115,10 +119,16 @@ export default class FamilyControls {
         this.page.busy = true;
         this.page.status.textContent = this.page.t('library.loading');
         try {
-            const catalogue = await familyCatalogue(this.access, type, current, { fresh: true });
-            if (!catalogue || !current()) return;
-            const entries = groups ? catalogue.groups.map(item => ({ item, target: familyTarget(this.access, type, item, true) }))
-                : [...catalogue.entries.values()];
+            const playlist = this.activePlaylist?.();
+            const access = playlist ? this.playlistFamily?.() : this.access;
+            if (!access) return;
+            const catalogue = playlist ? null : await familyCatalogue(access, type, current, { fresh: true });
+            if (!playlist && !catalogue || !current()) return;
+            const entries = playlist ? (await (groups ? playlist.getCategories() : playlist.getStreams()))
+                .map(item => ({ item, target: familyTarget(access, type, item, groups) })) :
+                groups ? catalogue.groups.map(item => ({ item, target: familyTarget(access, type, item, true) }))
+                    : [...catalogue.entries.values()];
+            if (!current() || playlist && !playlist.current()) return;
             this.page.busy = false;
             this.page.status.textContent = '';
             if (!entries.length) {
@@ -151,7 +161,7 @@ export default class FamilyControls {
         const items = slice.map(({ item, target }, index) => ({
             value: String(index),
             label: (item.category_name || item.name || t('empty')) + ' · ' +
-                t(this.access.hasLock(target) ? 'locked' : 'unlocked'),
+                t((this.playlistFamily?.() || this.access).hasLock(target) ? 'locked' : 'unlocked'),
         }));
         if (start) items.unshift({ value: 'previous', label: t('prevResults') });
         if (start + WINDOW < entries.length) items.push({ value: 'next', label: t('nextResults') });
@@ -164,12 +174,13 @@ export default class FamilyControls {
 
     async toggle(button, target) {
         if (!this.management?.current()) return;
+        const access = this.playlistFamily?.() || this.access;
         const outcome = await toggleFamilyLock({
-            access: this.access, target, prompt: this.prompt, current: () => this.current, invoker: button,
+            access, target, prompt: this.prompt, current: () => this.current, invoker: button,
         });
         this.endManagement();
         if (!outcome?.ok || !this.current) return;
         this.page.libraryControls.invalidateCategories();
-        this.page.status.textContent = t(this.access.hasLock(target) ? 'locked' : 'unlocked');
+        this.page.status.textContent = t(access.hasLock(target) ? 'locked' : 'unlocked');
     }
 }
