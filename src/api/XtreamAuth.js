@@ -328,7 +328,11 @@ class XtreamAuth {
         // A durable intent rejects final saves, old requests and credential restoration.
         Settings.forgetConnection();
         this._retireSession();
-        return { ...scope.retention.recover(), retired: true, ownerId: session.ownerId, started: started.ok };
+        let erased = false;
+        const recovery = scope.retention.recover(record => {
+            if (record.ownerId === session.ownerId && record.activationId === session.activationId) erased = true;
+        });
+        return { ...recovery, retired: true, ownerId: session.ownerId, started: started.ok, erased };
     }
 
     eraseLocal() {
@@ -337,19 +341,22 @@ class XtreamAuth {
         ++this._request;
         const result = this._endScopedSession(scope, session => scope.retention.beginErase(session));
         const retired = result.retired === true;
-        return { ok: !!result.started && !scope.retention.hasPendingErase(result.ownerId), retired,
-            ...(retired && !result.started && { unverified: true }) };
+        if (!retired) return { ok: false, retired };
+        const pending = scope.retention.hasPendingErase(result.ownerId);
+        const ok = result.erased || (result.started && pending === false);
+        return { ok, retired, ...(!ok && !result.started && pending !== true && { unverified: true }) };
     }
 
     hasPendingErase() {
-        return accountScope()?.retention?.hasPendingErase() === true;
+        const retention = accountScope()?.retention;
+        return retention ? retention.hasPendingErase() : false;
     }
 
     retryLocalErase() {
         const retention = accountScope()?.retention;
-        if (!retention) return false;
+        if (retention?.hasPendingErase() !== true) return false;
         retention.recover();
-        return !retention.hasPendingErase();
+        return retention.hasPendingErase() === false;
     }
 
     logout({ clearCredentials = false, expectedDeadlineMinute } = {}) {

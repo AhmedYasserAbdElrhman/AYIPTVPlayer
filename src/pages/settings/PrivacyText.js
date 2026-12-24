@@ -44,6 +44,7 @@ const text = {
     'account.eraseLocal.failed': ['Could not verify local erasure. Check device storage and retry.', 'تعذّر التحقق من حذف البيانات المحلية. تحقّق من مساحة التخزين ثم أعد المحاولة.'],
     'account.eraseLocal.pending': ['Local erasure is incomplete. Your previous account data is blocked. Check device storage and retry erasure.', 'حذف البيانات المحلية غير مكتمل. الوصول إلى بيانات حسابك السابق محظور. تحقّق من مساحة التخزين ثم أعد محاولة الحذف.'],
     'account.eraseLocal.retry': ['Retry erasure', 'إعادة محاولة الحذف'],
+    'account.storageUnavailable': ['Account storage could not be read. Check device storage and try again.', 'تعذّرت قراءة تخزين الحساب. تحقّق من مساحة التخزين ثم أعد المحاولة.'],
     'account.eraseLocal.unverified': ['Local erasure could not be verified. Sign in to the same account and retry from Settings.', 'تعذّر التحقق من حذف البيانات المحلية. سجّل الدخول إلى الحساب نفسه وأعد المحاولة من الإعدادات.'],
     'account.eraseLocal.done': ['Local account data erased.', 'تم حذف بيانات الحساب المحلية.'],
 };

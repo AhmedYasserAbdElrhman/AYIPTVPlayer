@@ -33,7 +33,7 @@ export function captureViewingWrite(kind, id) {
     const [type, series] = id?.split(':') ?? [];
     const keys = id ? [kind + ':all', kind + ':item:' + id, kind + ':type:' + type]
         : [kind + ':changes'];
-    if (kind === 'progress' && type === 'episode') keys.push('progress:series:' + series);
+    if (kind === 'progress' && ['episode', 'series'].includes(type)) keys.push('progress:series:' + series);
     const before = keys.map(key => stamp(session, key));
     return () => scope.isCurrent(session) && keys.every((key, i) => stamp(session, key) === before[i]);
 }

@@ -595,15 +595,15 @@ class HomePage {
 
     // ─── New Episodes ──────────────────────────────────────────
 
-    _hasCaughtUp(result) {
+    _hasCaughtUp(result, policy = viewingPrivacy()) {
         const episodeId = String(result.episodeId);
-        const history = WatchHistoryService.getById('series:' + result.seriesId);
+        const history = policy.history && WatchHistoryService.getById('series:' + result.seriesId);
         if (history?.contentId) {
             const caught = String(history.contentId) === episodeId;
             return caught;
         }
         // History trimmed (MAX_ENTRIES) — fall back to playback progress.
-        const latest = PlaybackProgressService.getLatestByPrefix('episode:' + result.seriesId + ':');
+        const latest = policy.progress && PlaybackProgressService.getLatestByPrefix('episode:' + result.seriesId + ':');
         if (!latest?.key) {
             return false;
         }
@@ -618,8 +618,9 @@ class HomePage {
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
 
-        const raw = viewingPrivacy().hideRecent ? [] : EpisodeNotificationsService.getNewEpisodes();
-        const results = raw.filter(r => !this._hasCaughtUp(r));
+        const policy = viewingPrivacy();
+        const raw = policy.hideRecent ? [] : EpisodeNotificationsService.getNewEpisodes();
+        const results = raw.filter(result => !this._hasCaughtUp(result, policy));
 
         const same = results.length === this._newEpisodeItems.length &&
             results.every((r, i) => {

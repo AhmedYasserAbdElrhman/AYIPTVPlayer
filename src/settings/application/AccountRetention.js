@@ -8,7 +8,7 @@ export function createAccountRetention({ clock, port }) {
     const observedExpiry = new Set();
     const isOpen = (record, time) => !observedExpiry.has(record.activationId) && isRetentionOpen(record, time);
 
-    function writeExpiry(before, after) {
+    function writeVerified(before, after) {
         try {
             port.write(after);
             return after;
@@ -56,20 +56,20 @@ export function createAccountRetention({ clock, port }) {
             const records = port.read();
             if (get(records, session) || records.some(record => record.state === 'signing-out')) return unavailable;
             const { ownerId, styleId, sourceId, activationId, generation } = session;
-            port.write([...records, {
+            const marked = writeVerified(records, [...records, {
                 ownerId, styleId, sourceId, activationId, generation, logoutAt: null, deadline: null, state: 'erasing',
             }]);
-            return done;
+            return marked ? done : unavailable;
         } catch { return unavailable; }
     }
 
     function hasPendingErase(ownerId) {
         try {
             return port.read().some(record => record.state === 'erasing' && (!ownerId || record.ownerId === ownerId));
-        } catch { return true; }
+        } catch { return null; }
     }
 
-    function recover() {
+    function recover(onErased) {
         try {
             let records = port.read();
             let pendingPurge = false;
@@ -86,9 +86,11 @@ export function createAccountRetention({ clock, port }) {
                     pendingPurge = true;
                     continue;
                 }
-                const cleared = writeExpiry(records, records.filter(item => item.ownerId !== record.ownerId));
-                if (cleared) records = cleared;
-                else pendingPurge = true;
+                const cleared = writeVerified(records, records.filter(item => item.ownerId !== record.ownerId));
+                if (cleared) {
+                    records = cleared;
+                    onErased?.(record);
+                } else pendingPurge = true;
             }
             const time = clock();
             const retained = records.filter(item => item.state !== 'erasing');
@@ -100,7 +102,7 @@ export function createAccountRetention({ clock, port }) {
                 }
                 observedExpiry.add(record.activationId);
                 if (record.state !== 'deleting') {
-                    const marked = writeExpiry(records, records.map(item => item.ownerId === record.ownerId
+                    const marked = writeVerified(records, records.map(item => item.ownerId === record.ownerId
                         ? { ...item, state: 'deleting' } : item));
                     if (!marked) {
                         pendingPurge = true;
@@ -112,7 +114,7 @@ export function createAccountRetention({ clock, port }) {
                     pendingPurge = true;
                     continue;
                 }
-                const cleared = writeExpiry(records, records.filter(item => item.ownerId !== record.ownerId));
+                const cleared = writeVerified(records, records.filter(item => item.ownerId !== record.ownerId));
                 if (cleared) {
                     records = cleared;
                     observedExpiry.delete(record.activationId);
@@ -153,7 +155,7 @@ export function createAccountRetention({ clock, port }) {
         }
         function expired() {
             const time = clock();
-            return !!expected && (observedExpiry.has(expected.activationId) ||
+            return !!expected && expected.state !== 'erasing' && (observedExpiry.has(expected.activationId) ||
                 (retentionDeadline(time) !== null && time >= expected.deadline));
         }
         return Object.freeze({ current, activate, expired, returning: !!expected && valid });

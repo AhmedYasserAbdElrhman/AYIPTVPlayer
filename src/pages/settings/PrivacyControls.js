@@ -46,8 +46,8 @@ export default class PrivacyControls {
             return;
         }
         const types = [...new Set(entries.map(entry => entry.id.split(':')[0]))];
-        const series = kind === 'progress' ? [...new Set(entries.filter(item => item.id.startsWith('episode:'))
-            .map(item => item.id.split(':')[1]))] : [];
+        const series = kind === 'progress' ? [...new Set(entries.map(item => item.id.split(':'))
+            .filter(([type]) => type === 'episode' || type === 'series').map(([, id]) => id))] : [];
         const options = [
             { value: 'all', label: t('privacy.all') },
             ...types.map(type => ({ value: type, label: t('privacy.' + type) })),

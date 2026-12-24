@@ -624,3 +624,86 @@ test('immediate scoped erasure survives a denied purge and removes the original 
     assert.notEqual(f.scope().capture().ownerId, a.ownerId);
     assert.equal(f.progress.get('movie:7'), null);
 });
+
+test('Login uses storage feedback rather than an erase retry when the retention journal was never readable', async t => {
+    const f = await application(t);
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: LoginPage } = await import('../src/pages/login/login.js');
+    const login = new LoginPage();
+    const { app } = fixture(t, { beforeCleanup: () => login.destroy() });
+    const read = f.storage.getItem;
+    let denied = true;
+    f.storage.getItem = key => {
+        if (denied && key === 'iptv_account_retention') throw new Error('Synthetic read denial');
+        return read(key);
+    };
+    await login.mount(app);
+    assert.equal(login._eraseRetry, undefined);
+    assert.match(login._els.status.textContent, /storage could not be read/);
+    assert.equal(f.auth.hasPendingErase(), null);
+    denied = false;
+    assert.equal(f.auth.retryLocalErase(), false);
+});
+
+test('persisted erase reports verified success after its initial journal readback was denied', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const owner = f.scope().capture();
+    f.progress.saveImmediate('movie:7', 20, 100);
+    let denyReads = 0;
+    const { getItem, setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        setItem(key, value);
+        if (key === 'iptv_account_retention' && JSON.parse(value).records.some(record => record.state === 'erasing')) {
+            denyReads = 3;
+        }
+    };
+    f.storage.getItem = key => {
+        if (key === 'iptv_account_retention' && denyReads > 0) {
+            denyReads--;
+            throw new Error('Synthetic readback denial');
+        }
+        return getItem(key);
+    };
+    assert.deepEqual(f.auth.eraseLocal(), { ok: true, retired: true });
+    assert.equal(f.map.has('iptv_account_data.' + owner.ownerId), false);
+    assert.equal(f.auth.isAuthenticated(), false);
+});
+
+test('a real Login retry distinguishes an unavailable journal from a verified erase completion', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    f.progress.saveImmediate('movie:7', 20, 100);
+    const owner = f.scope().capture();
+    const { getItem, removeItem } = f.storage;
+    const dataKey = 'iptv_account_data.' + owner.ownerId;
+    let denied = true;
+    f.storage.removeItem = key => {
+        if (denied && key === dataKey) throw new Error('Synthetic deletion denial');
+        removeItem(key);
+    };
+    assert.deepEqual(f.auth.eraseLocal(), { ok: false, retired: true });
+
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: LoginPage } = await import('../src/pages/login/login.js');
+    const login = new LoginPage();
+    const { app } = fixture(t, { beforeCleanup: () => login.destroy() });
+    await login.mount(app);
+    assert.equal(login._eraseRetry, true);
+    assert.match(login._els.status.textContent, /erasure is incomplete/);
+    f.storage.getItem = key => {
+        if (key === 'iptv_account_retention') throw new Error('Synthetic read denial');
+        return getItem(key);
+    };
+    await login._handleLogin();
+    assert.match(login._els.status.textContent, /storage could not be read/);
+    assert.equal(login._eraseRetry, true);
+    assert.equal(f.map.has(dataKey), true);
+
+    denied = false;
+    f.storage.getItem = getItem;
+    await login._handleLogin();
+    assert.match(login._els.status.textContent, /Local account data erased/);
+    assert.equal(login._eraseRetry, false);
+    assert.equal(f.map.has(dataKey), false);
+});

@@ -305,7 +305,10 @@ export class App {
         this._applyAppearance();
         history.replaceState({ page: PAGES.LOGIN }, '');
         await this._showLogin(true);
-        if (XtreamAuth.hasPendingErase()) this._currentPage?.showErasePending?.();
+        const pending = XtreamAuth.hasPendingErase();
+        if (result.ok) this._currentPage?.showEraseComplete?.();
+        else if (pending === true) this._currentPage?.showErasePending?.();
+        else if (pending === null) this._currentPage?.showAccountStorageUnavailable?.();
         else if (result.unverified) this._currentPage?.showEraseUnverified?.();
         else this._currentPage?.showEraseComplete?.();
         return result;

@@ -298,3 +298,65 @@ test('a deletion with an unverified write cannot be undone by a late playback sa
     assert.equal(PlaybackProgressService.get('movie:7'), null);
     assert.equal(pending(), false);
 });
+
+test('a favorite from Home viewing history never renders or retains episode activity metadata', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    fixture(t);
+    const { scope, storage } = scoped(t);
+    const key = accountDataKey(owner.ownerId);
+    const favourite = { id: 'series:7', type: 'series', name: 'Synthetic series', meta: 'S1 · E3', progress: 20 };
+    storage.setItem(key, JSON.stringify({ version: 1, ownerId: owner.ownerId, sourceId: owner.sourceId,
+        revision: 1, collections: { favourites: [favourite] } }));
+    scope.attachBridge({ reader: { getSnapshot: () => ({ ready: true, saved: { 'privacy.hideRecent': true } }) }, dispose() {} });
+
+    const { default: FavouritesService } = await import('../src/services/FavouritesService.js');
+    const home = new HomePage();
+    const create = t.mock.method(RecentCard, 'create', () => ({}));
+    home._createRecentCard(FavouritesService.getAll()[0]);
+    assert.equal(create.mock.calls[0].arguments[0].meta, '');
+    home._toggleFavourite(favourite);
+    home._toggleFavourite(favourite);
+    const stored = JSON.parse(storage.getItem(key)).collections.favourites[0];
+    assert.equal(stored.meta, '');
+    assert.equal(stored.progress, undefined);
+});
+
+test('Home leaves a deliberate new-episode result visible under Save neither despite old activity', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: EpisodeNotificationsService } = await import('../src/services/EpisodeNotificationsService.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    const { element } = fixture(t);
+    scoped(t, 'save-neither');
+    const result = { seriesId: '7', seriesName: 'Synthetic series', season: '1', episodeNum: 2, episodeId: '2' };
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => [result]);
+    const history = t.mock.method(WatchHistoryService, 'getById', () => ({ contentId: '2' }));
+    const progress = t.mock.method(PlaybackProgressService, 'getLatestByPrefix', () => ({ key: 'episode:7:1:2' }));
+    t.mock.method(RecentCard, 'create', () => element());
+    const page = new HomePage();
+    page._els = { newEpisodesSection: element(), newEpisodesList: element() };
+    page._buildFocusGrid();
+    page._renderNewEpisodes();
+    assert.deepEqual(page._newEpisodeItems, [result]);
+    assert.equal(history.mock.callCount(), 0);
+    assert.equal(progress.mock.callCount(), 0);
+});
+
+test('progress reviews include migrated series and Live keys, and erase exactly what was counted', t => {
+    const { scope, storage } = scoped(t);
+    const key = accountDataKey(owner.ownerId);
+    const position = { currentTime: 20, duration: 100, percentage: 20, updatedAt: Date.now() };
+    storage.setItem(key, JSON.stringify({ version: 1, ownerId: owner.ownerId, sourceId: owner.sourceId, revision: 1,
+        collections: { progress: { 'series:7': position, 'episode:7:1:3': position, 'live:8': position } } }));
+    const actions = createScopedViewingActions(scope);
+    const series = actions.review('progress', { scope: 'series', id: '7' });
+    assert.equal(series.count, 2);
+    assert.deepEqual(actions.remove(series), { ok: true, count: 2 });
+    assert.deepEqual(actions.list('progress'), [{ id: 'live:8' }]);
+    const all = actions.review('progress', { scope: 'all' });
+    assert.equal(all.count, 1);
+    assert.deepEqual(actions.remove(all), { ok: true, count: 1 });
+    assert.deepEqual(JSON.parse(storage.getItem(key)).collections.progress, {});
+});

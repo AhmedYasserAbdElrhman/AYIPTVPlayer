@@ -52,7 +52,9 @@ class LoginPage {
         this._cacheDom();
         this._bindEvents();
         const ready = XtreamAuth.prepareAccountAccess();
-        if (XtreamAuth.hasPendingErase()) this.showErasePending();
+        const pendingErase = XtreamAuth.hasPendingErase();
+        if (pendingErase === true) this.showErasePending();
+        else if (pendingErase === null) this.showAccountStorageUnavailable();
         else if (!ready) this.showCleanupPending();
         else this._loadSavedCredentials();
         this._setFocus(this._eraseRetry ? 5 : 0);
@@ -302,7 +304,10 @@ class LoginPage {
     async _handleLogin() {
         if (this._isLoading) return;
         if (this._eraseRetry) {
-            if (XtreamAuth.retryLocalErase()) this.showEraseComplete();
+            const pending = XtreamAuth.hasPendingErase();
+            // Maintenance can already have verified the purge since the retry was offered.
+            if (pending === false || XtreamAuth.retryLocalErase()) this.showEraseComplete();
+            else if (XtreamAuth.hasPendingErase() === null) this.showAccountStorageUnavailable();
             else this.showErasePending();
             return;
         }
@@ -359,6 +364,13 @@ class LoginPage {
         this._els.button.querySelector('.login-btn__text').textContent = privacyText('account.eraseLocal.retry', language);
         this._showStatus(privacyText('account.eraseLocal.pending', language), 'error');
         this._setFocus(5);
+    }
+
+    showAccountStorageUnavailable() {
+        if (this._els.status) {
+            const language = document.documentElement.lang || 'en';
+            this._showStatus(privacyText('account.storageUnavailable', language), 'error');
+        }
     }
 
     showEraseUnverified() {

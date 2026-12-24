@@ -3,7 +3,7 @@ import { invalidateViewingWrites } from './ViewingPrivacy.js';
 
 const types = {
     history: ['live', 'movie', 'series'],
-    progress: ['movie', 'episode'],
+    progress: ['movie', 'episode', 'series', 'live'],
     favourites: ['live', 'movie', 'series'],
 };
 const validId = /^(?:live|movie|series):\d+$|^episode:\d+:\d+:\d+$/;
@@ -12,7 +12,7 @@ const failure = error => ({ ok: false, error });
 function matches(id, { scope, id: value }) {
     if (scope === 'all') return true;
     if (scope === 'item') return id === value;
-    if (scope === 'series') return id?.startsWith('episode:' + value + ':');
+    if (scope === 'series') return id === 'series:' + value || id?.startsWith('episode:' + value + ':');
     return id?.startsWith(value + ':');
 }
 
@@ -54,9 +54,7 @@ export function createScopedViewingActions(scope, onChange) {
 
     function entries(kind, collection) {
         if (kind === 'progress') {
-            return Object.keys(collection)
-                .filter(id => validId.test(id) && types.progress.includes(id.split(':')[0]))
-                .map(id => ({ id }));
+            return Object.keys(collection).map(id => ({ id }));
         }
         return collection.map(item => ({ id: item.id, name: item.seriesName || item.name }));
     }
@@ -75,7 +73,8 @@ export function createScopedViewingActions(scope, onChange) {
             if (!current()) return null;
             const items = entries(kind, collection).filter(item => matches(item.id, target));
             const ticket = Object.freeze({ count: items.length });
-            reviewed.set(ticket, { kind, target: { ...target }, revision: data.revision });
+            reviewed.set(ticket, { kind, target: { ...target }, revision: data.revision,
+                ids: new Set(items.map(item => item.id)) });
             return ticket;
         } catch { return null; }
     }
@@ -97,7 +96,7 @@ export function createScopedViewingActions(scope, onChange) {
     function remove(ticket) {
         const request = reviewed.get(ticket);
         if (!request || !current()) return failure('stale-session');
-        const { kind, target, revision } = request;
+        const { kind, target, revision, ids } = request;
         let markerCleared = false;
         try {
             const { data, collection } = read(kind);
@@ -108,8 +107,8 @@ export function createScopedViewingActions(scope, onChange) {
             if (!discardMarker(kind, target)) return failure('remove-failed');
             markerCleared = kind !== 'favourites';
             const remaining = kind === 'progress'
-                ? Object.fromEntries(Object.entries(collection).filter(([id]) => !matches(id, target)))
-                : collection.filter(item => !matches(item.id, target));
+                ? Object.fromEntries(Object.entries(collection).filter(([id]) => !ids.has(id)))
+                : collection.filter(item => !ids.has(item.id));
             if (!current()) return failure('stale-session');
             if (ticket.count) {
                 const next = JSON.stringify({

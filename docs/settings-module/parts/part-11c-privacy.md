@@ -49,3 +49,17 @@ node --test tests/*.test.js
 ## Next agent
 
 The last verified author checkpoint is green focused and full suites with a scoped diff inspection. Review the exact candidate against `419d26ce1fdafe62d41226572232195da53e9ccb`. First exercise the separate erase confirmation, denied credential and owner-data deletion across restart, progress-only final saves, deletion while playback or an episode check is pending, and the Arabic focus flow with a long favorites list. The Orchestrator runs both isolated builds after source review and records any required corrections. Physical-device checks remain part of the release gate. The final candidate SHA is supplied separately.
+
+### Independent review correction checkpoint
+
+Corrected the findings against candidate `b36abd27e76e7dd22dee65d462ca68cc06c3218f`.
+
+| Finding | Correction and evidence |
+| --- | --- |
+| H04 · Favorites created from recent viewing could retain and display season and episode metadata | The scoped favorites collection removes series activity metadata on both reads and writes. Synthetic Home coverage renders an older favorite without the episode and toggles it back into storage without viewing fields. |
+| U06 · An unreadable journal could present an erase retry and then report false success | Pending erasure has three outcomes. A known pending intent enables Retry erasure, readable absence allows verified completion, and unavailable storage gets separate localized feedback. A retry with no observed erase returns failure. Synthetic Login coverage exercises initial read denial, denial after a verified pending intent and verified completion. |
+| U06 · An erase that persisted before a readback denial could appear unverified after a successful purge | The writer revalidates a failed initial readback. Recovery reports confirmed deletion of the exact owner activation after clearing its intent, so an interrupted write with a verified purge reports success. Synthetic scoped authentication coverage denies the initial verification reads and checks actual records and sign-out. |
+| H01 · Home could filter a subscription result using previously saved activity under Save neither | Home applies the same recording policy as the episode checker before consulting history or progress. A synthetic Home result remains visible even when old history and progress point to the episode. |
+| H03 · Migrated series and Live progress keys could be absent from the count or deletion | Review counts every valid stored progress key. Whole-series selection includes the older series key and current episode keys. The confirmed operation removes the reviewed IDs. Synthetic coverage verifies the count, matched deletion and a remaining Live-only collection. |
+
+**AUTOMATED · Node v20.12.2.** The five review regression cases failed before correction. The focused suite passed 201/201 and the full suite passed 432/432 after correction, with zero failures, skips or cancellations. The last verified checkpoint includes the real Home and Login entry points with synthetic data and clean source whitespace checks. Re-review the correction commit against the initial candidate, then rerun the isolated builds before integration review. Hardware and production activation evidence remain pending.

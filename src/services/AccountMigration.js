@@ -124,7 +124,10 @@ function cleanFavourites(value) {
     if (!Array.isArray(value)) return [];
     return value.filter(f => f && ['live', 'movie', 'series'].includes(f.type)
         && typeof f.id === 'string' && f.id.startsWith(f.type + ':') && compositeId.test(f.id))
-        .map(f => ({ id: f.id, type: f.type, name: safeText(f.name), meta: safeText(f.meta), addedAt: number(f.addedAt) }));
+        .map(f => ({
+            id: f.id, type: f.type, name: safeText(f.name),
+            meta: f.type === 'series' ? '' : safeText(f.meta), addedAt: number(f.addedAt),
+        }));
 }
 
 function cleanNotifications(value) {
