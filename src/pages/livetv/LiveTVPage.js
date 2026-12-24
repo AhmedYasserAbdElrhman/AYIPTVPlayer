@@ -210,6 +210,10 @@ class LiveTVPage {
     }
 
     onBackground() {
+        if (this._family) {
+            this._familyVisibility = {};
+            if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
+        }
         clearTimeout(this._familyGuideExpiry);
         if (this._family) this._guide?.recheck();
         this._guide?.hide();
@@ -220,7 +224,6 @@ class LiveTVPage {
             this._vlist = null;
             this._el.catList.textContent = '';
             this._viewStreams = this._catStreams = [];
-            if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
             this._syncFamilyLock();
             this._catEls = this._visCatEls = [];
             this._guide?.select(null);
@@ -234,30 +237,50 @@ class LiveTVPage {
         this._cancelTune();
         if (!this._player.checkSleep()) return;
         if (this._player.pause()) this._resumeLive = true;
+        if (this._family && this._player.isActive()) this._player.setAccessPending(true);
         if (this._resumeLive && this._waitOnReturn()) this._player.releaseLiveSource();
         this._player.closeStreamInformation();
         this._player.closeQuickSettings();
     }
 
-    onForeground() {
-        if (!this._familyReturnState) return this._resumeForeground();
-        this._restoreState = this._familyReturnState;
+    async onForeground() {
+        const view = this._familyVisibility;
+        if (!view) return this._resumeForeground();
+        if (view.checking) return;
+        view.checking = true;
+        const session = this._liveSession?.();
+        const current = () => this._familyVisibility === view && this.isAccountCurrent() &&
+            session === this._liveSession?.() && !globalThis.document?.hidden;
+        const browsing = this._familyReturnState;
+        if (browsing) this._restoreState = browsing;
         this._familyReturnState = null;
-        return this._loadData().then(loaded => {
-            if (!this.isAccountCurrent() || globalThis.document?.hidden) return;
-            const playing = this._guidePlaying || this._returnTune?.stream;
-            const verified = playing && this._streamById.get(String(playing.stream_id));
-            if (playing && (!loaded || !verified || !this._familyCanPlay(verified))) {
-                this._stop();
-                if (this._isFS) this._goBack();
-                return;
-            }
+        const playing = this._guidePlaying || this._returnTune?.stream;
+        try {
+            const [, verified] = await Promise.all([
+                browsing ? this._loadData() : null,
+                playing ? LiveService.getArchiveChannel(playing.stream_id, { session, current }) : null,
+            ]);
+            if (!current()) return;
+            if (playing && (!verified || String(verified.stream_id) !== String(playing.stream_id) ||
+                !this._familyCanPlay(verified))) return this._blockFamilyChannel();
+            this._familyVisibility = null;
             if (verified && this._guidePlaying) {
                 this._guidePlaying = verified;
                 this._el.infoName.textContent = this._familyLocked(verified) ? familyText('protectedItem') : verified.name || t('unknown');
             }
+            if (verified && this._returnTune) this._returnTune.stream = verified;
+            if (playing && this._player.isActive()) this._player.setAccessPending(false);
+            this._syncGuideChannel();
             this._resumeForeground();
-        });
+        } catch {
+            if (current()) this._blockFamilyChannel();
+        }
+    }
+
+    _blockFamilyChannel() {
+        this._familyVisibility = null;
+        this._stop();
+        if (this._isFS) this._goBack();
     }
 
     _resumeForeground() {
@@ -292,7 +315,7 @@ class LiveTVPage {
 
     async _resumeReturnedTune() {
         const waiting = this._returnTune;
-        if (globalThis.document?.hidden || !this.isAccountCurrent() || this._tuneRequest) return;
+        if (globalThis.document?.hidden || !this.isAccountCurrent() || this._tuneRequest || this._familyVisibility) return;
         if (!waiting) {
             this._setOutputInfo(this._player.getLiveOutput(), null);
             this._resumeLive = false;
@@ -428,7 +451,7 @@ class LiveTVPage {
     _guideChannelAllowed(channel) {
         const session = this._liveSession?.();
         const permitted = !this._family || this._family.allows(this._familyTarget(channel));
-        return permitted && this.isAccountCurrent() && !!session && !session.userInfo?.isExpired?.() && !lockedCategory(channel) &&
+        return !this._familyVisibility && permitted && this.isAccountCurrent() && !!session && !session.userInfo?.isExpired?.() && !lockedCategory(channel) &&
             /^\d{1,24}$/.test(String(channel.stream_id)) && Number(channel.stream_id) > 0 &&
             !this._lockedGuideGroups?.has(String(channel.category_id));
     }
@@ -929,7 +952,7 @@ class LiveTVPage {
     }
 
     async _activateChannel(stream) {
-        if (!stream) return;
+        if (!stream || this._familyVisibility) return;
         if (this._family && !this._familyCanPlay(stream)) {
             const current = () => this.isAccountCurrent() && !globalThis.document?.hidden;
             if (!await admitFamilyItem(this._family, this._familyTarget(stream), this._familyPrompt, current)) return;
@@ -970,8 +993,8 @@ class LiveTVPage {
     }
 
     async _requestTune(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, options = {}) {
-        if ((this._liveSession && globalThis.document?.hidden) || !this._player.checkSleep() ||
-            !this._familyCanPlay(stream)) return false;
+        if (this._familyVisibility || ((this._liveSession || this._family) && globalThis.document?.hidden) ||
+            !this._player.checkSleep() || !this._familyCanPlay(stream)) return false;
         if (!this._liveSession) return this._play(stream, record, autoOnce, fullscreen);
         const session = this._liveSession();
         const previous = this._tuneRequest?.previous ?? { decision: this._outputDecision, candidate: this._autoCandidate };
@@ -983,6 +1006,13 @@ class LiveTVPage {
         const current = () => this._tuneRequest === request && this.isAccountCurrent() &&
             this._liveSession() === session && !globalThis.document?.hidden && this._familyCanPlay(stream);
         this._player.cancelPendingRetry();
+        const checkingCurrent = this._family && String(stream.stream_id) === String(this._playingId);
+        if (checkingCurrent) {
+            this._player.pause();
+            this._player.setAccessPending(true);
+            this._guide?.hide();
+            this._el.infoName.textContent = t('noSelectedChannel');
+        }
         this._setOutputInfo({ reason: 'channel-loading' }, null);
         let result = recovery
             ? await LiveService.getRecoveryChannel(stream.stream_id, { session, current, signal: controller.signal })
@@ -1007,7 +1037,7 @@ class LiveTVPage {
         }
         if (result.channel) return this._play(result.channel, record, autoOnce, fullscreen, sleepCheckpoint,
             options.acceptedChannelOutput, historyCurrent, reference);
-        if (options.acceptedChannelOutput !== undefined) this._stop();
+        if (checkingCurrent || options.acceptedChannelOutput !== undefined) this._stop();
         this._setOutputInfo(result, result.retryable && autoOnce ? previous.candidate : null);
         if (this._isFS) this._goBack();
         return false;
@@ -1031,7 +1061,8 @@ class LiveTVPage {
 
     _play(stream, record = true, autoOnce = false, fullscreen = this._isFS, sleepCheckpoint, acceptedChannelOutput,
         historyCurrent = captureViewingWrite('history', 'live:' + stream.stream_id), recoveryReference = null) {
-        if (!this.isAccountCurrent() || !this._player.checkSleep() || !this._familyCanPlay(stream)) return false;
+        if (!this.isAccountCurrent() || !this._player.checkSleep() || !this._familyCanPlay(stream) ||
+            (this._family && globalThis.document?.hidden)) return false;
         if (sleepCheckpoint && !validSleepCheckpoint(sleepCheckpoint, Date.now(), true)) {
             this._player.stopExpiredRecovery(fullscreen);
             return false;
@@ -1092,6 +1123,14 @@ class LiveTVPage {
             mode: this._isFS && this._liveSession ? 'fullscreen' : 'mini',
             live: true,
             sleepCheckpoint,
+            maskReopen: !!this._family,
+            onAccessDenied: this._family ? () => this._blockFamilyChannel() : undefined,
+            onVerifySource: this._family ? pending => {
+                this._el.infoName.textContent = pending ? t('noSelectedChannel')
+                    : this._familyLocked(stream) ? familyText('protectedItem') : stream.name || t('unknown');
+                if (pending) this._guide?.hide();
+                else this._syncGuideChannel();
+            } : undefined,
             ...(output && {
                 liveOutput: { format: output.format, reason: output.reason },
                 savedChannelOutput: acceptedChannelOutput ?? output.editor?.value(),

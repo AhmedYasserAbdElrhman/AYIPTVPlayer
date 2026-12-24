@@ -1,4 +1,5 @@
 import { toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyText } from '../../i18n/FamilyText.js';
 import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
@@ -86,13 +87,22 @@ class MediaDetailsPage {
 
     async mount(container, { item, type, detailsFocus }) {
         this._container = container;
-        if (!this._familyAllowed()) return this._hideProtected();
-        this._item = item;
         this._type = type;
+        if (this._family && globalThis.document?.hidden) return this.onBackground();
+        if (!this._familyAllowed()) return this._hideProtected();
+        return this._mountDetails(item, detailsFocus);
+    }
+
+    async _mountDetails(item, detailsFocus) {
+        const container = this._container;
+        const view = this._detailsView = {};
+        const current = () => this._detailsView === view && this._container === container &&
+            !this._isDestroyed && this._accountCurrent() && (!this._family || !globalThis.document?.hidden);
+        this._item = item;
         this._favItem = this._buildFavItem();
 
-        await TemplateEngine.load('pages/details/details.html', container, () => this._container === container && !this._isDestroyed && this._accountCurrent());
-        if (this._container !== container || this._isDestroyed || !this._accountCurrent()) return;
+        await TemplateEngine.load('pages/details/details.html', container, current);
+        if (!current()) return;
         if (!this._familyAllowed()) return this._hideProtected();
         this._cacheDom();
         this._populateInitial();
@@ -108,34 +118,64 @@ class MediaDetailsPage {
         this._setFocus();
 
         // Fetch full details
-        await this._loadDetails(detailsFocus);
+        await this._loadDetails(detailsFocus, current);
     }
 
     _familyAllowed() {
-        return !this._family || this._family.access.allows(this._family.target);
+        return !this._family || !this._familyPending && !globalThis.document?.hidden &&
+            this._family.access.allows(this._family.target);
     }
 
     onBackground() {
-        if (!this._familyAllowed()) this._hideProtected();
+        if (!this._family || this._isDestroyed || !this._container) return;
+        const episode = this._info?.episodes?.[this._activeSeason]?.[this._episodeIdx];
+        const detailsFocus = episode ? {
+            season: this._activeSeason, episodeId: String(episode.id), scrollTop: this._el.episodes?.scrollTop ?? 0,
+        } : this._familyPending?.detailsFocus;
+        this._familyPending = { detailsFocus };
+        this._clearDetailsView();
+        this._showAccessStatus(familyText('busy'));
+    }
+
+    async onForeground() {
+        const pending = this._familyPending;
+        if (!pending || pending.checking || this._isDestroyed) return;
+        pending.checking = true;
+        const { access, target } = this._family;
+        const current = () => this._familyPending === pending && !this._isDestroyed &&
+            this._accountCurrent() && !globalThis.document?.hidden;
+        try {
+            const catalogue = await familyCatalogue(access, target.type, current, { fresh: true });
+            if (!current()) return;
+            const entry = catalogue?.entries.get(target.id);
+            if (!entry || !access.allows(entry.target)) return this._hideProtected();
+            this._family = { ...this._family, target: entry.target };
+            this._familyPending = null;
+            this._clearDetailsView();
+            await this._mountDetails(entry.item, pending.detailsFocus);
+        } catch {
+            if (current()) this._hideProtected();
+        }
     }
 
     _hideProtected() {
-        const container = this._container;
-        if (!container) return;
+        if (!this._container) return;
         this.destroy();
-        this._item = null;
-        this._info = null;
-        this._favItem = null;
+        this._showAccessStatus(familyText('protectedItem'));
+    }
+
+    _showAccessStatus(label) {
+        const container = this._container;
         const message = document.createElement('div');
         message.className = 'player-page__live-status';
         const title = document.createElement('p');
-        title.textContent = familyText('protectedItem');
+        title.textContent = label;
         const back = document.createElement('button');
         back.textContent = t('back');
         back.addEventListener('click', () => WebOSBackHandler.requestBack());
         message.append(title, back);
         container.append(message);
-        back.focus();
+        if (!globalThis.document?.hidden) back.focus();
         this._blockedKey = event => {
             if (event.repeat) return;
             const action = mapRemoteEvent(event);
@@ -148,9 +188,15 @@ class MediaDetailsPage {
     }
 
     destroy() {
+        this._isDestroyed = true;
+        this._familyPending = null;
+        this._clearDetailsView();
+    }
+
+    _clearDetailsView() {
         clearTimeout(this._familyExpiry);
         if (this._blockedKey) document.removeEventListener('keydown', this._blockedKey, true);
-        this._isDestroyed = true;
+        this._blockedKey = this._detailsView = null;
         if (this._posterImage) {
             this._posterImage.onload = this._posterImage.onerror = null;
             this._posterImage.removeAttribute('src');
@@ -164,11 +210,15 @@ class MediaDetailsPage {
         this._el.episodes?.removeEventListener('click', this._onEpisodeClick);
         this._seasonBtns = [];
         this._episodeEls = [];
+        this._item = this._info = this._favItem = this._focused = null;
+        this._favBtn = this._familyLockBtn = this._watchPosition = null;
+        this._region = 'back';
         this._playBtn = null;
         this._continueBtn = null;
         this._playSeriesBtn = null;
         this._resetBtn = null;
         this._notifyBtn = null;
+        if (this._family) this._el = {};
         if (this._container) {
             this._container.textContent = '';
         }
@@ -256,25 +306,26 @@ class MediaDetailsPage {
 
     /* ═══════════════ DATA LOADING ═══════════════ */
 
-    async _loadDetails(detailsFocus) {
-        if (!this._familyAllowed()) return;
+    async _loadDetails(detailsFocus, current = () => !this._isDestroyed && this._accountCurrent()) {
+        const allowed = () => current() && this._familyAllowed();
+        if (!allowed()) return;
         try {
             if (this._type === 'movie') {
                 const id = this._item.stream_id || this._item.id;
                 const full = await VodService.getInfo(id);
-                if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
+                if (!allowed()) return;
                 this._info = full;
                 this._renderMovieDetails(full);
             } else {
                 const id = this._item.series_id || this._item.id;
                 const full = await SeriesService.getInfo(id);
-                if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
+                if (!allowed()) return;
                 this._info = full;
                 this._renderSeriesDetails(full, detailsFocus);
             }
         } catch (err) {
             console.error('[MediaDetailsPage] Failed to load details');
-            if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
+            if (!allowed()) return;
             // Show basic info from grid item
             if (this._type === 'movie') {
                 this._renderMovieDetails({ info: this._item });

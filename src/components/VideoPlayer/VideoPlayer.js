@@ -123,7 +123,7 @@ class VideoPlayer {
 
         // Bind event callbacks once to avoid GC churn
         this._onPlay = () => {
-            if (!this.checkSleep() || !this.isActive() || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
+            if (!this.checkSleep() || !this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
             else this._syncPlayState(true);
         };
         this._onPause = () => {
@@ -153,7 +153,7 @@ class VideoPlayer {
             if (this._reader) this._restorePosition();
         };
         this._onPlaying = () => {
-            if (!this.isActive() || this._paused || this._retryOnOK || this._terminalFailure) {
+            if (!this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) {
                 this._els.video.pause();
                 return;
             }
@@ -287,6 +287,7 @@ class VideoPlayer {
         this._itemFit = this._previewFit = undefined;
         this._currentInfo = info;
         this._accessPending = false;
+        this._maskReopen(false);
         this._activeLiveOutput = info.liveOutput;
         this._activeLiveUrl = undefined;
         this._alternateUsed = false;
@@ -484,6 +485,7 @@ class VideoPlayer {
         this._removeKeyHandler();
         this._currentInfo = null;
         this._accessPending = false;
+        this._maskReopen(false);
         if (this._els.title) this._els.title.textContent = '';
         if (this._els.subtitle) this._els.subtitle.textContent = '';
         this._clearLiveWait();
@@ -1266,6 +1268,14 @@ class VideoPlayer {
         this._reopenAttempt = null;
     }
 
+    _maskReopen(masked) {
+        this._els.root?.classList.toggle('vplayer--verifying-source', masked);
+        if (masked) {
+            this.closeStreamInformation();
+            this.closeQuickSettings();
+        }
+    }
+
     _retrySource(count = true, useAlternate = false) {
         this._retryTimer = null;
         const info = this._currentInfo;
@@ -1276,6 +1286,10 @@ class VideoPlayer {
         if (!useAlternate && !info.authorizeReopen) {
             this._reloadCurrentSource(count);
             return;
+        }
+        if (info.maskReopen) {
+            this._maskReopen(true);
+            info.onVerifySource?.(true);
         }
         const request = this._reopenAttempt = {};
         const current = () => this._reopenAttempt === request && canReopen();
@@ -1292,13 +1306,17 @@ class VideoPlayer {
                 if (!canReopen()) return;
                 this._bindTracks(info);
                 this._reloadCurrentSource(count);
+                this._maskReopen(false);
+                info.onVerifySource?.(false);
                 return;
             }
             if (!useAlternate && (this._isLive ? decision.format : decision.allowed === true)) {
-                this._reloadCurrentSource(count);
+                this._reloadCurrentSource(count, decision.url);
+                this._maskReopen(false);
+                info.onVerifySource?.(false);
                 return;
             }
-            if (decision.reason === 'family-protected' && info.onAccessDenied) {
+            if (['family-protected', 'channel-unavailable'].includes(decision.reason) && !decision.retryable && info.onAccessDenied) {
                 info.onAccessDenied();
                 return;
             }
@@ -1321,12 +1339,12 @@ class VideoPlayer {
         admission.then(settle, () => settle({ reason: 'catalogue-unavailable', retryable: true }));
     }
 
-    _reloadCurrentSource(count) {
+    _reloadCurrentSource(count, admittedUrl) {
         if (count) this._infoRetries++;
         const info = this._currentInfo;
         const restoreFocus = this._liveReleased && this._isFullscreen;
         this._els.errorWrap.classList.remove('vplayer__error--active');
-        this._loadSource(this._activeLiveUrl ?? info.url);
+        this._loadSource(admittedUrl ?? this._activeLiveUrl ?? info.url);
         if (restoreFocus && this._currentInfo === info) this.showControls();
     }
 

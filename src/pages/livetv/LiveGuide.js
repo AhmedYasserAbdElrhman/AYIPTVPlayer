@@ -42,6 +42,7 @@ export default class LiveGuide {
 
     recheck() {
         if (this.layer && !this.allowChannel(this.layer.channel)) {
+            this.layer.afterClose = null;
             this.layer.list.textContent = '';
             this.dialog.querySelector('#guide-channel').textContent = '';
             this._requestClose();
@@ -329,7 +330,14 @@ export default class LiveGuide {
 
     hide() {
         this._cancelSummary();
-        if (this.verifyChannel) this._clearSummary();
+        if (this.verifyChannel) {
+            this._clearSummary();
+            if (this.layer) {
+                this.layer.afterClose = null;
+                this.layer.list.textContent = '';
+                this.dialog.querySelector('#guide-channel').textContent = '';
+            }
+        }
         this._requestClose();
     }
 

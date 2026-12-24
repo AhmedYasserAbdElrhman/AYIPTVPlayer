@@ -14,6 +14,13 @@
     display: block;
 }
 
+.vplayer--verifying-source .vplayer__video,
+.vplayer--verifying-source .vplayer__overlay,
+.vplayer--verifying-source .vplayer__stream-info,
+.vplayer--verifying-source .vplayer__captions {
+    visibility: hidden;
+}
+
 /* ─── Mini Mode — small PiP in corner ────────────────────────── */
 
 .vplayer--mini {

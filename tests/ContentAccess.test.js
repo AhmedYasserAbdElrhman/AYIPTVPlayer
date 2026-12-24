@@ -703,3 +703,205 @@ test('an interrupted acknowledgment readback reuses the exact installed credenti
     assert.equal(staged.commit().ok, true);
     assert.equal(writes, 1);
 });
+
+test('Details clears the old projection before foreground membership verification and stays closed on a protected move', async t => {
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc, app } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'movie' }, true, PIN);
+    const target = { type: 'movie', id: '27', sourceId: access.sourceId, categoryId: '8' };
+    const page = new MediaDetailsPage(undefined, { access, target });
+    page._container = app;
+    page._type = 'movie';
+    app.textContent = 'Old synthetic display title';
+    t.mock.method(VodService, 'getCategories', async () => [{ category_id: '8' }, { category_id: '4' }]);
+    t.mock.method(VodService, 'getStreams', async () => [{ stream_id: '27', category_id: '4' }]);
+    doc.hidden = true;
+    page.onBackground();
+    assert.notEqual(app.textContent, 'Old synthetic display title');
+    doc.hidden = false;
+    await page.onForeground();
+    assert.equal(page._isDestroyed, true);
+    assert.equal(page._item, null);
+});
+
+test('embedded Live masks its paused picture while fresh admission is pending', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc, element } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'live' }, true, PIN);
+    const session = {};
+    const page = new LiveTVPage(undefined, { getSnapshot: () => ({ effective: {} }) }, () => session,
+        undefined, undefined, undefined, undefined, undefined, { access });
+    page._el = { catList: element(), infoName: element(), chList: element() };
+    page._guidePlaying = { stream_id: '27', category_id: '8', name: 'Old synthetic title' };
+    page._playingId = '27';
+    page._player.isActive = () => true;
+    t.mock.method(page._player, 'pause', () => true);
+    t.mock.method(page, '_loadData', async () => true);
+    const stop = t.mock.method(page, '_stop', () => {});
+    page._player.setAccessPending = t.mock.fn();
+    t.mock.method(LiveService, 'getArchiveChannel', async () => ({ stream_id: '27', category_id: '4' }));
+    doc.hidden = true;
+    page.onBackground();
+    assert.deepEqual(page._player.setAccessPending.mock.calls.map(call => call.arguments[0]), [true]);
+    doc.hidden = false;
+    await page.onForeground();
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(page._player.setAccessPending.mock.callCount(), 1);
+});
+
+test('an archive decoder retry requests a fresh checked URL and denies a moved channel', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'live' }, true, PIN);
+    const target = { type: 'live', id: '27', sourceId: access.sourceId, categoryId: '8' };
+    const page = new PlayerPage({ family: { access, target } });
+    const load = t.mock.method(page._player, 'load', () => {});
+    let candidate = target;
+    const source = t.mock.fn(() => 'https://synthetic.invalid/fresh.ts');
+    page._preparePlayback({
+        contentType: 'catchup', url: 'https://synthetic.invalid/old.ts',
+        admitArchive: async (_current, allows) => allows(candidate) ? { target: candidate, source } : null,
+    }, false, true, false);
+    const decoder = load.mock.calls[0].arguments[0];
+    assert.deepEqual(await decoder.authorizeReopen(() => true), { allowed: true, url: 'https://synthetic.invalid/fresh.ts' });
+    candidate = { ...target, categoryId: '4' };
+    assert.equal((await decoder.authorizeReopen(() => true)).reason, 'family-protected');
+    assert.equal(source.mock.callCount(), 1);
+});
+
+test('a VOD mount interrupted by hiding constructs no player source before fresh admission on return', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc, app } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'movie' }, true, PIN);
+    const target = { type: 'movie', id: '27', sourceId: access.sourceId, categoryId: '8' };
+    const page = new PlayerPage({ family: { access, target } });
+    let finish;
+    t.mock.method(page._player, 'mount', () => new Promise(resolve => { finish = resolve; }));
+    t.mock.method(VodService, 'getCategories', async () => [{ category_id: '8' }, { category_id: '4' }]);
+    t.mock.method(VodService, 'getStreams', async () => [{ stream_id: '27', category_id: '4' }]);
+    const load = t.mock.method(page._player, 'load', () => {});
+    t.mock.method(page, '_startProgressTracking', () => {});
+    const opening = page.mount(app, { contentType: 'movie', contentId: '27', url: 'https://synthetic.invalid/old.mp4' });
+    doc.hidden = true;
+    page.onBackground();
+    doc.hidden = false;
+    page.onForeground();
+    finish();
+    await opening;
+    assert.equal(load.mock.callCount(), 0);
+});
+
+test('late pre-hide Details never repaints over the newly verified projection', async t => {
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc, app } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    const target = { type: 'movie', id: '27', sourceId: access.sourceId, categoryId: '8' };
+    const page = new MediaDetailsPage(undefined, { access, target });
+    t.mock.method(page, '_populateInitial', () => {});
+    t.mock.method(page, '_bindEvents', () => {});
+    t.mock.method(page, '_setFocus', () => {});
+    const render = t.mock.method(page, '_renderMovieDetails', () => {});
+    let old;
+    let requested;
+    const reading = new Promise(resolve => { requested = resolve; });
+    t.mock.method(VodService, 'getInfo', () => {
+        if (old) return Promise.resolve({ info: { name: 'Verified synthetic detail' } });
+        return new Promise(resolve => { old = resolve; requested(); });
+    });
+    t.mock.method(VodService, 'getCategories', async () => [{ category_id: '8' }]);
+    t.mock.method(VodService, 'getStreams', async () => [{ stream_id: '27', category_id: '8', name: 'Fresh synthetic projection' }]);
+    const first = page.mount(app, { type: 'movie', item: { stream_id: '27', name: 'Former synthetic projection' } });
+    await reading;
+    doc.hidden = true;
+    page.onBackground();
+    doc.hidden = false;
+    await page.onForeground();
+    old({ info: { name: 'Stale synthetic detail' } });
+    await first;
+    assert.equal(render.mock.callCount(), 1);
+    assert.equal(render.mock.calls[0].arguments[0].info.name, 'Verified synthetic detail');
+    assert.equal(page._item.name, 'Fresh synthetic projection');
+});
+
+test('standalone Live masks the old frame across visibility changes and disposes it on denial', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: LiveService } = await import('../src/api/LiveService.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { doc } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    await access.setLock({ ...group, type: 'live' }, true, PIN);
+    const target = { type: 'live', id: '27', sourceId: access.sourceId, categoryId: '8' };
+    const session = {};
+    const page = new PlayerPage({ family: { access, target }, liveSession: () => session });
+    const source = t.mock.method(page._player, 'load', () => {});
+    t.mock.method(page._player, 'isActive', () => true);
+    t.mock.method(page._player, 'pause', () => true);
+    t.mock.method(page._player, 'stop', () => {});
+    const resume = t.mock.method(page._player, 'resume', () => assert.fail('Denied Live should not reconnect'));
+    const mask = t.mock.method(page._player, 'setAccessPending', () => {});
+    let resolve;
+    t.mock.method(LiveService, 'getArchiveChannel', () => new Promise(done => { resolve = done; }));
+    page._preparePlayback({ contentType: 'live', contentId: '27', url: 'https://synthetic.invalid/old.ts' }, false, true);
+    doc.hidden = true;
+    page.onBackground();
+    doc.hidden = false;
+    const returning = page.onForeground();
+    assert.deepEqual(mask.mock.calls.map(call => call.arguments[0]), [true]);
+    resolve({ stream_id: '27', category_id: '4' });
+    await returning;
+    assert.equal(page._historyEntry, null);
+    assert.equal(page._player.stop.mock.callCount(), 1);
+    assert.equal(resume.mock.callCount(), 0);
+    assert.equal(source.mock.callCount(), 1);
+    assert.equal(mask.mock.callCount(), 1);
+});
+
+test('decoder loads only the newly authorized archive URL and clears terminal Live denial', async t => {
+    const { default: VideoPlayer } = await import('../src/components/VideoPlayer/VideoPlayer.js');
+    const decoder = new VideoPlayer();
+    decoder._isMounted = true;
+    const reload = t.mock.method(decoder, '_reloadCurrentSource', () => {});
+    decoder._currentInfo = {
+        url: 'https://synthetic.invalid/old.ts', authorizeReopen: async () => ({
+            allowed: true, url: 'https://synthetic.invalid/admitted.ts',
+        }),
+    };
+    decoder._retrySource();
+    await Promise.resolve();
+    assert.deepEqual(reload.mock.calls[0].arguments, [true, 'https://synthetic.invalid/admitted.ts']);
+    decoder._isLive = true;
+    const denied = t.mock.fn();
+    decoder._currentInfo = {
+        url: 'https://synthetic.invalid/old.ts', authorizeReopen: async () => ({ reason: 'channel-unavailable' }),
+        onAccessDenied: denied,
+    };
+    decoder._retrySource();
+    await Promise.resolve();
+    assert.equal(denied.mock.callCount(), 1);
+    assert.equal(reload.mock.callCount(), 1);
+});

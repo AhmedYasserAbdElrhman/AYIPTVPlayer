@@ -273,17 +273,34 @@ export class App {
             family: family && { access: family.access, target },
         });
         WebOSBackHandler.pushPageState(PAGES.CATCHUP);
+        const currentArchive = () => page === this._currentPage && !document.hidden && sameAccount() &&
+            session === XtreamAuth.getSession() && !session.userInfo?.isExpired?.() &&
+            bridge.reader.getSnapshot().effective['guide.catchup'];
+        const resolve = channel => archiveRequest(entry, channel, Date.now(), this._catchupContract());
         await page.mount(this._container, {
             contentType: 'catchup',
             title: entry.title || translate('guideUnknownProgram'),
             subtitle: translate('guideWatchArchive'),
             archiveSource: () => {
-                if (page !== this._currentPage || document.hidden || !sameAccount() || session !== XtreamAuth.getSession() ||
-                    (family && !family.access.allows(target)) ||
-                    session.userInfo?.isExpired?.() || !bridge.reader.getSnapshot().effective['guide.catchup']) return null;
-                const request = archiveRequest(entry, channel, Date.now(), this._catchupContract());
+                if (!currentArchive() || family) return null;
+                const request = resolve(channel);
                 return request && LiveService.getTimeshiftUrl(request.streamId, request.duration, request.start);
             },
+            admitArchive: family ? async (current, allows) => {
+                const active = () => current() && currentArchive();
+                if (!active()) return null;
+                const verified = await LiveService.getArchiveChannel(target.id, { session, current: active });
+                const fresh = verified && familyTarget(family.access, 'live', verified);
+                if (!fresh || fresh.id !== target.id || !active() || !allows(fresh) || !resolve(verified)) return null;
+                return {
+                    target: fresh,
+                    source: () => {
+                        if (!active() || !allows(fresh)) return null;
+                        const request = resolve(verified);
+                        return request && LiveService.getTimeshiftUrl(request.streamId, request.duration, request.start);
+                    },
+                };
+            } : undefined,
         });
     }
 

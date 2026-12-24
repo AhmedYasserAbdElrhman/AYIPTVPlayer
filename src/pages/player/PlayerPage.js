@@ -130,12 +130,24 @@ class PlayerPage {
         this._container.innerHTML = '<div class="player-page" id="player-page"></div>';
 
         const root = this._container.querySelector('#player-page');
+        if (this._family) this._familyMount = { interrupted: !!globalThis.document?.hidden };
         await this._player.mount(root, () => !this._isDestroyed && this._accountCurrent());
         if (this._isDestroyed || !this._accountCurrent()) {
             this._player.destroy();
             return;
         }
         this._rootEl = root;
+        let verified;
+        if (this._familyMount && (this._familyMount.interrupted || streamInfo?.contentType === 'catchup')) {
+            if (!globalThis.document?.hidden) this._showLiveBlocked({ reason: 'family-checking' });
+            do {
+                verified = await this._verifyMountedFamilyMedia(streamInfo);
+                if (!this.isAccountCurrent()) return;
+                if (!verified) return this._blockFamilyPlayback();
+            } while (this._familyMount?.interrupted);
+            this._clearLiveStatus();
+        }
+        this._familyMount = null;
         if (!this._familyAllowed()) {
             this._showLiveBlocked({ reason: 'family-protected' });
             return;
@@ -172,7 +184,7 @@ class PlayerPage {
             if (!this.isAccountCurrent()) return;
         } else if (streamInfo?.contentType === 'catchup') {
             this._transientArchive = true;
-            const url = streamInfo.archiveSource?.();
+            const url = this._family ? verified?.url : streamInfo.archiveSource?.();
             if (!url) {
                 this._showLiveBlocked({ reason: 'catchup-unavailable' });
                 return;
@@ -201,6 +213,9 @@ class PlayerPage {
     }
 
     destroy() {
+        const mounted = this._familyMount;
+        this._familyMount = null;
+        mounted?.wake?.();
         this._familyLease?.release();
         this._isDestroyed = true;
         ++this._automationEpoch;
@@ -243,7 +258,7 @@ class PlayerPage {
         this._familyLease?.release();
         this._progressKey = this._historyEntry = this._recoveryReference = null;
         this._pendingLiveTune = this._suspendedLiveTune = this._episodes = null;
-        this._familyVod = this._familyForeground = null;
+        this._familyMedia = this._familyForeground = null;
         this._seriesName = this._seriesThumbnail = '';
         this._resumeLive = false;
         this._clearLiveStatus();
@@ -253,10 +268,14 @@ class PlayerPage {
 
     onBackground() {
         if (this._isDestroyed) return;
+        if (this._familyMount) {
+            this._familyMount.interrupted = true;
+            return;
+        }
         if (this._familyLocked()) return this._blockFamilyPlayback();
         this._cancelNext();
         this._cancelResume();
-        if (this._familyVod && this._player.isActive()) {
+        if (this._familyMedia && this._player.isActive()) {
             this._familyForeground = {};
             this._player.setAccessPending(true);
         }
@@ -271,8 +290,16 @@ class PlayerPage {
     }
 
     onForeground() {
+        if (this._familyMount) {
+            this._familyMount.wake?.();
+            return;
+        }
         if (this._isDestroyed || !this._player.checkSleep(this._player.hasEndedVod())) return;
-        if (this._familyForeground) return this._verifyForegroundVod();
+        if (this._familyForeground) return this._verifyForegroundMedia();
+        return this._continueForeground();
+    }
+
+    _continueForeground() {
         if (this._suspendedLiveTune) {
             if (this._waitOnReturn()) this._offerLiveReturn();
             else this._continueLiveReturn();
@@ -285,29 +312,66 @@ class PlayerPage {
         }
     }
 
-    async _verifyForegroundVod() {
+    async _verifyMountedFamilyMedia(info) {
+        const mount = this._familyMount;
+        const alive = () => mount === this._familyMount && this.isAccountCurrent();
+        while (alive()) {
+            if (globalThis.document?.hidden) {
+                await new Promise(resolve => { mount.wake = resolve; });
+                mount.wake = null;
+                continue;
+            }
+            mount.interrupted = false;
+            const current = () => alive() && !mount.interrupted && !globalThis.document?.hidden;
+            try {
+                const verified = await this._verifyFamilyMedia(this._familyMediaDescriptor(info), current);
+                if (!alive()) return null;
+                if (!current()) continue;
+                if (!verified) return null;
+                const url = verified.source?.();
+                if (info.contentType === 'catchup' && !url) return null;
+                this._family = { ...this._family, target: verified.target };
+                return { url };
+            } catch {
+                if (current()) return null;
+            }
+        }
+        return null;
+    }
+
+    async _verifyForegroundMedia() {
         const view = this._familyForeground;
-        const info = this._familyVod;
+        const info = this._familyMedia;
         if (!info || view.checking) return;
         view.checking = true;
-        const current = () => this._familyForeground === view && this._familyVod === info &&
+        const current = () => this._familyForeground === view && this._familyMedia === info &&
             this.isAccountCurrent() && this._player.isActive() && !globalThis.document?.hidden;
         try {
-            const verified = await this._verifyFamilyVod(info, current);
+            const verified = await this._verifyFamilyMedia(info, current);
             if (!current()) return;
             if (!verified) return this._blockFamilyPlayback();
             this._family = { ...this._family, target: verified.target };
             this._familyForeground = null;
             this._player.setAccessPending(false);
-            this._player.showControls();
+            this._continueForeground();
         } catch {
             if (current()) this._blockFamilyPlayback();
         }
     }
 
-    async _verifyFamilyVod(info, current) {
+    async _verifyFamilyMedia(info, current) {
         const { access, target } = this._family;
         if (!current()) return null;
+        if (info.contentType === 'catchup') {
+            return info.admitArchive?.(current, candidate => candidate.id === target.id && this._familyAllowed(candidate));
+        }
+        if (info.contentType === 'live') {
+            const session = this._liveSession?.();
+            const active = () => current() && session === this._liveSession?.();
+            const channel = await LiveService.getArchiveChannel(target.id, { session, current: active });
+            const fresh = channel && familyTarget(access, 'live', channel);
+            return fresh?.id === target.id && active() && this._familyAllowed(fresh) ? { target: fresh } : null;
+        }
         if (info.contentType === 'movie') {
             const catalogue = await familyCatalogue(access, 'movie', current, { fresh: true });
             const entry = catalogue?.entries.get(target.id);
@@ -323,13 +387,17 @@ class PlayerPage {
         return { target: verified, episode };
     }
 
-    async _authorizeFamilyVodReopen(info, decoderCurrent) {
-        const current = () => decoderCurrent() && info === this._familyVod && !this._familyForeground &&
+    async _authorizeFamilyMediaReopen(info, decoderCurrent) {
+        const current = () => decoderCurrent() && info === this._familyMedia && !this._familyForeground &&
             this.isAccountCurrent() && !globalThis.document?.hidden;
         try {
-            const verified = await this._verifyFamilyVod(info, current);
+            const verified = await this._verifyFamilyMedia(info, current);
             if (!verified || !current()) return { reason: 'family-protected' };
             this._family = { ...this._family, target: verified.target };
+            if (info.contentType === 'catchup') {
+                const url = verified.source?.();
+                return url ? { allowed: true, url } : { reason: 'family-protected' };
+            }
             return { allowed: true };
         } catch {
             return { reason: 'catalogue-unavailable', retryable: true };
@@ -435,7 +503,7 @@ class PlayerPage {
     // ─── Resume Alert ─────────────────────────────────────────
 
     async _prepareLivePlayback(info, autoOnce = false, record = true, acceptedChannelOutput) {
-        if (globalThis.document?.hidden || !this.isAccountCurrent() ||
+        if (globalThis.document?.hidden || this._familyForeground || !this.isAccountCurrent() ||
             !this._player.checkSleep() || !this._familyAllowed()) return;
         if (info.sleepCheckpoint && !validSleepCheckpoint(info.sleepCheckpoint, Date.now(), true)) {
             this._clearLiveStatus();
@@ -450,6 +518,7 @@ class PlayerPage {
             this._player.cancelPendingRetry();
             this._player.pause();
         }
+        if (this._family && this._player.isActive()) this._player.setAccessPending(true);
         const current = () => this._pendingLiveTune === request &&
             this.isAccountCurrent() && this._liveSession() === session && !globalThis.document?.hidden && this._familyAllowed();
         const allowChannel = this._family ? channel => this._familyAllowed(
@@ -463,10 +532,7 @@ class PlayerPage {
         if (this._family && result.channel) {
             const target = familyTarget(this._family.access, 'live', result.channel);
             if (target.id !== this._family.target.id || !this._familyAllowed(target)) {
-                this._pendingLiveTune = null;
-                this._clearLiveStatus();
-                this._showLiveBlocked({ reason: 'family-protected' });
-                return;
+                return this._blockFamilyPlayback();
             }
             this._family = { ...this._family, target };
         }
@@ -476,7 +542,8 @@ class PlayerPage {
         this._pendingLiveTune = null;
         this._clearLiveStatus();
         if (!output.url) {
-            if (!record) this._player.stop();
+            if (this._family && output.reason === 'channel-unavailable') return this._blockFamilyPlayback();
+            if (!record || this._family) this._player.stop();
             let offered = true;
             this._showLiveBlocked(output, () => {
                 if (!offered || !this.isAccountCurrent() || this._liveSession() !== session) return;
@@ -514,7 +581,8 @@ class PlayerPage {
         const message = document.createElement('p');
         message.setAttribute('role', 'status');
         message.textContent = output.reason === 'family-protected' ? familyText('protectedItem')
-            : output.reason === 'catchup-unavailable' ? t('guideArchiveUnavailable') : liveOutputLabel(output, arabic);
+            : output.reason === 'family-checking' ? familyText('busy')
+                : output.reason === 'catchup-unavailable' ? t('guideArchiveUnavailable') : liveOutputLabel(output, arabic);
         const back = document.createElement('button');
         back.type = 'button';
         back.textContent = arabic ? 'رجوع' : 'Back';
@@ -565,8 +633,16 @@ class PlayerPage {
         return t('seasonShort', { number: locale.digits(info.season) }) + ' · ' + isolate(episode);
     }
 
+    _familyMediaDescriptor(info) {
+        return {
+            contentType: info.contentType, contentId: info.contentId, season: info.season, seriesId: info.seriesId,
+            extension: typeof info.url === 'string' ? info.url.match(/\.([a-z0-9]+)$/i)?.[1] : undefined,
+            admitArchive: info.admitArchive,
+        };
+    }
+
     _preparePlayback(info, episodes, initial = false, record = true) {
-        if (!this._familyAllowed()) return;
+        if (!this._familyAllowed() || (this._family && globalThis.document?.hidden)) return;
         if (this._family && !this._familyLease?.allows(this._family.target)) {
             this._familyLease = this._family.access.beginPlayback(this._family.target);
             if (!this._familyLease) return;
@@ -582,11 +658,8 @@ class PlayerPage {
         this._activatePending?.();
         if (record) this._recordHistory(info, info.historyCurrent);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
-        const vod = this._family && ['movie', 'episode'].includes(info.contentType) ? {
-            contentType: info.contentType, contentId: info.contentId, season: info.season, seriesId: info.seriesId,
-            extension: typeof info.url === 'string' ? info.url.match(/\.([a-z0-9]+)$/i)?.[1] : undefined,
-        } : null;
-        this._familyVod = vod;
+        const media = this._family ? this._familyMediaDescriptor(info) : null;
+        this._familyMedia = media;
         this._player.load({
             url: info.url,
             title: protectedItem ? familyText('protectedItem')
@@ -600,8 +673,10 @@ class PlayerPage {
             sleepCheckpoint: info.sleepCheckpoint,
             observedTransport: info.observedTransport,
             liveOutput: info.liveOutput,
-            authorizeReopen: vod ? current => this._authorizeFamilyVodReopen(vod, current) : info.authorizeReopen,
-            onAccessDenied: vod ? () => this._blockFamilyPlayback() : undefined,
+            authorizeReopen: media && !info.liveOutput && info.contentType !== 'live'
+                ? current => this._authorizeFamilyMediaReopen(media, current) : info.authorizeReopen,
+            maskReopen: !!media,
+            onAccessDenied: media ? () => this._blockFamilyPlayback() : undefined,
             resolveAlternate: info.resolveAlternate,
             liveEditor: info.liveEditor,
             savedChannelOutput: info.savedChannelOutput,
@@ -798,7 +873,7 @@ class PlayerPage {
                 this.isAccountCurrent() && !this._familyForeground && !globalThis.document?.hidden && this._familyAllowed();
             let verified;
             try {
-                verified = await this._verifyFamilyVod({
+                verified = await this._verifyFamilyMedia({
                     contentType: 'episode', seriesId: this._seriesId, season: this._season, contentId: String(episode.id),
                 }, current);
             } catch { /* Keep the active episode and its tracking on failed verification. */ }
