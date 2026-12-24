@@ -8,6 +8,8 @@ import { fetchWithCache } from '../utils/cacheHelpers.js';
 
 class InvalidCatalogue extends Error {}
 
+const TEXT_FIELDS = ['name', 'category_name', 'stream_icon', 'cover', 'container_extension', 'plot', 'description'];
+
 const accessDenied = error => error?.statusCode === 401 || error?.statusCode === 403;
 
 async function readCatalogue(key, endpoint, { current, signal, bypassHttpCache }) {
@@ -17,28 +19,48 @@ async function readCatalogue(key, endpoint, { current, signal, bypassHttpCache }
         endpoint.action === 'get_series' ? 'series_id' : 'stream_id';
     const valid = Array.isArray(data) && data.every(item =>
         isMediaId(item?.[idField]) && knownProviderLocks(item) &&
-        (item.category_id == null || item.category_id === '' || isMediaId(item.category_id)));
+        (item.category_id == null || item.category_id === '' || isMediaId(item.category_id)) &&
+        TEXT_FIELDS.every(field => item[field] == null || typeof item[field] === 'string'));
     if (!valid) throw new InvalidCatalogue('Invalid catalogue response');
     return data;
 }
 
 /** Lists and categories are complete snapshots. Admission must use a fresh provider response. */
-export default async function loadCatalogue(cache, key, endpoint, { forceRefresh = false, fresh = false, filtered = false } = {}) {
+export default async function loadCatalogue(cache, key, endpoint, { forceRefresh = false, fresh = false, filtered = false, pair } = {}) {
     const current = captureAccountGuard();
     const policy = filtered ? undefined : catalogueFreshness();
+    const timed = !!pair && Number.isFinite(policy);
     const ttl = filtered ? undefined : Infinity;
-    const previous = policy === undefined ? null : cache.lastGood(key);
+    const previous = policy === undefined || (timed && !pair.every(([member]) => cache.lastGood(member) !== null))
+        ? null : cache.lastGood(key);
+    const admission = fresh && timed;
+    const requestKey = admission ? key + ':admission' : key;
     // Live browsing and admission may share a pending transfer only if it is provider-fresh.
     const bypassHttpCache = policy !== undefined || forceRefresh || fresh || key === 'live_streams_all';
     const read = async signal => {
         try {
-            return await readCatalogue(key, endpoint, { current, signal, bypassHttpCache });
+            return await readCatalogue(requestKey, endpoint, { current, signal, bypassHttpCache });
         } catch (error) {
-            if (accessDenied(error) && !signal.aborted && current()) cache.discardValue(key);
+            if (accessDenied(error) && !signal.aborted && current()) {
+                if (admission) for (const [member] of pair) cache.discardValue(member);
+                else cache.discardValue(key);
+            }
             throw error;
         }
     };
     try {
+        if (timed && !fresh) {
+            if (!forceRefresh) {
+                const values = new Map(pair.map(([member]) => [member, cache.get(member, policy)]));
+                if (pair.every(([member]) => values.get(member) !== null)) return values.get(key);
+            }
+            return (await refreshCatalogue(cache, pair, current)).get(key);
+        }
+        if (admission) {
+            const pending = cache.pendingGroup(key);
+            if (pending) return (await pending).get(key);
+            return await cache.load(requestKey, read, true, ttl, { current, shareRefresh: true, publish: false });
+        }
         return await fetchWithCache(cache, key, read, {
             forceRefresh: forceRefresh || fresh, readTTL: policy, ttl, shareRefresh: bypassHttpCache, current,
         });
@@ -51,7 +73,7 @@ export default async function loadCatalogue(cache, key, endpoint, { forceRefresh
     }
 }
 
-/** Publish a manual refresh only after both validated responses are present. */
+/** Publish timed and manual refreshes only after both validated responses are present. */
 export function refreshCatalogue(cache, entries, available) {
     const accountCurrent = captureAccountGuard();
     const current = () => accountCurrent() && available();

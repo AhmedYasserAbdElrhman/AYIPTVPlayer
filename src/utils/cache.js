@@ -62,8 +62,13 @@ class Cache {
         this._store.delete(key);
     }
 
+    pendingGroup(key) {
+        const pending = this._pending.get(key);
+        return pending?.group ? pending.promise : undefined;
+    }
+
     // Ordinary reads and provider-only refreshes can share the same active transfer.
-    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL, { shareRefresh = false, current } = {}) {
+    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL, { shareRefresh = false, current, publish = true } = {}) {
         const pending = this._pending.get(key);
         if (pending?.group) return (await pending.promise).get(key);
         if (pending && (!forceRefresh || (shareRefresh && pending.shareRefresh))) return pending.promise;
@@ -77,7 +82,7 @@ class Cache {
             try {
                 const data = await fetchFn(controller?.signal);
                 if (current && (!owns() || !current())) throw new Error('Cache read superseded');
-                if (owns()) this.set(key, data, ttl);
+                if (publish && owns()) this.set(key, data, ttl);
                 return data;
             } finally {
                 if (owns()) this._pending.delete(key);

@@ -1,3 +1,4 @@
+import { catalogueFreshness } from '../../services/NetworkPreferences.js';
 import LiveGuide from './LiveGuide.js';
 import { allowsArtwork, eligibleItems, initialCategory, lockedCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
@@ -463,9 +464,10 @@ class LiveTVPage {
 
     async _loadData(unavailable) {
         try {
+            const timed = Number.isFinite(catalogueFreshness());
             const [cats, streams] = await Promise.all([
                 LiveService.getCategories(),
-                this._liveSession ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
+                this._liveSession && !timed ? LiveService.getPlaybackStreams() : LiveService.getStreams(),
             ]);
             if (this._destroyed || !this._accountCurrent()) return;
 

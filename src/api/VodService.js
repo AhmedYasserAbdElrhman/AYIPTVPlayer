@@ -5,6 +5,10 @@ import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
 import Settings from '../config/settings.js';
 
+const CATEGORIES = ['vod_categories', Endpoint.vodCategories()];
+const COMPLETE_LIST = ['vod_streams_all', Endpoint.vodStreams()];
+const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
+
 /**
  * Service for all VOD (Movies) related API actions.
  */
@@ -19,7 +23,7 @@ class VodService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        return loadCatalogue(this._cache, 'vod_categories', Endpoint.vodCategories(), { forceRefresh });
+        return loadCatalogue(this._cache, ...CATEGORIES, { forceRefresh, pair: CATALOGUE });
     }
 
     /**
@@ -29,9 +33,9 @@ class VodService {
      * @returns {Promise<Array>}
      */
     async getStreams(categoryId = null, forceRefresh = false) {
-        const cacheKey = categoryId ? `vod_streams_cat_${categoryId}` : 'vod_streams_all';
+        const cacheKey = categoryId ? `vod_streams_cat_${categoryId}` : COMPLETE_LIST[0];
         return loadCatalogue(this._cache, cacheKey, Endpoint.vodStreams(categoryId), {
-            forceRefresh, filtered: !!categoryId,
+            forceRefresh, filtered: !!categoryId, pair: categoryId ? undefined : CATALOGUE,
         });
     }
 
@@ -71,9 +75,7 @@ class VodService {
     }
 
     refreshCatalogue(current) {
-        return refreshCatalogue(this._cache, [
-            ['vod_categories', Endpoint.vodCategories()], ['vod_streams_all', Endpoint.vodStreams()],
-        ], current);
+        return refreshCatalogue(this._cache, CATALOGUE, current);
     }
 
     clearCache() {

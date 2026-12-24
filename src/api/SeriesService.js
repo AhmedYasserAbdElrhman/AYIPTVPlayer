@@ -7,6 +7,10 @@ import Cache from '../utils/cache.js';
 import { fetchWithCache } from '../utils/cacheHelpers.js';
 import Settings from '../config/settings.js';
 
+const CATEGORIES = ['series_categories', Endpoint.seriesCategories()];
+const COMPLETE_LIST = ['series_all', Endpoint.series()];
+const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
+
 /**
  * Service for all TV Series related API actions.
  */
@@ -21,7 +25,7 @@ class SeriesService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        return loadCatalogue(this._cache, 'series_categories', Endpoint.seriesCategories(), { forceRefresh });
+        return loadCatalogue(this._cache, ...CATEGORIES, { forceRefresh, pair: CATALOGUE });
     }
 
     /**
@@ -31,9 +35,9 @@ class SeriesService {
      * @returns {Promise<Array>}
      */
     async getSeries(categoryId = null, forceRefresh = false) {
-        const cacheKey = categoryId ? `series_cat_${categoryId}` : 'series_all';
+        const cacheKey = categoryId ? `series_cat_${categoryId}` : COMPLETE_LIST[0];
         return loadCatalogue(this._cache, cacheKey, Endpoint.series(categoryId), {
-            forceRefresh, filtered: !!categoryId,
+            forceRefresh, filtered: !!categoryId, pair: categoryId ? undefined : CATALOGUE,
         });
     }
 
@@ -97,9 +101,7 @@ class SeriesService {
     }
 
     refreshCatalogue(current) {
-        return refreshCatalogue(this._cache, [
-            ['series_categories', Endpoint.seriesCategories()], ['series_all', Endpoint.series()],
-        ], current);
+        return refreshCatalogue(this._cache, CATALOGUE, current);
     }
 
     clearCache() {

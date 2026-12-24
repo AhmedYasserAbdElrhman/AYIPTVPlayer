@@ -8,6 +8,10 @@ import { Endpoint, Router, StreamType } from './router.js';
 import Cache from '../utils/cache.js';
 import Settings from '../config/settings.js';
 
+const CATEGORIES = ['live_categories', Endpoint.liveCategories()];
+const COMPLETE_LIST = ['live_streams_all', Endpoint.liveStreams()];
+const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
+
 /**
  * Service for all Live TV related API actions.
  * Now uses Router for clean endpoint definitions.
@@ -23,7 +27,7 @@ class LiveService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        return loadCatalogue(this._cache, 'live_categories', Endpoint.liveCategories(), { forceRefresh });
+        return loadCatalogue(this._cache, ...CATEGORIES, { forceRefresh, pair: CATALOGUE });
     }
 
     /**
@@ -34,9 +38,9 @@ class LiveService {
      * @returns {Promise<Array>}
      */
     async getStreams(categoryId = null, forceRefresh = false, fresh = false) {
-        const cacheKey = categoryId ? `live_streams_cat_${categoryId}` : 'live_streams_all';
+        const cacheKey = categoryId ? `live_streams_cat_${categoryId}` : COMPLETE_LIST[0];
         return loadCatalogue(this._cache, cacheKey, Endpoint.liveStreams(categoryId), {
-            forceRefresh, fresh, filtered: !!categoryId,
+            forceRefresh, fresh, filtered: !!categoryId, pair: categoryId ? undefined : CATALOGUE,
         });
     }
 
@@ -149,9 +153,7 @@ class LiveService {
     }
 
     refreshCatalogue(current) {
-        return refreshCatalogue(this._cache, [
-            ['live_categories', Endpoint.liveCategories()], ['live_streams_all', Endpoint.liveStreams()],
-        ], current);
+        return refreshCatalogue(this._cache, CATALOGUE, current);
     }
 
     clearCache() {

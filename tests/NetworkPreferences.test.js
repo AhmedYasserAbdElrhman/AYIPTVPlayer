@@ -147,7 +147,8 @@ test('malformed catalogue rows preserve the last complete snapshot for each reso
 
 test('HTTP 200 denial envelopes do not fall back to an expired catalogue and deny Live admission', async t => {
     setup(t, { 'catalogue.refresh': '6-hours', 'network.apiRetries': 0 });
-    const fetch = globalThis.fetch = t.mock.fn(async () => response([{ stream_id: 9 }]));
+    const fetch = globalThis.fetch = t.mock.fn(async url =>
+        response(url.includes('get_live_categories') ? [{ category_id: 1 }] : [{ stream_id: 9 }]));
     let now = 100;
     t.mock.method(Date, 'now', () => now);
     await LiveService.getStreams();
@@ -211,4 +212,69 @@ test('manual refresh is a single coherent pair, preserving both snapshots on par
     retiredList.resolve(response(nextList));
     assert.equal(await retired, false);
     assert.deepEqual(await LiveService.getStreams(), originalList);
+});
+
+test('present catalogue name, artwork and playback fields must have the consumer type', async t => {
+    setup(t, { 'catalogue.refresh': 'manual', 'network.apiRetries': 0 });
+    let payload;
+    globalThis.fetch = async () => response(payload);
+    for (const [read, valid, invalid] of [
+        [force => LiveService.getStreams(null, force), { stream_id: 1, name: 'Channel' }, { name: {} }],
+        [force => SeriesService.getSeries(null, force), { series_id: 2, cover: '' }, { cover: [] }],
+        [force => VodService.getStreams(null, force), { stream_id: 3, container_extension: 'mp4' }, { container_extension: 4 }],
+        [force => LiveService.getCategories(force), { category_id: 4, category_name: 'Group' }, { category_name: {} }],
+    ]) {
+        payload = [valid];
+        const previous = await read();
+        payload = [{ ...valid, ...invalid }];
+        await assert.rejects(read(true), /Invalid catalogue response/);
+        assert.equal(await read(), previous);
+    }
+});
+
+test('timed catalogue reads publish only complete pairs and keep fresh Live admission separate', async t => {
+    const values = { 'catalogue.refresh': '6-hours', 'network.apiRetries': 0 };
+    setup(t, values);
+    let now = 1;
+    t.mock.method(Date, 'now', () => now);
+    const action = url => new URLSearchParams(url.split('?')[1]).get('action');
+    const originalList = [{ stream_id: 1, category_id: '7', name: 'Initial channel' }];
+    const originalGroups = [{ category_id: '7', category_name: 'Initial group', locked: 1 }];
+    const changedList = [{ stream_id: 2, category_id: '7', name: 'Replacement' }];
+    const fetch = globalThis.fetch = t.mock.fn(async url => response(
+        action(url) === 'get_live_categories' ? originalGroups : originalList));
+    const [beforeList, beforeGroups] = await Promise.all([LiveService.getStreams(), LiveService.getCategories()]);
+    assert.equal(fetch.mock.callCount(), 2);
+    now += 6 * 3_600_000 - 1;
+    assert.equal(await LiveService.getStreams(), beforeList);
+    assert.equal(fetch.mock.callCount(), 2);
+
+    now += 1;
+    const failedGroup = deferred();
+    fetch.mock.mockImplementation(async url => action(url) === 'get_live_categories'
+        ? failedGroup.promise : response(changedList));
+    let completed = false;
+    const pending = LiveService.getStreams().then(value => { completed = true; return value; });
+    await new Promise(resolve => setImmediate(resolve));
+    const early = completed;
+    const categories = LiveService.getCategories();
+    const admission = assert.rejects(LiveService.getPlaybackStreams(), { statusCode: 503 });
+    failedGroup.resolve(new Response(null, { status: 503 }));
+    const [resultList, resultGroups] = await Promise.all([pending, categories, admission]);
+    assert.equal(early, false);
+    assert.equal(resultList, beforeList);
+    assert.equal(resultGroups, beforeGroups);
+    assert.equal(fetch.mock.callCount(), 4);
+
+    values['catalogue.refresh'] = '24-hours';
+    assert.equal(await LiveService.getStreams(), beforeList);
+    assert.deepEqual(await LiveService.getPlaybackStreams(), changedList);
+    assert.equal(await LiveService.getStreams(), beforeList);
+    assert.equal(fetch.mock.callCount(), 5);
+    now += 18 * 3_600_000;
+    fetch.mock.mockImplementation(async url => response(action(url) === 'get_live_categories'
+        ? [{ category_id: '7', locked: 0 }] : changedList));
+    assert.deepEqual(await LiveService.getStreams(), changedList);
+    assert.deepEqual(await LiveService.getCategories(), [{ category_id: '7', locked: 0 }]);
+    assert.equal(fetch.mock.callCount(), 7);
 });
