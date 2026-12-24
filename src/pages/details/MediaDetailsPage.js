@@ -1,3 +1,4 @@
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
@@ -38,7 +39,8 @@ const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 class MediaDetailsPage {
     static PAGE_ID = 'details';
 
-    constructor() {
+    constructor(artwork) {
+        this._artwork = artwork;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._el = {};
@@ -100,6 +102,11 @@ class MediaDetailsPage {
 
     destroy() {
         this._isDestroyed = true;
+        if (this._posterImage) {
+            this._posterImage.onload = this._posterImage.onerror = null;
+            this._posterImage.removeAttribute('src');
+            this._posterImage = null;
+        }
         document.removeEventListener('keydown', this._keyHandler);
         if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
         this._el.actions?.removeEventListener('click', this._onActionClick);
@@ -152,13 +159,13 @@ class MediaDetailsPage {
                 '<line x1="2" y1="12" x2="22" y2="12"/>' +
                 '</svg></div>';
         };
-        if (cover) {
-            const img = document.createElement('img');
+        if (cover && allowsArtwork(this._artwork, this._type)) {
+            const img = this._posterImage = document.createElement('img');
             img.decoding = 'async';
             img.onload = () => {
-                if (!this._isDestroyed) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
+                if (!this._isDestroyed && this._accountCurrent()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
             };
-            img.onerror = showPlaceholder;
+            img.onerror = () => { if (!this._isDestroyed && this._accountCurrent()) showPlaceholder(); };
             img.src = cover;
             img.alt = '';
             this._el.poster.appendChild(img);

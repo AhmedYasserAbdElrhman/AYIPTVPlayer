@@ -1,3 +1,4 @@
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { formatters } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
 /**
@@ -40,7 +41,7 @@ class MediaCard {
      * @param {'movie'|'series'} type
      * @returns {MediaCard}
      */
-    static create(item, type) {
+    static create(item, type, artwork) {
         const card = document.createElement('button');
         card.className = 'mcard focusable';
         card.dataset.id = item.stream_id || item.series_id || item.id || '';
@@ -62,7 +63,7 @@ class MediaCard {
         poster.appendChild(placeholder);
 
         const coverUrl = item.cover || item.stream_icon;
-        if (coverUrl) {
+        if (coverUrl && allowsArtwork(artwork, type)) {
             const img = document.createElement('img');
             img.className = 'mcard__poster-img';
             img.dataset.src = coverUrl;  // NOT img.src — lazy loaded by observer

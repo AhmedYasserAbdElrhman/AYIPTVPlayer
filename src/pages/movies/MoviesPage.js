@@ -1,3 +1,4 @@
+import { initialCategory, projectCatalogue } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { applyPosterGridMetrics, layoutMetrics } from '../../utils/LayoutMetrics.js';
@@ -41,7 +42,8 @@ const SEARCH_DELAY = 200;
 class MoviesPage {
     static PAGE_ID = 'movies';
 
-    constructor(metrics) {
+    constructor(metrics, browse) {
+        this._browse = browse;
         this._metrics = metrics ?? layoutMetrics();
         this._scopedLayout = Boolean(metrics);
         this._accountCurrent = captureAccountGuard();
@@ -93,7 +95,7 @@ class MoviesPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, restoreState) {
+    async mount(container, restoreState, unavailable) {
         this._container = container;
         this._restoreState = restoreState || null;
         await TemplateEngine.load('pages/movies/movies.html', container, () => this._container === container && this._accountCurrent());
@@ -109,7 +111,7 @@ class MoviesPage {
 
         this._showLoading(true);
         this._setFocus(0);
-        this._loadData();
+        this._loadData(unavailable);
     }
 
     destroy() {
@@ -133,6 +135,7 @@ class MoviesPage {
             ...(focused ? { focusedId: String(focused.stream_id) } : {}),
             activeCatId: this._activeCatId,
             sidebarIdx: this._sidebarIdx,
+            ...(this._browse ? { focusedCatId: this._visCatEls[this._sidebarIdx]?.dataset.catId } : {}),
             gridRow: this._gridRow,
             gridCol: this._gridCol,
             searchQ: this._searchQ,
@@ -147,12 +150,17 @@ class MoviesPage {
         if (!s) return;
         this._restoreState = null;
 
-        if (s.activeCatId) this._selectCategory(String(s.activeCatId), false);
+        const requested = String(s.activeCatId ?? ALL_CATEGORIES_ID);
+        const category = this._browse ? initialCategory({
+            restore: requested, eligible: this._catEls.map(el => el.dataset.catId),
+        }) : requested;
+        this._selectCategory(category, false);
         this._searchQ = s.searchQ || '';
         this._els.search.value = this._searchQ;
         this._filterItems(s.scrollTop);
 
-        this._sidebarIdx = s.sidebarIdx || 0;
+        const focusedCategory = this._visCatEls.findIndex(el => el.dataset.catId === (s.focusedCatId ?? category));
+        this._sidebarIdx = focusedCategory >= 0 ? focusedCategory : s.sidebarIdx || 0;
         this._els.categoryList.scrollTop = s.catScrollTop || 0;
         this._gridRow = s.gridRow || 0;
         this._gridCol = s.gridCol || 0;
@@ -187,8 +195,16 @@ class MoviesPage {
 
     /* ═══════════════ LAZY IMAGE OBSERVER ═══════════════ */
 
+    _disposeImages(row) {
+        for (const img of row.querySelectorAll?.('.mcard__poster-img') ?? []) {
+            this._imgObs?.unobserve(img);
+            ImageCache.cancel(img);
+        }
+    }
+
     _setupImgObserver() {
         this._imgObs = new IntersectionObserver((entries) => {
+            if (!this._imgObs || !this._accountCurrent()) return;
             for (let i = 0, n = entries.length; i < n; i++) {
                 const e = entries[i];
                 if (e.isIntersecting) {
@@ -243,7 +259,7 @@ class MoviesPage {
 
     /* ═══════════════ DATA ═══════════════ */
 
-    async _loadData() {
+    async _loadData(unavailable) {
         try {
             const [categories, items] = await Promise.all([
                 VodService.getCategories(),
@@ -251,21 +267,30 @@ class MoviesPage {
             ]);
             if (this._isDestroyed || !this._accountCurrent()) return;
 
-            this._categories = categories;
-            this._allItems = items;
+            const values = this._browse?.values ?? {};
+            const catalogue = projectCatalogue(categories, items, 'movies', values, document.documentElement?.lang || undefined);
+            if (!catalogue.items.length && unavailable) return unavailable();
+            this._categories = catalogue.categories;
+            this._allItems = catalogue.items;
             this._buildIndex();
 
-            this._catItems = items;
-            this._viewItems = items;
+            this._catItems = this._allItems;
+            this._viewItems = this._allItems;
             this._renderCategories();
             if (this._restoreState) this._applyRestoredState();
             else {
+                const category = initialCategory({
+                    preference: values['browse.startCategory.movies'], last: values['browse.lastCategory.movies'],
+                    eligible: this._catEls.map(el => el.dataset.catId),
+                });
+                this._selectCategory(category, false);
                 this._filterItems();
-                if (!this._inputActive) this._setFocus(2, 0);
+                if (!this._inputActive) this._setFocus(2, this._catEls.findIndex(el => el.dataset.catId === category));
             }
             this._showLoading(false);
         } catch (err) {
             if (this._isDestroyed || !this._accountCurrent()) return;
+            if (unavailable) return unavailable();
             console.error('[Movies] Load failed');
             this._showLoading(false);
             this._els.gridEmpty.style.display = 'flex';
@@ -353,13 +378,14 @@ class MoviesPage {
             columns: this._metrics.gridColumns,
             scrollTop,
             items: items,
+            disposeRow: row => this._disposeImages(row),
             buffer: GRID_BUFFER,
             renderItem: (item, index) => this._createCard(item, index),
         });
     }
 
     _createCard(item, index) {
-        const card = MediaCard.create(item, 'movie');
+        const card = MediaCard.create(item, 'movie', this._browse?.values['browse.artwork']);
         const el = card.el;
 
         // Observe image for lazy loading via ImageCache
@@ -381,6 +407,7 @@ class MoviesPage {
     /* ═══════════════ CATEGORY SELECTION — O(1) via Map ═══════════════ */
 
     _selectCategory(catId, render = true) {
+        if (render) this._browse?.remember(catId);
         if (this._activeCatId === catId) return;
         this._activeCatId = catId;
 

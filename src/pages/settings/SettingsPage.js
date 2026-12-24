@@ -1,3 +1,5 @@
+import LibraryControls from './LibraryControls.js';
+import { libraryText } from './LibraryText.js';
 import { translate as localeText } from '../../i18n/translate.js';
 import { formatters } from '../../i18n/formatters.js';
 import PrivacyControls from './PrivacyControls.js';
@@ -171,7 +173,7 @@ const LOCALE_KEYS = {
 
 function defaultTranslate(key, language) {
     const text = LOCALE_KEYS[key] ? localeText(LOCALE_KEYS[key], {}, language) :
-        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language);
+        TEXT[key]?.[language.startsWith('ar') ? 1 : 0] ?? mediaTrackText(key, language) ?? accountText(key, language) ?? privacyText(key, language) ?? libraryText(key, language);
     if (text === undefined || key.startsWith('settings.locale.digits.value.')) return text;
     if (key.startsWith('settings.live.output.value.') && ['HLS (.m3u8)', 'MPEG-TS (.ts)'].includes(text)) {
         return language.startsWith('ar') ? '\u2066' + text + '\u2069' : text;
@@ -186,6 +188,7 @@ export default class SettingsPage {
         account, library, readSummary, reviewSignOut, signOut, viewingActions, eraseLocal }) {
         this.reader = reader;
         this.writer = writer;
+        this.libraryControls = new LibraryControls(this);
         this.applyAppearance = applyAppearance;
         this.translate = translate;
         this.navigation = navigation;
@@ -352,6 +355,7 @@ export default class SettingsPage {
     }
 
     _value(item, value) {
+        if (item.consumer === 'browse-library') return this.libraryControls.value(item, value);
         if (item.id === 'player.sleep') {
             const key = value === 'off' ? 'sleepOff' : value === 'end' ? 'sleepEnd' : 'sleepMinutes';
             return localeText(key, { minutes: typeof value === 'number' ? formatters(this.language).number(value) : '' }, this.language);
@@ -432,6 +436,10 @@ export default class SettingsPage {
         if (this.backRequested || this.busy || this.picker.root || this.picker.opening) return;
         const snapshot = this.reader.getSnapshot();
         if (!snapshot.ready) return;
+        if (item.consumer === 'browse-library') {
+            this.libraryControls.backgrounded = false;
+            return this.libraryControls.activate(item, button, title, help, snapshot);
+        }
         if (item.control === 'toggle') {
             this.busy = true;
             const result = await this._commit(this._request(item, !snapshot.effective[item.id], snapshot));
@@ -603,6 +611,7 @@ export default class SettingsPage {
     }
 
     onBackground() {
+        this.libraryControls.backgrounded = true;
         if (this.accountControls?.closeLibrary) {
             if (this.picker.opening) this.picker.destroy();
             else this.picker.close();

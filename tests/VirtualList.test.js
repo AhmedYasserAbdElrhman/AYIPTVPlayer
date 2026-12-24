@@ -461,3 +461,23 @@ for (const Page of [MoviesPage, SeriesPage]) {
         assert.equal(reopened.getState().gridCol, 0);
     });
 }
+
+test('row disposal releases evicted and remaining work exactly once', () => {
+    const container = new Element();
+    const releases = [];
+    const list = new VirtualList({
+        container, columns: 1, itemHeight: 100,
+        items: Array.from({ length: 100 }, (_, i) => i),
+        renderItem: id => Object.assign(new Element(), { id }),
+        disposeRow: row => releases.push(row.children[0].id),
+    });
+    const first = list.getCellElement(0, 0);
+    list.scrollToRow(50);
+    assert.equal(list.getCellElement(0, 0), null);
+    assert.ok(releases.includes(first.id));
+    const next = list.getCellElement(50, 0);
+    assert.equal(releases.includes(next.id), false);
+    list.destroy();
+    assert.ok(releases.includes(next.id));
+    assert.equal(releases.length, new Set(releases).size);
+});

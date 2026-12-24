@@ -1,3 +1,4 @@
+import { allowsArtwork, initialCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { hasVerifiedLiveTs, liveOutputLabel } from '../../services/LiveOutputPolicy.js';
@@ -48,7 +49,6 @@ const ALL_CAT_ID = '__all__';
 const LAST_WATCHED_CAT_ID = '__last_watched__';
 const RECENT_CAT_ID = '__recent__';
 const FAV_CAT_ID = '__favourites__';
-const RECENT_DAYS = 7;
 const SEARCH_DELAY = 200;
 const CH_COLUMNS = 1;    // single column
 const CH_BUFFER = 3;    // extra rows above/below viewport
@@ -56,7 +56,8 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse) {
+        this._browse = browse;
         this._activatePending = activatePending;
         this._reader = reader;
         this._liveSession = liveSession;
@@ -116,7 +117,7 @@ class LiveTVPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, restoreState, recoveryReference = null, sleepCheckpoint) {
+    async mount(container, restoreState, recoveryReference = null, sleepCheckpoint, unavailable) {
         this._restoreSleep = sleepCheckpoint;
         this._container = container;
         this._restoreState = restoreState || null;
@@ -135,7 +136,7 @@ class LiveTVPage {
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = t('loadingChannels');
-        this._loadData();
+        this._loadData(unavailable);
         this._focusTo(0, 0);
     }
 
@@ -314,6 +315,7 @@ class LiveTVPage {
     _setupImgObserver() {
         // Only load images when they scroll into view
         this._imgObs = new IntersectionObserver((entries) => {
+            if (!this._imgObs || !this._accountCurrent()) return;
             for (let i = 0, n = entries.length; i < n; i++) {
                 const e = entries[i];
                 if (e.isIntersecting) {
@@ -412,7 +414,7 @@ class LiveTVPage {
 
     /* ═══════════════ DATA ═══════════════ */
 
-    async _loadData() {
+    async _loadData(unavailable) {
         try {
             const [cats, streams] = await Promise.all([
                 LiveService.getCategories(),
@@ -420,23 +422,34 @@ class LiveTVPage {
             ]);
             if (this._destroyed || !this._accountCurrent()) return;
 
-            this._cats = cats;
-            this._allStreams = streams;
+            const values = this._browse?.values ?? {};
+            const catalogue = projectCatalogue(cats, streams, 'live', values, document.documentElement?.lang || undefined);
+            if (!catalogue.items.length && unavailable) return unavailable();
+            this._cats = catalogue.categories;
+            this._allStreams = catalogue.items;
             this._buildIndex();
 
-            this._catStreams = streams;
-            this._viewStreams = streams;
-            this._el.count.textContent = countLabel('channel', streams.length);
+            this._catStreams = this._allStreams;
+            this._viewStreams = this._allStreams;
+            this._activeCat = ALL_CAT_ID;
+            this._el.count.textContent = countLabel('channel', this._allStreams.length);
 
             this._renderCats();
             if (this._restoreState) this._applyRestoredState();
             else {
+                const category = initialCategory({
+                    preference: values['browse.startCategory.live'], last: values['browse.lastCategory.live'],
+                    eligible: this._catEls.map(el => el.dataset.cid),
+                });
+                this._pickCat(category, false);
                 this._filterCats();
                 this._filterCh();
-                if (!this._inputActive) this._focusTo(2, 0);
+                const index = this._visCatEls.findIndex(el => el.dataset.cid === category);
+                if (!this._inputActive) this._focusTo(2, index);
             }
         } catch (e) {
             if (this._destroyed || !this._accountCurrent()) return;
+            if (unavailable) return unavailable();
             console.error('[LiveTV] Load failed');
             this._el.empty.style.display = 'flex';
             this._el.empty.querySelector('span').textContent = t('failedChannels');
@@ -447,9 +460,7 @@ class LiveTVPage {
         this._byCat.clear();
         this._nameLC.clear();
         this._streamById.clear();
-        this._recentList = [];
-
-        const cutoff = Date.now() - RECENT_DAYS * 86400000;
+        this._recentList = recentlyAdded(this._allStreams, this._browse?.values['live.recentDays'] ?? 7, Date.now());
 
         for (let i = 0, n = this._allStreams.length; i < n; i++) {
             const s = this._allStreams[i];
@@ -460,22 +471,6 @@ class LiveTVPage {
             a.push(s);
 
             this._nameLC.set(s, (s.name || '').toLowerCase());
-
-            const raw = s.added || s.date_added || s.created_at || s.timestamp;
-            if (raw != null) {
-                let ts = 0;
-                if (typeof raw === 'number') {
-                    ts = raw < 1e12 ? raw * 1000 : raw;
-                } else if (typeof raw === 'string') {
-                    const num = Number(raw);
-                    if (!isNaN(num) && num > 0) {
-                        ts = num < 1e12 ? num * 1000 : num;
-                    } else {
-                        ts = Date.parse(raw);
-                    }
-                }
-                if (ts > cutoff) this._recentList.push(s);
-            }
         }
 
         for (const s of this._allStreams) {
@@ -586,6 +581,12 @@ class LiveTVPage {
             columns: CH_COLUMNS,
             scrollTop,
             items: streams,
+            disposeRow: row => {
+                for (const img of row.querySelectorAll?.('.ch-card__logo img') ?? []) {
+                    this._imgObs?.unobserve(img);
+                    ImageCache.cancel(img);
+                }
+            },
             buffer: CH_BUFFER,
             renderItem: (stream, index) => this._createChCard(stream, index),
         });
@@ -605,7 +606,7 @@ class LiveTVPage {
         logo.className = 'ch-card__logo';
         logo.textContent = Array.from(stream.name || 'TV').slice(0, 2).join('');
         logo.setAttribute('aria-hidden', 'true');
-        if (stream.stream_icon) {
+        if (stream.stream_icon && allowsArtwork(this._browse?.values['browse.artwork'], 'live')) {
             const img = document.createElement('img');
             img.dataset.src = stream.stream_icon;  // NOT img.src!
             img.alt = '';
@@ -643,6 +644,7 @@ class LiveTVPage {
     /* ═══════════════ CATEGORY SELECTION ═══════════════ */
 
     _pickCat(catId, render = true) {
+        if (render) this._browse?.remember(catId);
         if (this._activeCat === catId) return;
         this._activeCat = catId;
 

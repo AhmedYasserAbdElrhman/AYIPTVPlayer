@@ -1,172 +1,130 @@
-/**
- * ImageCache — fetch images with bounded concurrency and reuse their blob URLs.
- * The destination <img decoding="async"> handles decoding.
- *
- * Usage:
- *   import ImageCache from '../utils/ImageCache.js';
- *   ImageCache.load(url, imgElement);
- */
-
 const MAX_CACHE_SIZE = 400;
-const MAX_CONCURRENT = 4;   // max parallel fetches
+const MAX_CONCURRENT = 4;
 
-class _ImageCache {
+/** Reuse blob URLs and bound fetch concurrency. Each rendered img owns one subscription. */
+class ImageCache {
     constructor() {
-        /** @type {Map<string, string>} URL → objectURL of fetched blob */
         this._cache = new Map();
-        /** @type {Map<string, Promise<string>>} URL → in-flight fetch promise */
         this._inflight = new Map();
-        /** @type {Array<{url: string, img: HTMLImageElement}>} */
         this._queue = [];
+        this._requests = new WeakMap();
         this._activeCount = 0;
-        this._generation = 0;
     }
 
-    /**
-     * Load an image URL and apply it to an <img> element.
-     * Concurrency-limited and cached.
-     * @param {string} url
-     * @param {HTMLImageElement} img
-     */
     load(url, img) {
         if (!url || !img) return;
-
-        // Already cached — instant apply, no async needed
-        if (this._cache.has(url)) {
-            this._promote(url);
-            img.src = this._cache.get(url);
-            img.classList.add('mcard__poster-img--loaded');
-            return;
+        this.cancel(img);
+        const request = { url, img };
+        this._requests.set(img, request);
+        const shared = this._inflight.get(url);
+        if (shared) this._join(shared, request);
+        else {
+            this._queue.push(request);
+            this._drain();
         }
-
-        // Queue the request
-        this._queue.push({ url, img });
-        this._drain();
     }
 
-    /**
-     * Cancel pending loads for an image element (e.g. when it scrolls out of view).
-     * @param {HTMLImageElement} img
-     */
     cancel(img) {
-        this._queue = this._queue.filter(entry => entry.img !== img);
+        const request = this._requests.get(img);
+        if (!request) return;
+        this._requests.delete(img);
+        const { transfer, url } = request;
+        if (transfer) {
+            transfer.requests.delete(request);
+            if (!transfer.requests.size && this._inflight.get(url) === transfer) {
+                this._inflight.delete(url);
+                transfer.controller.abort();
+            }
+        } else {
+            const index = this._queue.indexOf(request);
+            if (index >= 0) this._queue.splice(index, 1);
+        }
     }
 
-    /**
-     * Process queued items up to concurrency limit.
-     * Uses LIFO (pop) so the MOST RECENTLY requested images
-     * (the ones currently on screen) load first.
-     */
+    _join(transfer, request) {
+        request.transfer = transfer;
+        transfer.requests.add(request);
+    }
+
     _drain() {
-        while (this._activeCount < MAX_CONCURRENT && this._queue.length > 0) {
-            const { url, img } = this._queue.pop();  // LIFO — newest first
-
-            // Skip images whose DOM nodes were removed by VirtualList scroll
-            if (!img.isConnected) continue;
-
-            this._processOne(url, img);
+        while (this._queue.length) {
+            const request = this._queue[this._queue.length - 1];
+            const { url, img } = request;
+            const cached = this._cache.get(url);
+            const shared = this._inflight.get(url);
+            if (!this._current(request)) {
+                if (this._requests.get(img) === request) this._requests.delete(img);
+            } else if (cached) {
+                this._cache.delete(url);
+                this._cache.set(url, cached);
+                this._apply(request, cached);
+            } else if (shared) {
+                this._join(shared, request);
+            } else if (this._activeCount < MAX_CONCURRENT) {
+                this._queue.pop();
+                this._start(url, request);
+                continue;
+            } else {
+                break;
+            }
+            this._queue.pop();
         }
     }
 
-    async _processOne(url, img) {
-        const generation = this._generation;
-        // Skip if element was removed from DOM while waiting
-        if (!img.isConnected) {
-            this._drain();
-            return;
-        }
+    _current(request) {
+        return request.img.isConnected && this._requests.get(request.img) === request;
+    }
 
-        // Check cache again (might have been cached while queued)
-        if (this._cache.has(url)) {
-            this._promote(url);
-            img.src = this._cache.get(url);
+    _apply(request, objectUrl) {
+        if (!this._current(request)) return;
+        const { img } = request;
+        this._requests.delete(img);
+        if (objectUrl) {
+            img.src = objectUrl;
             img.classList.add('mcard__poster-img--loaded');
-            this._drain();
-            return;
+        } else {
+            img.style.display = 'none';
         }
+    }
 
-        // If already in-flight, piggyback on the existing fetch
-        if (this._inflight.has(url)) {
-            try {
-                const objectUrl = await this._inflight.get(url);
-                if (generation === this._generation && img.isConnected) {
-                    img.src = objectUrl;
-                    img.classList.add('mcard__poster-img--loaded');
-                }
-            } catch (_) {
-                if (generation === this._generation && img.isConnected) img.style.display = 'none';
-            }
-            // Don't decrement activeCount — the original fetch owns the slot
-            this._drain();
-            return;
-        }
-
-        // New fetch — occupy a concurrency slot
+    async _start(url, request) {
+        const transfer = { controller: new AbortController(), requests: new Set() };
+        this._join(transfer, request);
+        this._inflight.set(url, transfer);
         this._activeCount++;
-
-        const promise = this._fetch(url, generation);
-        this._inflight.set(url, promise);
-
+        let objectUrl;
         try {
-            const objectUrl = await promise;
-            // Only apply if element is still in the DOM
-            if (generation === this._generation && img.isConnected) {
-                img.src = objectUrl;
-                img.classList.add('mcard__poster-img--loaded');
+            const response = await fetch(url, { signal: transfer.controller.signal });
+            if (!response.ok || transfer.controller.signal.aborted) return;
+            const blob = await response.blob();
+            if (transfer.controller.signal.aborted) return;
+            objectUrl = URL.createObjectURL(blob);
+            if (this._cache.size >= MAX_CACHE_SIZE) {
+                const oldest = this._cache.keys().next().value;
+                URL.revokeObjectURL(this._cache.get(oldest));
+                this._cache.delete(oldest);
             }
-        } catch (_) {
-            if (generation === this._generation && img.isConnected) img.style.display = 'none';
+            this._cache.set(url, objectUrl);
+        } catch {
+            // An unavailable image leaves its placeholder visible.
         } finally {
-            if (this._inflight.get(url) === promise) this._inflight.delete(url);
+            if (this._inflight.get(url) === transfer) {
+                this._inflight.delete(url);
+                for (const subscriber of transfer.requests) this._apply(subscriber, objectUrl);
+            }
             this._activeCount--;
-            this._drain(); // kick next item in queue
+            this._drain();
         }
     }
 
-    /**
-     * @param {string} url
-     * @returns {Promise<string>} objectURL
-     */
-    async _fetch(url, generation) {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const blob = await res.blob();
-
-        if (generation !== this._generation) throw new Error('Image request superseded');
-        const objectUrl = URL.createObjectURL(blob);
-        this._put(url, objectUrl);
-        return objectUrl;
-    }
-
-    /** Add to cache, evict LRU if over limit */
-    _put(url, objectUrl) {
-        if (this._cache.size >= MAX_CACHE_SIZE) {
-            const oldest = this._cache.keys().next().value;
-            const oldUrl = this._cache.get(oldest);
-            URL.revokeObjectURL(oldUrl);
-            this._cache.delete(oldest);
-        }
-        this._cache.set(url, objectUrl);
-    }
-
-    /** Move key to end (most recently used) */
-    _promote(url) {
-        const val = this._cache.get(url);
-        this._cache.delete(url);
-        this._cache.set(url, val);
-    }
-
-    /** Clear entire cache and cancel pending queue */
     clear() {
-        ++this._generation;
         this._queue.length = 0;
-        for (const objectUrl of this._cache.values()) {
-            URL.revokeObjectURL(objectUrl);
-        }
-        this._cache.clear();
+        this._requests = new WeakMap();
+        for (const transfer of this._inflight.values()) transfer.controller.abort();
         this._inflight.clear();
+        for (const objectUrl of this._cache.values()) URL.revokeObjectURL(objectUrl);
+        this._cache.clear();
     }
 }
 
-export default new _ImageCache();
+export default new ImageCache();

@@ -1,6 +1,8 @@
+import { acceptsPreferenceValue } from './definitions.js';
+
 /** Capability and type restrictions apply before either a saved or temporary choice. */
 export function resolvePreference(definition, value, fallback, supports) {
-    return definition.allowed.includes(value) && supports(definition, value) ? value : fallback;
+    return acceptsPreferenceValue(definition, value) && supports(definition, value) ? value : fallback;
 }
 
 /** Return only valid current-item overrides. Ignore a conflicting pair as a unit. */

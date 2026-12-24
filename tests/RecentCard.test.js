@@ -83,3 +83,11 @@ test('a failed draw keeps the poster and late loads after leaving Home do no wor
     assert.equal(detached.replacement, undefined);
     assert.equal(drawImage.mock.callCount(), 1);
 });
+
+test('restricted artwork omits the native image request and retains the card', t => {
+    fixture(t);
+    const item = { name: 'Synthetic', thumbnail: 'https://example.invalid/image' };
+    assert.equal(RecentCard.create({ ...item, type: 'movie' }, { artwork: 'logos' }).image, undefined);
+    assert.equal(RecentCard.create({ ...item, type: 'live' }, { artwork: 'none' }).image, undefined);
+    assert.equal(RecentCard.create({ ...item, type: 'live' }, { artwork: 'logos' }).image.src, item.thumbnail);
+});

@@ -56,6 +56,12 @@ test('a neutral view precedes verified initialization, which reads each scope on
         'captions.background': 'translucent', 'captions.position': 'bottom',
         'privacy.record': 'history-progress', 'privacy.hideRecent': false,
         'account.hideAppearanceOffer': false,
+        'home.start': 'home', 'home.tab': 'recent', 'home.recentCount': 10,
+        'browse.artwork': 'normal', 'live.recentDays': 7,
+        'browse.sort.live': 'provider', 'browse.sort.movies': 'provider', 'browse.sort.series': 'provider',
+        'browse.startCategory.live': 'all', 'browse.startCategory.movies': 'all', 'browse.startCategory.series': 'all',
+        'browse.hiddenCategories.live': '', 'browse.hiddenCategories.movies': '', 'browse.hiddenCategories.series': '',
+        'browse.lastCategory.live': 'all', 'browse.lastCategory.movies': 'all', 'browse.lastCategory.series': 'all',
     });
     for (const part of [core, view, view.saved, view.temporary, view.effective, view.revisions,
         core.listSections(), ...core.listSections().flatMap(section => [section, section.items])]) {

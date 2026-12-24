@@ -29,6 +29,7 @@ export default class SettingPicker {
     /**
      * items: [{ value, label }]. detail can be a function read after the template loads.
      * Omit confirm for a read-only dialog with one dismiss action.
+     * toggle and selected implement multi-selection. Arrows move focus without changing selection.
      * preview is synchronous and reversible. An optional sample element sits beside the dialog.
      * confirm returns { ok } or an outcome with effectStatus.
      * cancelPreview and onClose are called during teardown. The invoker is restored after popstate.
@@ -62,7 +63,7 @@ export default class SettingPicker {
             const button = this._button(label, () => {
                 if (this._select(value) && options.actionChoices) this._confirm();
             });
-            button.setAttribute('aria-pressed', String(value === this.value));
+            button.setAttribute('aria-pressed', String(options.selected ? options.selected(value) : value === this.value));
             query('.setting-picker__options').append(button);
             return { button, value };
         });
@@ -96,7 +97,8 @@ export default class SettingPicker {
         host.append(this.root);
         document.addEventListener('keydown', this.keydown, true);
         document.addEventListener('focusin', this.focusin);
-        this._focus(this.choices.find(choice => choice.value === this.value)?.button || this.cancel);
+        this._focus(this.choices.find(choice => choice.value === this.value)?.button ||
+            (options.toggle ? this.choices[0]?.button : null) || this.cancel);
         return true;
     }
 
@@ -121,6 +123,13 @@ export default class SettingPicker {
 
     _select(value) {
         if (this.busy || this.committed) return false;
+        if (this.options.toggle) {
+            this.options.toggle(value);
+            for (const choice of this.choices) {
+                choice.button.setAttribute('aria-pressed', String(this.options.selected(choice.value)));
+            }
+            return true;
+        }
         if (this.options.preview && value !== this.value) {
             const result = this.options.preview(value);
             if (!result?.ok) {
@@ -234,7 +243,7 @@ export default class SettingPicker {
         if (!target) return;
         this._focus(target);
         const choice = this.choices.find(item => item.button === target);
-        if (choice && !tab) this._select(choice.value);
+        if (choice && !tab && !this.options.toggle) this._select(choice.value);
     }
 
     _dismissEditing() {

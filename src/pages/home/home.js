@@ -1,3 +1,4 @@
+import { eligibleItems } from '../../services/BrowsePolicy.js';
 import { countLabel, daysLeft, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
@@ -41,8 +42,11 @@ import EpisodeNotificationsService from '../../services/EpisodeNotificationsServ
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor({ signOut } = {}) {
+    constructor({ signOut, browse } = {}) {
         this._signOut = signOut;
+        this._scopedBrowse = Boolean(browse);
+        this._browse = browse ?? {};
+        this._recentCount = this._browse['home.recentCount'] ?? 10;
         this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._keyHandler = this._onKeyDown.bind(this);
@@ -95,6 +99,7 @@ class HomePage {
     }
 
     destroy() {
+        this._isDestroyed = true;
         this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
@@ -102,9 +107,13 @@ class HomePage {
         if (this._scrollFrame !== null) cancelAnimationFrame(this._scrollFrame);
         this._scrollFrame = null;
         if (this._clockTimer) clearInterval(this._clockTimer);
+        for (const cards of [this._recentCards, this._favouriteCards, this._newEpisodeCards]) {
+            cards.forEach(card => RecentCard.release(card));
+        }
         if (this._container) this._container.innerHTML = '';
         this._rows = [];
         this._recentCards = [];
+        this._favouriteCards = [];
         this._newEpisodeCards = [];
         this._prevFocused = null;
         this._els = {};
@@ -145,7 +154,7 @@ class HomePage {
     _buildFocusGrid() {
         this._rows = [
             [this._els.cardLive, this._els.cardMovies, this._els.cardSeries],
-            viewingPrivacy().hideRecent ? [this._els.tabFavourites] : [this._els.tabRecent, this._els.tabFavourites],
+            this._recentHidden() ? [this._els.tabFavourites] : [this._els.tabRecent, this._els.tabFavourites],
             [], // Row 2: content cards (recent or favourites)
             [], // Row 3: new episodes (hidden when empty)
             [this._els.btnSettings, this._els.btnLogout],
@@ -381,7 +390,7 @@ class HomePage {
     }
 
     _switchTab(showFavourites) {
-        if (!showFavourites && viewingPrivacy().hideRecent) return;
+        if (!showFavourites && this._recentHidden()) return;
         if (this._showFavourites === showFavourites) return;
         this._showFavourites = showFavourites;
 
@@ -499,24 +508,26 @@ class HomePage {
     // ─── Counts ────────────────────────────────────────────────
 
     _loadCounts() {
-        // Warm the same caches the catalogue pages read, without blocking Home.
-        for (const service of [LiveService, VodService, SeriesService]) {
-            service.getCategories().catch(() => {
-                // A failed preload can be retried when the catalogue opens.
-            });
-        }
-        this._loadCount('liveCount', LiveService, () => LiveService.getStreams(), 'channel');
-        this._loadCount('moviesCount', VodService, () => VodService.getStreams(), 'movie');
-        this._loadCount('seriesCount', SeriesService, () => SeriesService.getSeries(), 'series');
+        // Warm the catalogue caches without blocking Home.
+        const categories = service => service.getCategories().catch(() => []);
+        this._loadCount('liveCount', LiveService, () => LiveService.getStreams(), 'channel', 'live', categories(LiveService));
+        this._loadCount('moviesCount', VodService, () => VodService.getStreams(), 'movie', 'movies', categories(VodService));
+        this._loadCount('seriesCount', SeriesService, () => SeriesService.getSeries(), 'series', 'series', categories(SeriesService));
     }
 
-    async _loadCount(key, service, load, label) {
+    async _loadCount(key, service, load, label, type, categories) {
         const target = this._els[key];
         try {
-            let length = service.getCachedCount();
+            let length = this._scopedBrowse ? null : service.getCachedCount();
             if (length === null) {
                 target.textContent = t('loading');
-                ({ length } = await load());
+                if (this._scopedBrowse) {
+                    const [items, groups] = await Promise.all([load(), categories]);
+                    if (!this._accountCurrent() || target !== this._els[key]) return;
+                    length = eligibleItems(items, type, this._browse, groups).length;
+                } else {
+                    ({ length } = await load());
+                }
             }
             if (!this._accountCurrent() || target !== this._els[key]) return;
             target.textContent = countLabel(label, length);
@@ -527,14 +538,16 @@ class HomePage {
 
     // ─── Recent / Favourites ───────────────────────────────────
 
+    _recentHidden() {
+        return this._recentCount === 0 || viewingPrivacy().hideRecent;
+    }
+
     _loadRecentItems() {
         if (!this._accountCurrent()) return;
-        const hidden = viewingPrivacy().hideRecent;
-        if (hidden) {
-            this._els.tabRecent.hidden = true;
-            this._switchTab(true);
-        }
-        const entries = hidden ? [] : WatchHistoryService.getRecent(10);
+        const hidden = this._recentHidden();
+        if (hidden) this._els.tabRecent.hidden = true;
+        if (hidden || this._browse['home.tab'] === 'favorites') this._switchTab(true);
+        const entries = hidden ? [] : WatchHistoryService.getRecent(this._recentCount);
         this._recentItems = entries.map(entry => {
             const progress = PlaybackProgressService.get(entry.getProgressKey());
             return entry.toRecentCard(progress);
@@ -545,6 +558,11 @@ class HomePage {
 
         this._renderFavourites();
         this._renderRecentItems();
+    }
+
+    _removeCard(card) {
+        RecentCard.release(card);
+        card.remove();
     }
 
     _renderFavourites() {
@@ -559,9 +577,9 @@ class HomePage {
             ? cards.findIndex((card, i) => card.dataset.itemId !== items[i]?.id)
             : -1;
         if (removed >= 0 && items.every((item, i) => cards[i < removed ? i : i + 1].dataset.itemId === item.id)) {
-            cards.splice(removed, 1)[0].remove();
+            this._removeCard(cards.splice(removed, 1)[0]);
         } else {
-            cards.forEach(card => card.remove());
+            cards.forEach(card => this._removeCard(card));
             this._favouriteCards = items.map(item => {
                 const card = this._createRecentCard(item);
                 list.appendChild(card);
@@ -576,7 +594,7 @@ class HomePage {
         const list = this._els.recentList;
 
         if (this._recentCards) {
-            this._recentCards.forEach(c => c.remove());
+            this._recentCards.forEach(card => this._removeCard(card));
         }
         this._recentCards = [];
 
@@ -632,7 +650,7 @@ class HomePage {
             });
         if (same) return;
 
-        this._newEpisodeCards.forEach(c => c.remove());
+        this._newEpisodeCards.forEach(card => this._removeCard(card));
         this._newEpisodeCards = [];
         this._newEpisodeItems = results;
 
@@ -652,6 +670,7 @@ class HomePage {
                     type: 'new',
                     thumbnail: r.thumbnail,
                 }, {
+                    artwork: this._browse['browse.artwork'], current: this._accountCurrent,
                     onClick: () => this._openNewSeries(r.seriesId),
                 });
                 card.dataset.newSeriesId = String(r.seriesId);
@@ -709,7 +728,7 @@ class HomePage {
         return RecentCard.create(
             { ...item, meta, isFavourite: FavouritesService.has(item.id) },
             {
-                resizeThumbnail,
+                resizeThumbnail, artwork: this._browse['browse.artwork'], current: this._accountCurrent,
                 onClick: (id) => this._openRecentItem(id),
                 onFavToggle: () => this._toggleFavourite(item),
             }

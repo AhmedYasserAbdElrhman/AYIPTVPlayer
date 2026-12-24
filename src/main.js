@@ -25,6 +25,7 @@ import { createCatalog } from './settings/index.js';
 import { liveCapabilities } from './services/LiveOutputPolicy.js';
 import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
+import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
 import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
@@ -153,9 +154,7 @@ export class App {
         });
 
         if (session) {
-            const recovery = takePlayback();
-            if (recovery) await this._restorePlayback(recovery);
-            else await this._showHome(session);
+            await this._showAuthenticated(session);
         } else {
             await this._showLogin();
         }
@@ -208,9 +207,37 @@ export class App {
         if (!skipPush && page === this._currentPage) WebOSBackHandler.pushPageState(PAGES.LOGIN);
     }
 
+    _showAuthenticated(session) {
+        const recovery = takePlayback();
+        return recovery ? this._restorePlayback(recovery) : this._showStart(session);
+    }
+
+    async _showStart(session) {
+        const reader = accountScope()?.bridge?.reader;
+        const start = browseValues(reader)['home.start'];
+        const destinations = { live: PAGES.LIVETV, movies: PAGES.MOVIES, series: PAGES.SERIES };
+        const target = Object.prototype.hasOwnProperty.call(destinations, start) ? destinations[start] : null;
+        if (!target) return this._showHome(session);
+
+        const current = XtreamAuth.captureSessionGuard();
+        WebOSBackHandler.pushPageState(PAGES.HOME);
+        WebOSBackHandler.pushPageState(target);
+        let returned = false;
+        const unavailable = page => {
+            if (returned || !current() || this._currentPage !== page) return;
+            returned = true;
+            WebOSBackHandler.requestBack();
+        };
+        if (target === PAGES.LIVETV) return this._showLiveTV(true, null, null, undefined, unavailable);
+        if (target === PAGES.MOVIES) return this._showMovies(true, null, unavailable);
+        return this._showSeries(true, null, unavailable);
+    }
+
     async _showHome(session, skipPush, settingsReturn) {
         this._destroyCurrent();
+        const reader = accountScope()?.bridge?.reader;
         const page = this._currentPage = new HomePage({
+            browse: reader ? browseValues(reader) : undefined,
             signOut: minute => this._currentPage === page && this._signOut(minute),
         });
         const current = XtreamAuth.captureSessionGuard();
@@ -243,13 +270,24 @@ export class App {
         });
     }
 
-    async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint) {
+    async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint, unavailable) {
         this._destroyCurrent();
         const bridge = accountScope()?.bridge;
-        this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
-            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge), this._createTrackAdapter);
+        const visit = bridge ? createBrowseVisit(bridge, 'live', XtreamAuth.captureSessionGuard()) : undefined;
+        const page = this._currentPage = new LiveTVPage(this._appearance?.metrics(), bridge?.reader,
+            bridge ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
+            this._createTrackAdapter, visit);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
-        await this._currentPage.mount(this._container, restoreState, recoveryReference, sleepCheckpoint);
+        await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, recoveryReference, sleepCheckpoint, callback), unavailable);
+    }
+
+    async _mountCatalogue(page, mount, unavailable) {
+        try {
+            await mount(unavailable && (() => unavailable(page)));
+        } catch (error) {
+            if (!unavailable) throw error;
+            unavailable(page);
+        }
     }
 
     _posterGridMetrics() {
@@ -261,25 +299,29 @@ export class App {
         return this._appearance?.metrics();
     }
 
-    async _showMovies(skipPush, restoreState) {
+    async _showMovies(skipPush, restoreState, unavailable) {
         this._destroyCurrent();
-        const page = this._currentPage = new MoviesPage(this._posterGridMetrics());
         const current = XtreamAuth.captureSessionGuard();
-        await page.mount(this._container, restoreState);
+        const bridge = accountScope()?.bridge;
+        const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
+        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit);
+        await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
 
-    async _showSeries(skipPush, restoreState) {
+    async _showSeries(skipPush, restoreState, unavailable) {
         this._destroyCurrent();
-        const page = this._currentPage = new SeriesPage(this._posterGridMetrics());
         const current = XtreamAuth.captureSessionGuard();
-        await page.mount(this._container, restoreState);
+        const bridge = accountScope()?.bridge;
+        const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
+        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit);
+        await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
 
     async _showDetails(itemInfo, skipPush) {
         this._destroyCurrent();
-        this._currentPage = new MediaDetailsPage();
+        this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork']);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo });
         await this._currentPage.mount(this._container, itemInfo);
     }
@@ -337,7 +379,7 @@ export class App {
             if (!session || session !== XtreamAuth.getSession()) return;
             this._applyAppearance();
             this._retentionMaintenance?.run();
-            await this._showHome(session);
+            await this._showAuthenticated(session);
         });
 
         this._container.addEventListener(EVENTS.HOME_NAVIGATE, (e) => {
@@ -589,7 +631,8 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
     }
     const scope = enabled ? createRetainedAccountScope({
         settingsOptions: { capabilities: {
-            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities, ...mediaCapabilities,
+            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,
+            ...mediaCapabilities, ...browseCapabilities(),
         } },
     }) : null;
     return new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined);

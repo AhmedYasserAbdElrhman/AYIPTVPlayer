@@ -1,3 +1,4 @@
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { translate as t } from '../../i18n/translate.js';
 /**
  * RecentCard — renders a recent/favourite item card.
@@ -51,6 +52,10 @@ function _resizeThumbnail(img) {
 // ─── Public API ─────────────────────────────────────────────
 
 const RecentCard = {
+    release(card) {
+        card.querySelector?.('.recent-card__thumb img')?.removeAttribute?.('src');
+    },
+
     /**
      * Creates a recent-card button element.
      * @param {Object} item
@@ -101,13 +106,15 @@ const RecentCard = {
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
 
-        if (item.thumbnail) {
+        if (item.thumbnail && allowsArtwork(opts.artwork, item.type)) {
             const img = document.createElement('img');
             img.alt = '';
             img.loading = 'lazy';
             img.decoding = 'async';
             if (opts.resizeThumbnail) {
-                img.addEventListener('load', () => _resizeThumbnail(img), { once: true });
+                img.addEventListener('load', () => {
+                    if (opts.current?.() !== false) _resizeThumbnail(img);
+                }, { once: true });
             }
             img.addEventListener('error', () => img.remove(), { once: true });
             img.src = item.thumbnail;

@@ -37,6 +37,7 @@ class VirtualList {
      * @param {number}      opts.itemHeight  - Height of each row in px
      * @param {number}      opts.columns     - Number of columns per row
      * @param {Array}       opts.items       - Full data array
+     * @param {Function} [opts.disposeRow] Release work associated with a detached row
      * @param {Function}    opts.renderItem  - (item, index) => HTMLElement
      * @param {number}      [opts.scrollTop=0] - Restore before drawing the first rows
      * @param {number}      [opts.buffer=2]  - Extra rows to render above/below viewport
@@ -47,6 +48,7 @@ class VirtualList {
         this._columns = opts.columns;
         this._items = opts.items || [];
         this._renderItem = opts.renderItem;
+        this._disposeRow = opts.disposeRow;
         this._buffer = opts.buffer ?? 2;
 
         this._totalRows = 0;
@@ -181,6 +183,7 @@ class VirtualList {
         const end = Math.min(this._totalRows - 1, last + this._buffer);
         for (const [index, el] of this._nodeMap) {
             if (index < start || index > end) {
+                this._disposeRow?.(el);
                 el.remove();
                 this._nodeMap.delete(index);
             }
@@ -237,6 +240,7 @@ class VirtualList {
     _clearAll() {
         this._cancelBuffer();
         for (const [, el] of this._nodeMap) {
+            this._disposeRow?.(el);
             el.remove();
         }
         this._nodeMap.clear();

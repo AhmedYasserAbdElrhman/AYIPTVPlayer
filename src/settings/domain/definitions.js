@@ -72,7 +72,28 @@ function defaults() {
         choice('privacy.record', 'account', 1, 'history-progress', ['history-progress', 'progress-only', 'save-neither'], 'viewing-privacy'),
         choice('privacy.hideRecent', 'account', 2, false, [false, true], 'screen-privacy'),
     ];
-    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, offer];
+    const shelf = (id, order, initial, values, format) => ({
+        ...choice(id, 'account', order, initial, values, 'browse-library'),
+        section: 'library', format,
+    });
+    const library = [
+        shelf('home.start', 1, 'home', ['home', 'live', 'movies', 'series']),
+        shelf('home.tab', 2, 'recent', ['recent', 'favorites']),
+        shelf('home.recentCount', 3, 10, [5, 10, 15, 0]),
+        shelf('browse.artwork', 4, 'normal', ['normal', 'logos', 'none']),
+        shelf('live.recentDays', 5, 7, [3, 7, 14, 30]),
+        ...['live', 'movies', 'series'].flatMap((type, index) => {
+            const order = 6 + 3 * index;
+            const shortcuts = type === 'live' ? ['favorites'] : [];
+            return [
+                shelf('browse.sort.' + type, order, 'provider', ['provider', 'name', 'newest']),
+                shelf('browse.startCategory.' + type, order + 1, 'all', ['all', 'last', ...shortcuts], 'category'),
+                shelf('browse.hiddenCategories.' + type, order + 2, '', [''], 'categories'),
+                shelf('browse.lastCategory.' + type, order + 2, 'all', ['all'], 'category'),
+            ];
+        }),
+    ];
+    return [...appearance, ...locale, ...player, ...live, ...media, ...privacy, ...library, offer];
 }
 
 function scalar(value) {
@@ -80,25 +101,40 @@ function scalar(value) {
         (typeof value === 'string' && /^[\w-]+$/.test(value));
 }
 
+const categoryId = /^[0-9]{1,24}$/;
+
+export function acceptsPreferenceValue(definition, value) {
+    if (definition.allowed.includes(value)) return true;
+    if (typeof value !== 'string') return false;
+    if (definition.format === 'category') {
+        return (value.startsWith('category-') && categoryId.test(value.slice(9))) ||
+            (definition.id === 'browse.lastCategory.live' && ['favorites', 'recent', 'watched'].includes(value));
+    }
+    if (definition.format !== 'categories' || value.length > 50000) return false;
+    const ids = value.split(',');
+    return ids.every(id => categoryId.test(id)) && new Set(ids).size === ids.length;
+}
+
 /** Copy only the supported description fields. No executable callbacks or object choices. */
 function describe(input) {
     const {
         id, section, order, owner, control, allowed, defaultValue, minimumFrom, consumer,
-        nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback,
+        nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback, format,
     } = input;
     if (![id, section, consumer, nameKey, helpKey, unavailableKey].every(
         key => typeof key === 'string' && /^[a-zA-Z][\w.-]*$/.test(key)) ||
         !id.includes('.') || !Number.isSafeInteger(order) || order < 0 ||
         !['appearance', 'account'].includes(owner) || !['toggle', 'choice'].includes(control) ||
-        !['now', 'next'].includes(effectiveAt) || !['default', 'preserve'].includes(reset) || rollback !== 'previous' ||
+        !['now', 'next'].includes(effectiveAt) || (format !== undefined && (owner !== 'account' || control !== 'choice' || !['category', 'categories'].includes(format))) ||
+        !['default', 'preserve'].includes(reset) || rollback !== 'previous' ||
         !Array.isArray(allowed) || new Set(allowed).size !== allowed.length ||
-        ![...allowed].every(scalar) || !allowed.includes(defaultValue) ||
+        ![...allowed].every(value => scalar(value) || (format === 'categories' && value === '')) || !allowed.includes(defaultValue) ||
         (control === 'toggle' && (allowed.length !== 2 || !allowed.includes(true) || !allowed.includes(false)))) {
         throw new TypeError('Invalid preference definition');
     }
     return Object.freeze({
         id, section, order, owner, control, allowed: Object.freeze([...allowed]), defaultValue,
-        minimumFrom, consumer, nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback,
+        minimumFrom, consumer, nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback, format,
     });
 }
 
@@ -107,6 +143,7 @@ function describe(input) {
  * @property {string} id
  * @property {'appearance'|'account'} owner
  * @property {string} section
+ * @property {'category'|'categories'} [format] Bounded numeric provider category values
  * @property {number} order
  * @property {'toggle'|'choice'} control
  * @property {(boolean|number|string)[]} allowed
@@ -141,7 +178,7 @@ export function createCatalog(entries = defaults()) {
         const result = {};
         for (const [id, value] of Object.entries(values)) {
             const d = ids.get(id);
-            if (d && d.owner === kind && d.allowed.includes(value)) result[id] = value;
+            if (d && d.owner === kind && acceptsPreferenceValue(d, value)) result[id] = value;
         }
         for (const d of definitions) {
             if (d.owner !== kind || !d.minimumFrom) continue;

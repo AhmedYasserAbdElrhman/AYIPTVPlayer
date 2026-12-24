@@ -329,3 +329,105 @@ test('Home uses the stored episode number for a recent series at a different ind
     assert.equal(entry.episodeIdx, 0);
     assert.equal(entry.getProgressKey(), 'episode:12:1:88');
 });
+
+test('scoped Home preferences display at most fifteen recent cards and retain all favorites', async t => {
+    const { default: WatchHistoryService } = await import('../src/services/WatchHistoryService.js');
+    const { default: PlaybackProgressService } = await import('../src/services/PlaybackProgressService.js');
+    const entries = Array.from({ length: 50 }, (_, i) => new WatchHistoryEntry({
+        id: 'movie:' + i, name: 'Synthetic Recent ' + i, contentType: 'movie', contentId: String(i),
+    }));
+    const getRecent = t.mock.method(WatchHistoryService, 'getRecent', limit => entries.slice(0, limit));
+    t.mock.method(PlaybackProgressService, 'get', () => undefined);
+    t.mock.method(FavouritesService, 'getAll', () =>
+        Array.from({ length: 100 }, (_, i) => ({ id: 'movie:' + (i + 100), name: 'Synthetic Favorite ' + i })));
+    const page = new HomePage({ browse: { 'home.tab': 'favorites', 'home.recentCount': 15 } });
+    page._els = {
+        tabRecent: button(), tabFavourites: button(), favouritesEmpty: button(), recentEmpty: button(),
+        favouritesList: { ...button(), appendChild() {} }, recentList: { ...button(), appendChild() {} },
+    };
+    page._createRecentCard = ({ id }) => button(id);
+    page._buildFocusGrid();
+    page._loadRecentItems();
+    assert.equal(page._recentCards.length, 15);
+    assert.equal(page._rows[2].length, 100);
+    assert.equal(page._showFavourites, true);
+    assert.equal(entries.length, 50);
+
+    const hidden = new HomePage({ browse: { 'home.recentCount': 0 } });
+    hidden._els = page._els;
+    hidden._createRecentCard = ({ id }) => button(id);
+    hidden._buildFocusGrid();
+    hidden._loadRecentItems();
+    assert.equal(getRecent.mock.callCount(), 1);
+    assert.equal(hidden._els.tabRecent.hidden, true);
+    assert.deepEqual(hidden._rows[1], [hidden._els.tabFavourites]);
+    assert.equal(hidden._rows[2].length, 100);
+});
+
+test('synthetic Home benchmark mounts 100 favorites and prepares 15 recent thumbnails without network', async t => {
+    const previousDocument = globalThis.document;
+    const { default: WatchHistoryService } = await import('../src/services/WatchHistoryService.js');
+    const { default: PlaybackProgressService } = await import('../src/services/PlaybackProgressService.js');
+    const favorites = Array.from({ length: 100 }, (_, i) =>
+        ({ id: 'movie:' + (i + 100), type: 'movie', name: 'Synthetic Favorite ' + i }));
+    const recent = Array.from({ length: 50 }, (_, i) => new WatchHistoryEntry({
+        id: 'movie:' + i, name: 'Synthetic Recent ' + i, contentType: 'movie', contentId: String(i),
+        thumbnail: 'https://example.invalid/synthetic-' + i,
+    }));
+    t.mock.method(WatchHistoryService, 'getRecent', limit => recent.slice(0, limit));
+    t.mock.method(PlaybackProgressService, 'get', () => undefined);
+    t.mock.method(FavouritesService, 'getAll', () => favorites);
+    t.mock.method(FavouritesService, 'has', () => false);
+    const previousFetch = globalThis.fetch;
+    const fetch = t.mock.fn(() => { throw new Error('Synthetic benchmark must not fetch'); });
+    globalThis.fetch = fetch;
+    let draws = 0;
+    const noop = () => {};
+    globalThis.document = {
+        documentElement: { lang: 'en' },
+        createElement(tag) {
+            if (tag === 'canvas') return { setAttribute: noop, getContext: () => ({ drawImage: () => { draws++; } }) };
+            return Object.assign(new EventTarget(), button(), {
+                isConnected: true, naturalWidth: 1240, naturalHeight: 1269,
+                querySelector() { return this; },
+                insertBefore(image) { this.image = image; },
+                replaceWith: noop,
+            });
+        },
+    };
+    t.after(() => {
+        globalThis.document = previousDocument;
+        globalThis.fetch = previousFetch;
+    });
+
+    const opens = [];
+    const moves = [];
+    for (let i = 0; i < 11; i++) {
+        const start = performance.now();
+        const page = new HomePage({ browse: { 'home.tab': 'favorites', 'home.recentCount': 15 } });
+        page._els = {
+            tabRecent: button(), tabFavourites: button(), favouritesEmpty: button(), recentEmpty: button(),
+            favouritesList: { ...button(), appendChild: noop }, recentList: { ...button(), appendChild: noop },
+        };
+        page._buildFocusGrid();
+        page._loadRecentItems();
+        for (const card of page._recentCards) card.image.dispatchEvent(new Event('load'));
+        opens.push(performance.now() - start);
+        const navigate = performance.now();
+        page._setFocus(2, 0);
+        for (let j = 1; j < 100; j++) page._setFocus(2, j);
+        moves.push(performance.now() - navigate);
+        assert.equal(page._rows[2].length, 100);
+        assert.equal(page._recentCards.length, 15);
+        assert.equal(page._focusCol, 99);
+    }
+    assert.equal(draws, 11 * 15);
+    assert.equal(fetch.mock.callCount(), 0);
+    const summarize = values => {
+        const warm = values.slice(1).sort((a, b) => a - b);
+        return 'cold=' + values[0].toFixed(3) + ' ms, warm median=' + ((warm[4] + warm[5]) / 2).toFixed(3) +
+            ' ms, worst=' + Math.max(...values).toFixed(3) + ' ms, >250 ms=' + values.filter(value => value > 250).length;
+    };
+    t.diagnostic('Synthetic Home open and thumbnail preparation · ' + summarize(opens));
+    t.diagnostic('Synthetic Home focus through 100 favorites · ' + summarize(moves));
+});

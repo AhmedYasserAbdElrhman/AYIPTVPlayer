@@ -65,3 +65,18 @@ test('the Home warm-up requests categories even before the first catalogue visit
     assert.deepEqual(requests.filter(id => id.endsWith('_categories')).sort(),
         ['live_categories', 'series_categories', 'vod_categories']);
 });
+
+test('Home catalogue counts exclude account-hidden groups without mutating provider lists', async t => {
+    const execute = mockCatalogues(t);
+    execute.mock.mockImplementation(async (_url, { requestId }) => requestId.endsWith('_categories')
+        ? [{ category_id: '2' }, { category_id: '3' }]
+        : [{ category_id: '2' }, { category_id: '3' }, { category_id: '2' }]);
+    const page = new HomePage({ browse: { 'browse.hiddenCategories.movies': '2' } });
+    for (const [, , key] of catalogues) page._els[key] = {};
+    page._loadCounts();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page._els.moviesCount.textContent, '1 movie');
+    assert.equal(page._els.seriesCount.textContent, '3 series');
+    assert.equal((await VodService.getStreams()).length, 3);
+    assert.equal(execute.mock.callCount(), 6);
+});
