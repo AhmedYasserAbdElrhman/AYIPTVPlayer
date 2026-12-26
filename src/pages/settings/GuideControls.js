@@ -21,6 +21,13 @@ export default class GuideControls {
         return this.context ? EpisodeNotificationsService.isEnabled() : fallback;
     }
 
+    enableNewlyRestoredChecks() {
+        if (!this.context) return null;
+        const result = EpisodeNotificationsService.enableNewlyRestoredChecks();
+        if (result) this.context.onEpisodeChecksEnabled?.();
+        return result === null ? null : { ok: result };
+    }
+
     value(item, value) {
         if (item.id === 'guide.zone' && !this.context?.providerZone()) return 'tv';
         if (typeof value !== 'number' || item.section !== 'guide') return value;

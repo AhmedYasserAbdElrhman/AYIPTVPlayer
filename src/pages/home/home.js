@@ -7,6 +7,7 @@ import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
 import { accountText, signOutPickerOptions, signOutReview } from '../settings/AccountText.js';
 import { viewingPrivacy } from '../../services/ViewingPrivacy.js';
+import { takeLegacyViewingRecovery } from '../../services/LegacyViewingRecovery.js';
 import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -56,13 +57,14 @@ function catalogueArtwork(item) {
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor({ signOut, browse, family, playlist, playlistAccess } = {}) {
+    constructor({ signOut, browse, family, playlist, playlistAccess, onLegacyFollowsRestored } = {}) {
         this._playlist = playlist;
         this._playlistAccess = playlistAccess;
         this._family = family?.access;
         this._familyCategories = new Map();
         this._artwork = new Map();
         this._signOut = signOut;
+        this._onLegacyFollowsRestored = onLegacyFollowsRestored;
         this._scopedBrowse = Boolean(browse);
         this._browse = browse ?? {};
         this._recentCount = this._browse['home.recentCount'] ?? 10;
@@ -979,31 +981,63 @@ class HomePage {
         );
     }
 
-    async offerProgressRecovery() {
-        if (this._playlist || this._isDestroyed || this._progressPicker || this.signOutPicker?.root ||
-            this.signOutPicker?.opening || document.hidden || !this._accountCurrent()) return;
-        const recover = PlaybackProgressService.takeLegacyRecovery();
-        if (!recover) return;
+    async offerProgressRecovery(from = 0) {
+        if (!this._canOfferLegacyRecovery()) return;
+        const kinds = ['progress', 'favourites', 'notifications'];
+        for (let i = from; i < kinds.length; i++) {
+            const kind = kinds[i];
+            const recover = kind === 'progress' ? PlaybackProgressService.takeLegacyRecovery() :
+                takeLegacyViewingRecovery(kind);
+            if (!recover) continue;
+            await this._openLegacyRecovery(kind, recover, () => this.offerProgressRecovery(i + 1));
+            return;
+        }
+    }
+
+    _canOfferLegacyRecovery() {
+        return !this._playlist && !this._isDestroyed && !this._progressPicker && !this.signOutPicker?.root &&
+            !this.signOutPicker?.opening && !document.hidden && this._accountCurrent();
+    }
+
+    async _openLegacyRecovery(kind, recover, next, attested = false) {
+        if (!this._canOfferLegacyRecovery()) return;
         const language = document.documentElement.lang || 'en';
         const text = key => accountText(key, language);
+        const title = { progress: 'restoreProgress', favourites: 'restoreFavourites', notifications: 'restoreFollows' }[kind];
         const picker = this._progressPicker = new SettingPicker({ translate: text });
-        let restored = false;
+        let accepted = false;
         try {
-            await picker.open(this._container, {
-                title: text('restoreProgress'), detail: text('restoreProgressDetail'),
+            const opened = await picker.open(this._container, {
+                title: text(title),
+                detail: text(attested ? 'restoreAttestedDetail' : title + 'Detail'),
+                ...(attested ? {} : {
+                    items: [{ value: 'attest', label: text('attestLegacyOwnership') }],
+                    actionChoices: true,
+                }),
                 cancelLabel: text('later'), confirmLabel: text('restorePositions'), pendingLabel: text('restoringPositions'),
                 invoker: this._prevFocused, background: this._container.querySelector('.home-page'),
                 direction: language.startsWith('ar') ? 'rtl' : undefined,
-                confirm: () => {
-                    restored = !this._isDestroyed && !document.hidden && this._accountCurrent() && recover();
-                    return restored ? { ok: true } : { ok: false, message: text('restorePositionsFailed') };
+                confirm: value => {
+                    accepted = !this._isDestroyed && !document.hidden && this._accountCurrent() &&
+                        (attested ? recover(true) : value === 'attest');
+                    return accepted ? { ok: true } : { ok: false, message: text('restorePositionsFailed') };
                 },
-                onDispose: () => { this._progressPicker = null; },
-                onClose: () => { if (restored) this.refreshRecentItems(); },
+                onDispose: () => { if (this._progressPicker === picker) this._progressPicker = null; },
+                onClose: () => {
+                    if (!this._canOfferLegacyRecovery()) return;
+                    if (accepted && !attested) return this._openLegacyRecovery(kind, recover, next, true);
+                    if (accepted) {
+                        if (kind === 'notifications') this._onLegacyFollowsRestored?.();
+                        else this.refreshRecentItems();
+                        if (kind === 'favourites') this._loadCounts();
+                    }
+                    next();
+                },
             });
+            if (!opened && this._progressPicker === picker) this._progressPicker = null;
         } catch {
             picker.destroy();
-            this._progressPicker = null;
+            if (this._progressPicker === picker) this._progressPicker = null;
         }
     }
 

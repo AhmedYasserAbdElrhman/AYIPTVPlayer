@@ -1,5 +1,5 @@
 import { accountScope, captureAccountGuard } from './AccountScope.js';
-import { readCollection, writeCollection } from './ScopedAccountData.js';
+import { readCollection, readCollectionRecord, writeCollection } from './ScopedAccountData.js';
 import { EVENTS } from '../config/AppConstants.js';
 
 const STORAGE_KEY = 'iptv_episode_notifications';
@@ -108,6 +108,14 @@ class EpisodeNotificationsService {
         if (!data) return false;
         data.enabled = !!enabled;
         return this._saveSubscriptionChange(data);
+    }
+
+    // The Settings default is created at sign-in. An explicit toggle after
+    // recovering Off in the same session must still be able to turn checks on.
+    enableNewlyRestoredChecks() {
+        const record = readCollectionRecord('notifications', {});
+        if (record?.data.legacyNotificationsRecovered !== true || record.value.enabled !== false) return null;
+        return this.setEnabled(true);
     }
 
     isEnabled() {

@@ -217,7 +217,7 @@ class XtreamAuth {
 
         const bridge = scope && createSettingsBridge({
             ...scope.settingsOptions, session: binding, storage: scope.storage, retention: scope.retention,
-            notificationDefault: migration?.upgradeRecord?.notifications?.enabled ?? initialEpisodeChecks(scope.storage, binding),
+            notificationDefault: initialEpisodeChecks(scope.storage, binding),
             isCurrent: candidate => candidate.ownerId === binding.ownerId && candidate.styleId === binding.styleId
                 && candidate.generation === binding.generation && (bindLegacy ? mayPublish() : scope.isCurrent(binding)),
         });

@@ -1534,6 +1534,14 @@ async function pendingLegacyRepair(t, { installed = false, firstNew = 35 } = {})
     return { ...f, dataKey, journalKey, journal, base, legacy, companion };
 }
 
+async function confirmCompanion(kind, expected = true) {
+    const { takeLegacyViewingRecovery } = await import('../src/services/LegacyViewingRecovery.js');
+    const confirm = takeLegacyViewingRecovery(kind);
+    assert.equal(typeof confirm, 'function');
+    assert.equal(confirm(), false, 'a request without ownership confirmation cannot restore anything');
+    assert.equal(confirm(true), expected);
+}
+
 async function favouriteRepair(t, { settled = false, existing } = {}) {
     const f = await pendingLegacyRepair(t);
     const { default: favourites } = await import('../src/services/FavouritesService.js');
@@ -1569,10 +1577,12 @@ async function favouriteRepair(t, { settled = false, existing } = {}) {
     return { ...f, favourites, expected, data, preserved };
 }
 
-test('a pending legacy repair restores 17 sanitized favorites before Home opens', async t => {
+test('a pending legacy repair restores 17 sanitized favorites after ownership confirmation', async t => {
     const f = await favouriteRepair(t);
     assert.ok(await f.start(), f.auth.getRestoreError()?.message);
     f.preserved();
+    assert.deepEqual(f.favourites.getAll(), []);
+    await confirmCompanion('favourites');
     assert.equal(f.favourites.getAll().length, 17);
     assert.deepEqual(f.favourites.getAll(), f.expected);
     assert.deepEqual(f.data().collections.favourites, f.expected);
@@ -1583,6 +1593,8 @@ test('a settled legacy repair restores favorites once and respects later removal
     const f = await favouriteRepair(t, { settled: true });
     assert.ok(await f.start(), f.auth.getRestoreError()?.message);
     f.preserved();
+    assert.deepEqual(f.favourites.getAll(), []);
+    await confirmCompanion('favourites');
     assert.equal(f.favourites.getAll().length, 17);
     assert.deepEqual(f.data().collections.favourites, f.expected);
     t.mock.method(f.favourites, '_dispatch', () => {});
@@ -1604,6 +1616,8 @@ test('a settled legacy repair merges favorites after scoped entries without dupl
     }));
     const f = await favouriteRepair(t, { settled: true, existing });
     assert.ok(await f.start());
+    assert.deepEqual(f.favourites.getAll(), existing);
+    await confirmCompanion('favourites');
     const merged = [...existing, ...f.expected.slice(1, 11)];
     assert.equal(f.favourites.getAll().length, 100);
     assert.deepEqual(f.favourites.getAll(), merged);
@@ -1647,6 +1661,9 @@ test('a settled legacy repair retries favorites after quota denial without alter
         setItem(key, value);
     };
     assert.ok(await f.start(), f.auth.getRestoreError()?.message);
+    assert.equal(denied, false);
+    assert.deepEqual(f.favourites.getAll(), []);
+    await confirmCompanion('favourites', false);
     assert.equal(denied, true);
     assert.equal(f.map.get(f.dataKey), original);
     assert.deepEqual(f.favourites.getAll(), []);
@@ -1654,6 +1671,7 @@ test('a settled legacy repair retries favorites after quota denial without alter
     f.storage.setItem = setItem;
     f.restart();
     assert.ok(await f.start());
+    await confirmCompanion('favourites');
     assert.deepEqual(f.favourites.getAll(), f.expected);
     f.preserved();
 });
@@ -1697,7 +1715,7 @@ test('confirmed recovery restores the saved minute behind Continue episode 8 and
     assert.equal(typeof restore, 'function');
     assert.equal(f.progress.takeLegacyRecovery(), null);
     assert.deepEqual(f.data(), before);
-    assert.equal(restore(), true);
+    assert.equal(restore(true), true);
     assert.equal(resumePosition(f.progress.get(f.key)), 1140);
     assert.equal(resumePosition(f.progress.get('episode:12:2:108')), 600);
     assert.deepEqual(f.progress.get('movie:1'), f.positions['movie:1']);
@@ -1708,7 +1726,7 @@ test('confirmed recovery restores the saved minute behind Continue episode 8 and
     assert.deepEqual(f.data().collections.notifications, before.collections.notifications);
     assert.equal(f.map.get('iptv_playback_progress'), f.original);
     f.progress.clear(f.key);
-    assert.equal(restore(), false);
+    assert.equal(restore(true), false);
     f.restart();
     assert.ok(await f.start());
     assert.equal(f.progress.takeLegacyRecovery(), null);
@@ -1721,11 +1739,11 @@ test('legacy progress cannot be claimed across a session or a change to the veri
     const restore = f.progress.takeLegacyRecovery();
     const before = f.map.get(f.dataKey);
     f.map.set('iptv_playback_progress', f.original + ' ');
-    assert.equal(restore(), false);
+    assert.equal(restore(true), false);
     f.map.set('iptv_playback_progress', f.original);
     f.restart();
     assert.ok(await f.start());
-    assert.equal(restore(), false);
+    assert.equal(restore(true), false);
     assert.equal(f.map.get(f.dataKey), before);
 });
 
@@ -1738,13 +1756,13 @@ test('a denied progress recovery stays retryable and leaves the original account
         if (name === f.dataKey) throw new DOMException('quota denied', 'QuotaExceededError');
         setItem(name, value);
     };
-    assert.equal(restore(), false);
+    assert.equal(restore(true), false);
     assert.equal(f.map.get(f.dataKey), before);
     f.storage.setItem = setItem;
     f.restart();
     assert.ok(await f.start());
     const confirm = f.progress.takeLegacyRecovery();
-    assert.equal(confirm(), true);
+    assert.equal(confirm(true), true);
     assert.equal(f.progress.get(f.key).currentTime, 1140);
     assert.equal(f.map.get('iptv_playback_progress'), f.original);
 });
@@ -1755,7 +1773,7 @@ test('the scoped player asks at the recovered time and OK seeks to that exact po
     const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
     const { element } = fixture(t);
     const confirm = f.progress.takeLegacyRecovery();
-    assert.equal(confirm(), true);
+    assert.equal(confirm(true), true);
     const page = new PlayerPage({ reader: f.scope().bridge.reader });
     const video = Object.assign(new EventTarget(), {
         duration: 2400, readyState: 3, currentTime: 0, seekable: { length: 1, start: () => 0, end: () => 2400 },
@@ -1787,7 +1805,7 @@ test('privacy or a newer progress write prevents an outstanding recovery from re
     assert.equal((await set({ 'privacy.record': 'progress-only' })).ok, true);
     const restore = f.progress.takeLegacyRecovery();
     assert.equal(f.progress.saveImmediate(f.key, 900, 2400), true);
-    assert.equal(restore(), false);
+    assert.equal(restore(true), false);
     assert.equal(f.progress.get(f.key).currentTime, 900);
     assert.equal(f.progress.get('movie:1'), null);
 });
@@ -1796,6 +1814,7 @@ test('a settled owner recovers episode follows after favourites, and an unfollow
     const f = await favouriteRepair(t);
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
     assert.ok(await f.start());
+    await confirmCompanion('favourites');
     // Recreate the installed history + favourites repair before notification recovery shipped.
     const data = f.data();
     delete data.legacyNotificationsRecovered;
@@ -1817,10 +1836,14 @@ test('a settled owner recovers episode follows after favourites, and an unfollow
     };
     f.restart();
     assert.ok(await f.start());
+    assert.deepEqual(notifications.listForManagement(), []);
+    await confirmCompanion('notifications', false);
     assert.equal(f.map.get(f.dataKey), before);
     f.storage.setItem = setItem;
     f.restart();
     assert.ok(await f.start());
+    assert.deepEqual(notifications.listForManagement(), []);
+    await confirmCompanion('notifications');
     const expected = Object.values(JSON.parse(original).subscriptions).map(({ thumbnail, ...sub }) => sub);
     assert.deepEqual(notifications.listForManagement(), expected);
     assert.deepEqual(Object.values(f.data().collections.notifications.subscriptions), expected);
@@ -1849,6 +1872,8 @@ test('episode recovery keeps scoped follows, newer baselines, results and disabl
     data.collections.notifications = { enabled: false, subscriptions, results, lastSuccess: 400 };
     f.map.set(f.dataKey, JSON.stringify(data));
     assert.ok(await f.start());
+    assert.deepEqual(notifications.getSubscriptions().map(sub => sub.seriesId), ['2', '4']);
+    await confirmCompanion('notifications');
     assert.deepEqual(notifications.getSubscriptions().map(sub => sub.seriesId), ['1', '2', '3', '4']);
     assert.deepEqual(f.data().collections.notifications.subscriptions['2'], subscriptions['2']);
     assert.deepEqual(notifications.getNewEpisodes(), results);
@@ -1857,15 +1882,34 @@ test('episode recovery keeps scoped follows, newer baselines, results and disabl
     f.preserved();
 });
 
-test('the verified legacy episode Off switch applies on the first restored session', async t => {
+test('an approved legacy episode Off switch applies in the same session and persists', async t => {
     const f = await pendingLegacyRepair(t);
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
     const key = 'iptv_episode_notifications';
     f.map.set(key, JSON.stringify({ ...JSON.parse(f.map.get(key)), enabled: false }));
+    f.restart().settingsOptions.capabilities['notifications.enabled'] = true;
+    assert.ok(await f.start());
+    assert.equal(notifications.isEnabled(), true);
+    assert.equal(f.scope().bridge.reader.getSnapshot().effective['notifications.enabled'], true);
+    assert.deepEqual(notifications.getSubscriptions(), []);
+    assert.equal(JSON.parse(f.map.get(f.dataKey)).collections.notifications, undefined);
+    await confirmCompanion('notifications');
+    assert.equal(notifications.getSubscriptions().length, 3);
+    assert.equal(notifications.isEnabled(), false);
+    const { default: GuideControls } = await import('../src/pages/settings/GuideControls.js');
+    const enable = t.mock.fn();
+    const controls = new GuideControls({}, { onEpisodeChecksEnabled: enable });
+    assert.equal(controls.enabled(true), false);
+    assert.deepEqual(controls.enableNewlyRestoredChecks(), { ok: true });
+    assert.equal(enable.mock.callCount(), 1);
+    assert.equal(controls.enabled(true), true);
+    // Restore Off through the explicit account setting and check it across restart.
+    const { reader, writer } = f.scope().bridge;
+    const expectedRevision = reader.getSnapshot().revisions.account;
+    assert.equal((await writer.commit({ scope: 'account', expectedRevision, values: { 'notifications.enabled': false } })).ok, true);
     f.restart();
     assert.ok(await f.start());
     assert.equal(notifications.isEnabled(), false);
-    assert.equal(f.scope().bridge.reader.getSnapshot().effective['notifications.enabled'], false);
     assert.equal(notifications.getSubscriptions().length, 3);
 });
 
@@ -1877,6 +1921,8 @@ test('the first check after migration skips baseline episodes and reports only a
     const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
     f.restart();
     assert.ok(await f.start());
+    assert.deepEqual(notifications.getSubscriptions(), []);
+    await confirmCompanion('notifications');
     t.mock.method(series, 'getEpisodeAccess', async () => new Map([['1', {}], ['2', {}], ['3', {}]]));
     t.mock.method(client, 'execute', async ({ params }) => ({
         episodes: { 1: params.series_id === '2' ? [{ id: 5 }, { id: 6 }] : [{ id: 5 }] },
@@ -1903,7 +1949,7 @@ test('Splash resumes the proved 84-watch repair and keeps every watch through ne
     assert.equal(history.getRecent().length, 50);
     assert.deepEqual(favourites.getAll(), []);
     assert.equal(f.progress.get('movie:1'), null);
-    assert.deepEqual(notifications.getSubscriptions().map(sub => sub.seriesId), ['1', '2', '3']);
+    assert.deepEqual(notifications.getSubscriptions(), []);
     assert.equal(takePlayback(), null);
     assert.equal(f.map.has('iptv_watch_history'), false);
     assert.equal(f.map.has(f.journalKey), false);
@@ -2193,4 +2239,226 @@ test('cleared companion slots cannot bypass exact quarantine while legacy bindin
     f.restart();
     assert.ok(await f.start());
     assert.equal(JSON.parse(f.map.get(f.dataKey)).collections.history.length, 84);
+});
+
+test('colliding favourites and follows from another provider remain isolated during the first proved repair', async t => {
+    const f = await favouriteRepair(t);
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    const { default: series } = await import('../src/api/SeriesService.js');
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const favourites = JSON.stringify([{ id: 'movie:1', type: 'movie', name: 'Other provider title',
+        thumbnail: 'https://provider-b.invalid/image.jpg', meta: '', addedAt: 200 }]);
+    const follows = JSON.stringify({ enabled: true, subscriptions: { 1: {
+        seriesId: '1', seriesName: 'Other provider follow', thumbnail: 'https://provider-b.invalid/series.jpg',
+        subscribedAt: 200, baselineEpisodeIds: ['5'],
+    } }, results: [] });
+    f.map.set('iptv_favourites', favourites);
+    f.map.set('iptv_episode_notifications', follows);
+    const network = t.mock.method(series, 'getEpisodeAccess', async () => new Map());
+    assert.ok(await f.start());
+    const outcome = await task.run();
+    assert.deepEqual({
+        favourites: f.favourites.getAll(), follows: notifications.getSubscriptions(),
+        network: network.mock.callCount(), outcome,
+    }, { favourites: [], follows: [], network: 0, outcome: 'empty' });
+    assert.equal(f.data().collections.history.length, 84);
+    assert.equal(f.map.get('iptv_favourites'), favourites);
+    assert.equal(f.map.get('iptv_episode_notifications'), follows);
+});
+
+test('an equal-byte completion after a progress offer cannot restore a finished position', async t => {
+    const f = await pendingLegacyRepair(t);
+    f.map.set('iptv_playback_progress', JSON.stringify({
+        'movie:1': { currentTime: 30, duration: 100, percentage: 30, updatedAt: Date.now() },
+    }));
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.progress.saveImmediate('movie:1', 100, 100), true);
+    const restore = f.progress.takeLegacyRecovery();
+    assert.equal(typeof restore, 'function');
+    assert.equal(f.progress.saveImmediate('movie:1', 100, 100), true);
+    const before = f.map.get(f.dataKey);
+    assert.equal(restore(true), false);
+    assert.equal(f.map.get(f.dataKey), before);
+    assert.equal(f.progress.get('movie:1'), null);
+});
+
+test('a legacy playback position expiring during confirmation leaves the recovery marker unset', async t => {
+    const f = await pendingLegacyRepair(t);
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    f.map.set('iptv_playback_progress', JSON.stringify({
+        'movie:1': { currentTime: 30, duration: 100, percentage: 30, updatedAt: now - 30 * 86_400_000 + 1 },
+    }));
+    f.restart();
+    assert.ok(await f.start());
+    const restore = f.progress.takeLegacyRecovery();
+    assert.equal(typeof restore, 'function');
+    now += 2;
+    const before = f.map.get(f.dataKey);
+    assert.equal(restore(true), false);
+    assert.equal(f.map.get(f.dataKey), before);
+    assert.equal(JSON.parse(before).legacyProgressRecovered, undefined);
+});
+
+test('Home asks separately in English and Arabic before any recovered list reaches its scoped reader', async t => {
+    for (const language of ['en', 'ar']) {
+        await t.test(language, async sub => {
+            const f = await favouriteRepair(sub);
+            const { fixture } = await import('./helpers/SettingsDom.js');
+            const { default: HomePage } = await import('../src/pages/home/home.js');
+            const { default: nav } = await import('../src/utils/WebOSBackHandler.js');
+            const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+            const { default: history } = await import('../src/services/WatchHistoryService.js');
+            const { accountText } = await import('../src/pages/settings/AccountText.js');
+            const text = key => accountText(key, language);
+            f.restart();
+            assert.ok(await f.start());
+            const followCallback = sub.mock.fn();
+            const page = new HomePage({ onLegacyFollowsRestored: followCallback });
+            const { app, doc, key, pop } = fixture(sub, { beforeCleanup: () => page.destroy() });
+            doc.documentElement.lang = language;
+            page._container = app;
+            sub.mock.method(page, 'refreshRecentItems', () => {});
+            sub.mock.method(page, '_loadCounts', () => {});
+            nav.pushPageState('home');
+            const settle = () => new Promise(resolve => setImmediate(resolve));
+            const close = async () => {
+                await settle();
+                pop();
+                await settle();
+            };
+            const visible = async kind => {
+                const picker = page._progressPicker;
+                assert.equal(picker.root.querySelector('#setting-picker-title').textContent, text(kind));
+                assert.equal(doc.activeElement.textContent, text('later'));
+                assert.equal(picker.root.dir, language === 'ar' ? 'rtl' : 'ltr');
+                assert.ok(!picker.detail.textContent.includes('Example'));
+            };
+
+            await page.offerProgressRecovery();
+            await visible('restoreFavourites');
+            assert.deepEqual(f.favourites.getAll(), []);
+            assert.deepEqual(notifications.getSubscriptions(), []);
+            key('ArrowUp');
+            key('Enter');
+            await close();
+            await visible('restoreFavourites');
+            assert.deepEqual(f.favourites.getAll(), []);
+            key('ArrowDown');
+            key('Enter');
+            await close();
+            assert.equal(f.favourites.getAll().length, 17);
+            assert.equal(f.data().legacyFavouritesRecovered, true);
+            await visible('restoreFollows');
+            assert.deepEqual(notifications.getSubscriptions(), []);
+            key('Escape');
+            await close();
+            assert.equal(followCallback.mock.callCount(), 0);
+            assert.equal(f.data().legacyNotificationsRecovered, undefined);
+            assert.equal(f.data().collections.history.length, 84);
+            assert.equal(history.add(legacyMovie(85)), true);
+            const before = f.map.get(f.dataKey);
+            f.restart();
+            assert.ok(await f.start());
+            assert.equal(f.map.get(f.dataKey), before);
+            assert.ok(history.getById('movie:85'));
+            for (const [slot, bytes] of f.companion) assert.equal(f.map.get(slot), bytes);
+        });
+    }
+});
+
+test('a fully recovered profile remains eligible on runtimes without Object.hasOwn and is never offered again', async t => {
+    const f = await favouriteRepair(t);
+    f.map.set('iptv_playback_progress', JSON.stringify({
+        'movie:1': { currentTime: 30, duration: 100, percentage: 30, updatedAt: Date.now() },
+    }));
+    f.restart();
+    assert.ok(await f.start());
+    const { takeLegacyViewingRecovery } = await import('../src/services/LegacyViewingRecovery.js');
+    const hasOwn = Object.hasOwn;
+    let results;
+    try {
+        Object.hasOwn = undefined;
+        results = ['progress', 'favourites', 'notifications'].map(kind => takeLegacyViewingRecovery(kind)?.(true));
+    } finally {
+        Object.hasOwn = hasOwn;
+    }
+    assert.deepEqual(results, [true, true, true]);
+    const recovered = f.map.get(f.dataKey);
+    f.restart();
+    assert.ok(await f.start());
+    for (const kind of ['progress', 'favourites', 'notifications']) assert.equal(takeLegacyViewingRecovery(kind), null);
+    assert.equal(f.map.get(f.dataKey), recovered);
+    assert.equal(f.favourites.getAll().length, 17);
+    assert.equal(f.progress.get('movie:1').currentTime, 30);
+});
+
+test('progress recovery allows an episode result write but excludes positions which expire before confirmation', async t => {
+    const f = await pendingLegacyRepair(t);
+    const { writeCollection } = await import('../src/services/ScopedAccountData.js');
+    const { PROGRESS_MAX_AGE_MS } = await import('../src/services/PlaybackPolicy.js');
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const position = { currentTime: 30, duration: 100, percentage: 30 };
+    f.map.set('iptv_playback_progress', JSON.stringify({
+        'movie:1': { ...position, updatedAt: now - PROGRESS_MAX_AGE_MS + 1 },
+        'movie:2': { ...position, updatedAt: now },
+    }));
+    f.restart();
+    assert.ok(await f.start());
+    const restore = f.progress.takeLegacyRecovery();
+    assert.equal(typeof restore, 'function');
+    assert.equal(writeCollection('notifications', { enabled: true, subscriptions: {}, results: [], lastSuccess: 123 }), true);
+    now += 2;
+    assert.equal(restore(true), true);
+    const data = JSON.parse(f.map.get(f.dataKey));
+    assert.equal(data.legacyProgressRecovered, true);
+    assert.equal(data.collections.notifications.lastSuccess, 123);
+    assert.deepEqual(Object.keys(data.collections.progress), ['movie:2']);
+});
+
+test('outstanding companion confirmations respect privacy, active source and the exact shared bytes', async t => {
+    for (const condition of ['privacy', 'source', 'bytes']) {
+        await t.test(condition, async sub => {
+            const f = await favouriteRepair(sub);
+            const { takeLegacyViewingRecovery } = await import('../src/services/LegacyViewingRecovery.js');
+            assert.ok(await f.start());
+            const confirm = takeLegacyViewingRecovery('favourites');
+            assert.equal(typeof confirm, 'function');
+
+            if (condition === 'privacy') {
+                const { reader, writer } = f.scope().bridge;
+                assert.equal((await writer.commit({ scope: 'account',
+                    expectedRevision: reader.getSnapshot().revisions.account,
+                    values: { 'privacy.hideRecent': true },
+                })).ok, true);
+            } else if (condition === 'source') {
+                f.scope().playlists = { selected: () => ({ kind: 'playlist' }) };
+            } else f.map.set('iptv_favourites', f.map.get('iptv_favourites') + ' ');
+
+            const before = f.map.get(f.dataKey);
+            assert.equal(confirm(true), false);
+            assert.equal(f.map.get(f.dataKey), before);
+            assert.deepEqual(f.favourites.getAll(), []);
+        });
+    }
+});
+
+test('clearing an absent position during an offer supersedes it just like completion', async t => {
+    const f = await pendingLegacyRepair(t);
+    f.map.set('iptv_playback_progress', JSON.stringify({
+        'movie:1': { currentTime: 30, duration: 100, percentage: 30, updatedAt: Date.now() },
+    }));
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.progress.saveImmediate('movie:1', 100, 100), true);
+    const offer = f.progress.takeLegacyRecovery();
+    const before = JSON.parse(f.map.get(f.dataKey));
+    f.progress.clear('movie:1');
+    const cleared = JSON.parse(f.map.get(f.dataKey));
+    assert.deepEqual(before.collections.progress, cleared.collections.progress);
+    assert.equal(cleared.revision, before.revision + 1);
+    assert.equal(offer(true), false);
+    assert.equal(JSON.parse(f.map.get(f.dataKey)).legacyProgressRecovered, undefined);
 });

@@ -1,7 +1,8 @@
-import { captureViewingWrite, viewingPrivacy } from './ViewingPrivacy.js';
+import { viewingPrivacy } from './ViewingPrivacy.js';
 import { PROGRESS_MAX_AGE_MS } from './PlaybackPolicy.js';
 import { accountScope } from './AccountScope.js';
 import { readCollection, writeCollection } from './ScopedAccountData.js';
+import { takeLegacyViewingRecovery } from './LegacyViewingRecovery.js';
 
 /**
  * PlaybackProgressService — tracks playback position for VOD content.
@@ -30,16 +31,7 @@ class PlaybackProgressService {
     }
 
     takeLegacyRecovery() {
-        const scope = accountScope();
-        const session = scope?.capture();
-        if (!session || !scope.retention) return null;
-        const unchanged = captureViewingWrite('progress');
-        const allowed = () => {
-            const privacy = viewingPrivacy();
-            return scope === accountScope() && scope.isCurrent(session) && unchanged() &&
-                privacy.progress && !privacy.hideRecent;
-        };
-        return allowed() ? scope.migration.takeProgressRecovery(session, allowed) : null;
+        return takeLegacyViewingRecovery('progress');
     }
 
     /**

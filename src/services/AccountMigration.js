@@ -1,6 +1,12 @@
 import { MIN_RESUME_SECONDS, PROGRESS_MAX_AGE_MS, resumePosition } from './PlaybackPolicy.js';
 import { capturePlaybackReference, matchesPlaybackReference, isMediaId, isMediaExtension } from './PlaybackReference.js';
 
+const RECOVERY_MARKERS = Object.freeze({
+    progress: 'legacyProgressRecovered',
+    favourites: 'legacyFavouritesRecovered',
+    notifications: 'legacyNotificationsRecovered',
+});
+
 const KEYS = Object.freeze({
     history: 'iptv_watch_history',
     progress: 'iptv_playback_progress',
@@ -329,7 +335,6 @@ function cleanFavourites(value, containsCredential) {
 // Only the old FavouritesService writer's complete list is eligible. Artwork and
 // Last Watched progress stay in the original slot, outside scoped data.
 function recoveredFavourites(raw, data, containsCredential) {
-    if (raw == null || data.legacyFavouritesRecovered !== undefined || data.revision === Number.MAX_SAFE_INTEGER) return null;
     const items = parseLegacyJson(raw);
     if (!Array.isArray(items) || !items.length || items.length > FAVOURITES_LIMIT || !items.every(item =>
         fields(item, ['id', 'type', 'name', 'meta', 'thumbnail', 'addedAt', 'progress']) &&
@@ -369,7 +374,6 @@ function cleanNotifications(value, containsCredential) {
 }
 
 function recoveredNotifications(raw, data, containsCredential) {
-    if (raw == null || data.legacyNotificationsRecovered !== undefined || data.revision === Number.MAX_SAFE_INTEGER) return null;
     const value = parseLegacyJson(raw);
     if (!recognizableCompanion('notifications', value, containsCredential) || !Object.keys(value.subscriptions).length) return null;
     const incoming = cleanNotifications(value, containsCredential);
@@ -430,7 +434,7 @@ export class AccountMigration {
         this._digest = digest;
         this._proveLegacyKey = proveLegacyKey;
         this._guardQuarantine = guardQuarantine;
-        this._progressOffers = new WeakMap();
+        this._companionOffers = new WeakMap();
         this._protect = protect;
         this._unprotect = unprotect;
     }
@@ -485,20 +489,13 @@ export class AccountMigration {
             if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
             const slotsCurrent = verifiedQuarantine && (() => storage.getItem(KEYS.history) === null &&
                 verifiedQuarantine.current() && storage.getItem(journalKey) === null);
-            // Earlier upgrades settled history and favourites separately. Recover only
-            // the exact slots verified for this owner, source and saved credentials.
+            // Exact bytes identify what may be offered. They cannot identify who created the records.
             const originals = verifiedQuarantine && (pendingUpgrade || data.legacyUpgradeComplete === true)
                 ? verifiedQuarantine.originals : null;
-            const favourites = recoveredFavourites(originals?.get(KEYS.favourites), data, containsCredential);
-            const notifications = recoveredNotifications(originals?.get(KEYS.notifications), data, containsCredential);
-            // The protected snapshot proves which account may be asked. The old
-            // progress records have no owner field, so never import them on login.
-            const rawProgress = originals?.get(KEYS.progress);
-            if (rawProgress != null && data.legacyProgressRecovered === undefined) {
-                this._progressOffers.set(session, { rawProgress, slotsCurrent, token: data.legacyQuarantine });
-            }
-            const upgradeRecord = pendingUpgrade || favourites || notifications
-                ? { dataRecord, pendingUpgrade, slotsCurrent, favourites, notifications } : null;
+            if (originals) this._companionOffers.set(session, {
+                originals, slotsCurrent, token: data.legacyQuarantine, containsCredential, offered: new Set(),
+            });
+            const upgradeRecord = pendingUpgrade ? { dataRecord, slotsCurrent } : null;
             return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission,
                 quarantineCurrent: slotsCurrent && (() => slotsCurrent() && storage.getItem(dataKey) === dataRecord) };
         } catch (error) {
@@ -507,32 +504,49 @@ export class AccountMigration {
         }
     }
 
-    /** Offer once per authenticated session. Only explicit owner confirmation may commit. */
-    takeProgressRecovery(session, current) {
-        const offer = this._progressOffers.get(session);
-        if (!offer) return null;
-        this._progressOffers.delete(session);
+    /** Offer each category independently and commit only after its explicit attestation. */
+    takeCompanionRecovery(session, kind, current) {
+        const offer = this._companionOffers.get(session);
+        const marker = Object.prototype.hasOwnProperty.call(RECOVERY_MARKERS, kind) ? RECOVERY_MARKERS[kind] : null;
+        if (!offer || !marker || offer.offered.has(kind)) return null;
+        const raw = offer.originals.get(KEYS[kind]);
+        if (raw == null) return null;
         const storage = this._storage;
         const key = accountDataKey(session.ownerId);
-        const eligible = data => data.legacyUpgradeComplete === true && data.legacyProgressRecovered === undefined &&
-            data.legacyQuarantine === offer.token && current() && offer.slotsCurrent();
+        const eligible = data => data.legacyUpgradeComplete === true && data.legacyUpgradeRevision === undefined &&
+            data[marker] === undefined && data.legacyQuarantine === offer.token &&
+            data.revision < Number.MAX_SAFE_INTEGER && current() && offer.slotsCurrent();
+        const recover = data => {
+            if (kind === 'favourites') return recoveredFavourites(raw, data, offer.containsCredential);
+            if (kind === 'notifications') return recoveredNotifications(raw, data, offer.containsCredential);
+            const existing = data.collections.progress ?? {};
+            const additions = recoverableProgress(raw, existing, Date.now());
+            return additions && { ...existing, ...additions };
+        };
         try {
             const data = readAccountData(storage, session);
             if (!eligible(data)) return null;
-            const existing = data.collections.progress ?? {};
-            const additions = recoverableProgress(offer.rawProgress, existing, Date.now());
-            if (!additions) return null;
-            return () => {
+            parseLegacyJson(storage.getItem(key));
+            if (!recover(data)) return null;
+            offer.offered.add(kind);
+            const originalCollection = JSON.stringify(data.collections[kind]);
+            const progressRevision = data.legacyProgressWriteRevision;
+            return attested => {
+                if (attested !== true) return false;
                 try {
-                    // Episode checks can update other collections while the dialog is open.
+                    // Other collections, such as episode check results, can change while the picker is open.
+                    const before = storage.getItem(key);
                     const latest = readAccountData(storage, session);
-                    if (!eligible(latest) || latest.revision === Number.MAX_SAFE_INTEGER ||
-                        JSON.stringify(latest.collections.progress ?? {}) !== JSON.stringify(existing)) return false;
+                    if (!eligible(latest) || JSON.stringify(latest.collections[kind]) !== originalCollection ||
+                        (kind === 'progress' && latest.legacyProgressWriteRevision !== progressRevision)) return false;
+                    parseLegacyJson(before);
+                    const collection = recover(latest);
+                    if (!collection || !eligible(latest) || storage.getItem(key) !== before) return false;
                     const next = JSON.stringify({
-                        ...latest, revision: latest.revision + 1, legacyProgressRecovered: true,
-                        collections: { ...latest.collections, progress: { ...existing, ...additions } },
+                        ...latest, revision: latest.revision + 1, [marker]: true,
+                        collections: { ...latest.collections, [kind]: collection },
                     });
-                    storage.setItem(key, next);
+                    try { storage.setItem(key, next); } catch { /* Verify whether storage persisted the write. */ }
                     return storage.getItem(key) === next;
                 } catch { return false; }
             };
@@ -544,33 +558,16 @@ export class AccountMigration {
         try {
             const storage = this._storage;
             const key = accountDataKey(session.ownerId);
-            const { dataRecord, pendingUpgrade, slotsCurrent, favourites, notifications } = upgradeRecord;
-            let data = readAccountData(storage, session);
-            let expected = dataRecord;
-            const unchanged = () => current() && (!slotsCurrent || slotsCurrent()) && storage.getItem(key) === expected;
-            if (!unchanged()) throw new Error();
-            if (pendingUpgrade) {
-                if (!this._eligibleHistoryBase(data)) throw new Error();
-                const { legacyUpgradeRevision, ...settled } = data;
-                data = { ...settled, legacyUpgradeComplete: true };
-                if (retainsMigratedHistory(data)) data.retainMigratedHistory = true;
-                expected = JSON.stringify(data);
-                storage.setItem(key, expected);
-                if (storage.getItem(key) !== expected) throw new Error();
-            }
-            if (!favourites && !notifications) return;
-            const next = JSON.stringify({
-                ...data, revision: data.revision + 1,
-                ...(favourites && { legacyFavouritesRecovered: true }),
-                ...(notifications && { legacyNotificationsRecovered: true }),
-                collections: { ...data.collections, ...(favourites && { favourites }), ...(notifications && { notifications }) },
-            });
-            if (!unchanged()) throw new Error();
-            // Import and mark once in one write. Quota denial leaves the settled
-            // account available and eligible for a retry on the next startup.
-            try { storage.setItem(key, next); } catch { /* Check the actual outcome below. */ }
-            const installed = storage.getItem(key);
-            if (installed !== next && installed !== expected) throw new Error();
+            const { dataRecord, slotsCurrent } = upgradeRecord;
+            const data = readAccountData(storage, session);
+            if (!this._eligibleHistoryBase(data) || !current() ||
+                (slotsCurrent && !slotsCurrent()) || storage.getItem(key) !== dataRecord) throw new Error();
+            const { legacyUpgradeRevision, ...settled } = data;
+            const complete = { ...settled, legacyUpgradeComplete: true };
+            if (retainsMigratedHistory(complete)) complete.retainMigratedHistory = true;
+            const raw = JSON.stringify(complete);
+            storage.setItem(key, raw);
+            if (storage.getItem(key) !== raw) throw new Error();
         } catch {
             throw new Error('Account migration could not be completed');
         }

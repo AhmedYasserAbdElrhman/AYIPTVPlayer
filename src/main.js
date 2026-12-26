@@ -258,6 +258,10 @@ export class App {
             },
             catchup: () => this._catchupContract(),
             checkNow: () => this._episodes.checkNow(),
+            onEpisodeChecksEnabled: () => {
+                this._episodes.hide();
+                this._episodes.opportunity();
+            },
             playArchive: (entry, channel, current, signal) => this._prepareCatchup(entry, channel, current, signal),
         };
     }
@@ -448,6 +452,12 @@ export class App {
             playlistAccess: this._familyForPlaylist()?.access,
             browse: reader ? browseValues(reader) : undefined,
             signOut: minute => this._currentPage === page && this._signOut(minute),
+            onLegacyFollowsRestored: () => {
+                if (this._currentPage !== page || session !== XtreamAuth.getSession()) return;
+                EpisodeNotificationsService.invalidate();
+                this._episodes.stop();
+                this._startEpisodeChecks(session);
+            },
         });
         const current = XtreamAuth.captureSessionGuard();
         await page.mount(this._container, session);
