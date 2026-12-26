@@ -1,3 +1,4 @@
+import CategorySidebar from '../../components/FamilyPrompt/CategorySidebar.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
 import { familyText } from '../../i18n/FamilyText.js';
@@ -41,6 +42,9 @@ class SeriesPage {
 
     constructor(metrics, browse, family) {
         this._family = family?.access;
+        this._categorySidebar = new CategorySidebar('series', family,
+            () => this._region === 2 && !this._isDestroyed && this._accountCurrent() && this._visCatEls[this._sidebarIdx],
+            change => this._updateFamilyLock(change));
         this._browse = browse;
         this._metrics = metrics ?? layoutMetrics();
         this._scopedLayout = Boolean(metrics);
@@ -253,16 +257,20 @@ class SeriesPage {
             const btn = e.target.closest('.cat-item');
             if (!btn) return;
             const idx = this._visCatEls.indexOf(btn);
-            if (idx >= 0) { this._setFocus(2, idx); this._selectCategory(btn.dataset.catId); }
+            if (idx < 0) return;
+            this._setFocus(2, idx);
+            if (e.target.closest('.cat-item__lock')) this._categorySidebar.focusLock();
+            return this._enter();
         });
     }
 
     /* ═══════════════ DATA ═══════════════ */
 
     onBackground() {
-        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
+        if (!this._family || !this._els.contentGrid) return;
         this._familyLoad = null;
         this._restoreState ??= this.getState();
+        this._activeCatId = null;
         this._vlist?.destroy();
         this._vlist = null;
         this._viewItems = this._catItems = [];
@@ -271,15 +279,27 @@ class SeriesPage {
         this._els.selection.textContent = '';
     }
 
+    _updateFamilyLock({ id, row, label, locked }) {
+        this._catNameLC[this._catEls.indexOf(row)] = label.toLowerCase();
+        if (locked && this._activeCatId === id) {
+            this._activeCatId = ALL_CATEGORIES_ID;
+            this._catItems = this._allItems;
+            row.classList.remove('cat-item--active');
+            this._catEls[0].classList.add('cat-item--active');
+        }
+        this._filterItems(this._els.contentGrid.scrollTop, true);
+    }
+
     onForeground() {
-        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
+        if (!this._family || !this._els.contentGrid) return;
         this.onBackground();
         return this._loadData();
     }
 
     async _loadData(unavailable) {
         const access = this._family;
-        const fresh = access?.hasLocks('series');
+        // Verify once for this visit, including before the first lock is added.
+        const fresh = Boolean(access);
         const request = this._familyLoad = {};
         const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
             this._familyLoad === request && !globalThis.document?.hidden);
@@ -310,7 +330,7 @@ class SeriesPage {
                 });
                 this._selectCategory(category, false);
                 this._filterItems();
-                if (!this._inputActive) this._setFocus(2, this._catEls.findIndex(el => el.dataset.catId === category));
+                if (!this._inputActive) this._setFocus(2, this._catEls.findIndex(el => el.dataset.catId === this._activeCatId));
             }
             this._showLoading(false);
         } catch (err) {
@@ -354,26 +374,11 @@ class SeriesPage {
     }
 
     _addCat(id, name, count) {
-        const access = this._family;
-        const locked = access && /^\d+$/.test(id) && access.isLocked(familyTarget(access, 'series', { id }, true));
-        if (locked) name = familyText('protectedGroup');
-        const el = document.createElement('button');
-        el.className = 'cat-item';
-        el.dataset.catId = String(id);
-
-        const ns = document.createElement('span');
-        ns.className = 'cat-item__name';
-        ns.dir = 'auto';
-        ns.textContent = name;
-        const cs = document.createElement('span');
-        cs.className = 'cat-item__count';
-        if (!locked) cs.textContent = formatters().number(count);
-        el.appendChild(ns);
-        el.appendChild(cs);
-
-        this._els.categoryList.appendChild(el);
-        this._catEls.push(el);
-        this._catNameLC.push(name.toLowerCase());
+        const { row, label } = this._categorySidebar.createRow(id, name, count);
+        row.dataset.catId = String(id);
+        this._els.categoryList.appendChild(row);
+        this._catEls.push(row);
+        this._catNameLC.push(label.toLowerCase());
     }
 
     /* ═══════════════ RENDER GRID — VirtualList ═══════════════ */
@@ -423,6 +428,14 @@ class SeriesPage {
     /* ═══════════════ CATEGORY — O(1) Map ═══════════════ */
 
     _selectCategory(catId, render = true) {
+        if (this._categorySidebar.locked(catId)) {
+            if (!render) catId = ALL_CATEGORIES_ID;
+            else return this._categorySidebar.admit(catId, () => this._applyCategory(catId, true));
+        }
+        this._applyCategory(catId, render);
+    }
+
+    _applyCategory(catId, render) {
         if (render) this._browse?.remember(catId);
         if (this._activeCatId === catId) return;
         this._activeCatId = catId;
@@ -454,7 +467,7 @@ class SeriesPage {
         this._searchTid = setTimeout(() => this._filterItems(), SEARCH_DELAY);
     }
 
-    _filterItems(scrollTop = 0) {
+    _filterItems(scrollTop = 0, lockChanged = false) {
         clearTimeout(this._searchTid);
         this._searchTid = null;
         const q = this._searchQ.trim().toLowerCase();
@@ -468,6 +481,11 @@ class SeriesPage {
                 if (this._nameLC.get(item).includes(q)) out.push(item);
             }
             this._viewItems = out;
+        }
+        if (lockChanged && this._vlist && this._viewItems.length) {
+            this._categorySidebar.updateCards(this._vlist, this._viewItems);
+            this._updateCount();
+            return;
         }
         this._gridRow = 0;
         this._gridCol = 0;
@@ -559,6 +577,7 @@ class SeriesPage {
     }
 
     _right() {
+        if (this._categorySidebar.clearLockFocus()) return;
         if (this._region === 0 || this._region === 1 || this._region === 2) {
             if (this._vlist) {
                 this._gridRow = this._vlist.nearestVisibleRow(this._gridRow);
@@ -571,6 +590,7 @@ class SeriesPage {
     }
 
     _left() {
+        if (this._region === 2) return this._categorySidebar.focusLock();
         if (this._region === 3) {
             if (this._gridCol > 0) { this._gridCol--; this._setFocus(3); }
             else this._setFocus(2, this._sidebarIdx);
@@ -582,7 +602,8 @@ class SeriesPage {
         else if (this._region === 1) { if (this._els.search) { this._els.search.focus(); this._inputActive = true; } }
         else if (this._region === 2) {
             const el = this._visCatEls[this._sidebarIdx];
-            if (el) this._selectCategory(el.dataset.catId);
+            if (el && this._categorySidebar.lockFocus) return this._categorySidebar.toggle(el.dataset.catId);
+            if (el) return this._selectCategory(el.dataset.catId);
         } else if (this._region === 3) {
             const idx = this._gridRow * this._metrics.gridColumns + this._gridCol;
             if (this._viewItems[idx]) this._showDetail(this._viewItems[idx]);
@@ -592,6 +613,7 @@ class SeriesPage {
     /* ═══════════════ FOCUS ═══════════════ */
 
     _setFocus(region, index) {
+        this._categorySidebar.clearLockFocus();
         if (region === 2 && !this._visCatEls.length) region = 1;
         if (region === 3 && !this._vlist) region = 1;
         this._region = region;

@@ -905,3 +905,263 @@ test('decoder loads only the newly authorized archive URL and clears terminal Li
     assert.equal(denied.mock.callCount(), 1);
     assert.equal(reload.mock.callCount(), 1);
 });
+
+async function categoryFixture(t, type, { locked = true, playlist = false } = {}) {
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    let page;
+    const { app, doc } = domFixture(t, { beforeCleanup: () => page?.destroy() });
+    const { open } = await fixture();
+    const base = open();
+    await base.activate(PIN);
+    const access = playlist ? base.forSource('synthetic_playlist', () => true) : base;
+    const target = { ...group, type, id: playlist ? 'a'.repeat(64) : '4', sourceId: access.sourceId };
+    if (locked) await access.setLock(target, true, PIN);
+    const prompt = { open: t.mock.fn(async () => undefined) };
+    const family = { access, prompt };
+    const browse = { values: {}, remember: t.mock.fn() };
+    const live = type === 'live';
+    const [path, service, method] = {
+        movie: ['movies/MoviesPage', 'VodService', 'getStreams'],
+        series: ['series/SeriesPage', 'SeriesService', 'getSeries'],
+        live: ['livetv/LiveTVPage', 'LiveService', 'getStreams'],
+    }[type];
+    const { default: Page } = await import('../src/pages/' + path + '.js');
+    const { default: api } = await import('../src/api/' + service + '.js');
+    if (live && !playlist) {
+        const { default: history } = await import('../src/services/WatchHistoryService.js');
+        t.mock.method(history, 'getRecent', () => []);
+    }
+    const groups = [{ category_id: target.id, category_name: 'Private group' }, { category_id: '8', category_name: 'Public' }];
+    const items = groups.map(({ category_id }, i) => ({ category_id, name: 'Title ' + i, stream_id: i + 1, series_id: i + 1 }));
+    const source = playlist && { current: () => true, history: () => [], favourites: () => [],
+        getCategories: async () => groups, getStreams: async () => items };
+    t.mock.method(api, 'getCategories', async () => groups);
+    t.mock.method(api, method, async () => items);
+    page = live ? new Page(undefined, undefined, undefined, undefined, undefined, undefined, browse, undefined, family, source)
+        : new Page(undefined, browse, family);
+    page._container = app;
+    if (live) page._cache();
+    else page._cacheDom();
+    t.mock.method(page, live ? '_renderCh' : '_renderGrid', () => {});
+    t.mock.method(page, live ? '_scrollTarget' : '_scrollCat', () => {});
+    if (live) page._bind();
+    else page._bindEvents();
+    const row = () => page._visCatEls.find(el => (el.dataset.catId ?? el.dataset.cid) === target.id);
+    const focus = () => {
+        const index = page._visCatEls.indexOf(row());
+        if (live) page._focusTo(2, index);
+        else page._setFocus(2, index);
+    };
+    const click = lock => {
+        const list = live ? page._el.catList : page._els.categoryList;
+        return list.dispatchEvent({ type: 'click', target: { closest: selector =>
+            selector === '.cat-item' ? row() : lock && selector === '.cat-item__lock' ? row().children[0] : null } });
+    };
+    const active = () => live ? page._activeCat : page._activeCatId;
+    const submit = pin => prompt.open.mock.mockImplementation(options => options.verify(pin, () => true));
+    await page._loadData();
+    assert.ok(row());
+    focus();
+    return { page, access, target, prompt, browse, row, click, active, submit, doc };
+}
+
+for (const type of ['movie', 'series', 'live']) {
+    test(type + ' category entry requires a PIN before changing or remembering the selection', async t => {
+        const { page, access, target, prompt, browse, click, active, submit } = await categoryFixture(t, type);
+        await page._enter(); // Cancel.
+        assert.equal(active(), '__all__');
+        assert.equal(prompt.open.mock.callCount(), 1);
+        assert.equal(prompt.open.mock.calls[0].arguments[0].action, undefined);
+        submit(WRONG_PIN);
+        await click(false);
+        assert.equal(active(), '__all__');
+        assert.equal(browse.remember.mock.callCount(), 0);
+        submit(PIN);
+        await page._enter();
+        assert.equal(active(), target.id);
+        assert.deepEqual(browse.remember.mock.calls.map(call => call.arguments), [[target.id]]);
+        assert.equal(access.hasLock(target), true);
+        assert.equal(access.allows({ ...series, type }), false);
+        assert.equal(access.beginPlayback({ ...series, type }), null);
+    });
+
+    test(type + ' category lock works from the remote and pointer and refreshes the active list', async t => {
+        const { page, access, target, row, click, active, submit } = await categoryFixture(t, type, { locked: false });
+        assert.equal(row().children[0].getAttribute('aria-label'), 'Lock category');
+        await page._enter();
+        assert.equal(active(), target.id);
+        submit(PIN);
+        page._left();
+        await page._enter();
+        assert.equal(access.hasLock(target), true);
+        assert.equal(active(), '__all__');
+        assert.equal(row().children[0].getAttribute('aria-label'), 'Remove category lock');
+        assert.equal(row().children[1].children[0].textContent, 'Protected category');
+        assert.equal(row().children[1].children[1].textContent, '');
+        assert.equal(access.isLocked({ ...series, type }), true);
+        await click(true);
+        assert.equal(access.hasLock(target), false);
+        assert.equal(row().children[1].children[0].textContent, 'Private group');
+        assert.equal(active(), '__all__');
+    });
+
+    test(type + ' skips locked start, last and restored categories without a prompt', async t => {
+        const { page, browse, active, prompt } = await categoryFixture(t, type);
+        const key = type === 'movie' ? 'movies' : type;
+        for (const start of ['category-4', 'last']) {
+            browse.values['browse.startCategory.' + key] = start;
+            browse.values['browse.lastCategory.' + key] = 'category-4';
+            await page._loadData();
+            assert.equal(active(), '__all__');
+        }
+        page._restoreState = { activeCat: '4', activeCatId: '4', region: 2 };
+        await page._loadData();
+        assert.equal(active(), '__all__');
+        assert.equal(prompt.open.mock.callCount(), 0);
+        assert.equal(browse.remember.mock.callCount(), 0);
+    });
+}
+
+test('playlist category proof cannot select an old row after a reload', async t => {
+    const { page, prompt, active, browse } = await categoryFixture(t, 'live', { playlist: true });
+    let finish;
+    prompt.open.mock.mockImplementation(options => new Promise(resolve => {
+        finish = async () => resolve(await options.verify(PIN, () => true));
+    }));
+    const pending = page._enter();
+    assert.equal(prompt.open.mock.callCount(), 1);
+    await page._loadData();
+    await finish();
+    await pending;
+    assert.equal(active(), '__all__');
+    assert.equal(browse.remember.mock.callCount(), 0);
+});
+
+test('category lock focus follows RTL, skips All and cannot edit a stale account', async t => {
+    const { page, doc, access, target, prompt, row } = await categoryFixture(t, 'movie', { locked: false });
+    const key = key => page._onKey({ key, preventDefault() {}, stopPropagation() {} });
+    doc.documentElement.lang = 'ar';
+    page._rtl = true;
+    key('ArrowUp');
+    key('ArrowRight');
+    await page._enter();
+    assert.equal(prompt.open.mock.callCount(), 0);
+    key('ArrowDown');
+    key('ArrowRight');
+    assert.equal(row().dataset.lockFocus, 'true');
+    key('ArrowLeft');
+    assert.equal(row().dataset.lockFocus, undefined);
+    page._accountCurrent = () => false;
+    key('ArrowRight');
+    assert.equal(row().dataset.lockFocus, undefined);
+    assert.equal(access.hasLock(target), false);
+});
+
+test('locking the playing Live group stops its channel without tuning another', async t => {
+    const { page, submit, click, access, target } = await categoryFixture(t, 'live', { locked: false });
+    page._guidePlaying = page._allStreams[0];
+    const stop = t.mock.method(page, '_stop', () => { page._guidePlaying = null; });
+    const tune = t.mock.method(page, '_requestTune', () => assert.fail('unexpected tune'));
+    submit(PIN);
+    await click(true);
+    assert.equal(access.hasLock(target), true);
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(tune.mock.callCount(), 0);
+});
+
+for (const type of ['movie', 'series', 'live']) {
+    test(type + ' lock and unlock keep the same sidebar, viewport and unrelated cards without fetching again', async t => {
+        const { page, row, click, submit, active } = await categoryFixture(t, type, { locked: false });
+        const original = row();
+        const sidebar = type === 'live' ? page._el.catList : page._els.categoryList;
+        const grid = type === 'live' ? page._el.chList : page._els.contentGrid;
+        const oldList = page._catEls;
+        const source = t.mock.method(page, '_loadData', () => assert.fail('unexpected full catalogue reload'));
+        const { default: VirtualList } = await import('../src/components/VirtualList/VirtualList.js');
+        const items = page._viewItems ?? page._viewStreams;
+        grid.clientHeight = 200;
+        const list = page._vlist = new VirtualList({
+            container: grid, itemHeight: 100, columns: 2, items, buffer: 0,
+            renderItem: (item, index) => type === 'live' ? page._createChCard(item, index) : page._createCard(item, index),
+        });
+        const stable = list.getCellElement(0, 1);
+        const viewport = grid.children.at(-1);
+        sidebar.scrollTop = 324;
+        submit(PIN);
+        for (const locked of [true, false]) {
+            await click(true);
+            assert.equal(source.mock.callCount(), 0);
+            assert.equal(page._catEls, oldList);
+            assert.equal(row(), original);
+            assert.equal(page._prev, original);
+            assert.equal(sidebar.scrollTop, 324);
+            assert.equal(active(), '__all__');
+            assert.equal(page._vlist, list);
+            assert.equal(grid.children.at(-1), viewport);
+            assert.equal(list.getCellElement(0, 1), stable);
+            assert.equal(Boolean(list.getCellElement(0, 0).dataset.familyProtected), locked);
+            assert.equal(original.dataset.locked, String(locked));
+        }
+    });
+}
+
+test('Live category search drops a newly protected match and moves focus to search if empty', async t => {
+    const { page, click, submit } = await categoryFixture(t, 'live', { locked: false });
+    page._catQ = 'private';
+    page._filterCats();
+    assert.equal(page._visCatEls.length, 1);
+    page._el.catSearch.parentElement = page._el.catSearch.parent;
+    submit(PIN);
+    await click(true);
+    assert.deepEqual(page._visCatEls.map(row => row.dataset.cid), []);
+    assert.equal(page._region, 1);
+    assert.equal(page._catQ, 'private');
+});
+
+test('a direct Live channel lock keeps the catalogue and updates the selected action', async t => {
+    const { page, submit, row } = await categoryFixture(t, 'live', { locked: false });
+    const original = row();
+    submit(PIN);
+    await page._toggleFamilyLock();
+    assert.equal(page._el.familyLock.textContent, 'Remove channel lock');
+    assert.equal(row(), original);
+    await page._toggleFamilyLock();
+    assert.equal(page._el.familyLock.textContent, 'Lock selected channel');
+    assert.equal(row(), original);
+});
+
+test('stopping a newly locked channel leaves the remote on its replacement card', async t => {
+    const { page, submit } = await categoryFixture(t, 'live', { locked: false });
+    const { default: VirtualList } = await import('../src/components/VirtualList/VirtualList.js');
+    page._el.chList.clientHeight = 200;
+    page._el.chList.querySelectorAll = () => [];
+    const list = page._vlist = new VirtualList({
+        container: page._el.chList, itemHeight: 100, columns: 1, items: page._viewStreams, buffer: 0,
+        renderItem: (stream, index) => page._createChCard(stream, index),
+    });
+    page._guidePlaying = page._viewStreams[0];
+    page._focusTo(10, 0);
+    const stop = t.mock.method(page._player, 'stop', () => {});
+    submit(PIN);
+    await page._enter();
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(page._region, 4);
+    assert.equal(list.getCellElement(0, 0).dataset.familyProtected, 'true');
+    assert.ok(page._prev === list.getCellElement(0, 0));
+});
+
+for (const type of ['movie', 'series', 'live']) {
+    test(type + ' lock change reapplies the existing search without exposing a protected title', async t => {
+        const { page, click, submit } = await categoryFixture(t, type, { locked: false });
+        const live = type === 'live';
+        const field = live ? '_chQ' : '_searchQ';
+        const visible = () => (live ? page._viewStreams : page._viewItems).map(item => item.name);
+        page[field] = 'title';
+        submit(PIN);
+        await click(true);
+        assert.deepEqual(visible(), ['Title 1']);
+        assert.equal(page[field], 'title');
+        await click(true);
+        assert.deepEqual(visible(), ['Title 0', 'Title 1']);
+    });
+}
