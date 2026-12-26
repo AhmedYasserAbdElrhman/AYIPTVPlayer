@@ -29,3 +29,11 @@ The simulated cases use an injected storage failure and fake provider responses,
 ## Next agent
 
 Review the committed candidate against the integration parent, run the isolated default, Settings-only and combined builds, and repeat the affected integration checks. The author reports the exact candidate SHA separately.
+
+## Follow-up review checkpoint
+
+The initial correction `a3d2740e1601ac7bce9b4bfa1c9103d8c52d3044` passed 595/595 Node tests and all three isolated builds. Independent follow-up reproduced a denied scoped write where the replacement history kept the same card count. A later URL-free legacy snapshot supplied insufficient proof, yet the staged journal could still publish its newer episode or metadata.
+
+A retry now compares the full staged history against installed history. When legacy bytes change, any uninstalled episode, metadata or timestamp changes need fresh proof. An unproven replacement preserves the exact installed record, pending journal, legacy key and unbound credentials. A verified replacement can be staged under the existing privacy gate. An absent legacy key rebuilds from the verified installed base.
+
+The episode and display-metadata cases failed before the correction. The corrected focused suite passed 176/176 and the full suite passed 599/599 with zero failures, cancellations or skips. The regression also exercises a recency-only update, Progress only, successful reproof, and a cleared legacy key. Independently re-review the corrective commit and repeat the three isolated builds and integration checks.

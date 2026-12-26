@@ -1411,3 +1411,70 @@ test('ambiguous matching series positions leave verified legacy bytes and instal
     assert.equal(f.map.get('iptv_watch_history'), ambiguous);
     assert.equal(f.map.get(key), before);
 });
+
+test('same-length staged history requires fresh proof if older history changes before installation', async t => {
+    for (const { label, staged, cleared = false } of [
+        { label: 'changed episode', staged: legacyEpisode(7, 1, 6, 400, 100) },
+        { label: 'changed metadata', staged: { ...legacyEpisode(3, 1, 2, 400, 100), name: 'New metadata' }, cleared: true },
+        { label: 'changed recency', staged: legacyEpisode(3, 1, 2, 400, 100) },
+    ]) {
+        await t.test(label, async sub => {
+            const f = await application(sub);
+            const original = legacyEpisode(3, 1, 2, 200, 100);
+            const { setItem } = f.storage;
+            f.map.set('iptv_settings', savedLegacyAccount);
+            f.map.set('iptv_watch_history', JSON.stringify([original]));
+            f.storage.setItem = (key, value) => {
+                if (key === 'iptv_settings') throw new Error('binding denied');
+                setItem(key, value);
+            };
+            assert.equal(await f.start(), null);
+            const dataKey = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+            const installed = f.map.get(dataKey);
+            f.map.set('iptv_watch_history', JSON.stringify([staged]));
+            f.storage.setItem = (key, value) => {
+                if (key === dataKey) throw new Error('repair write denied');
+                setItem(key, value);
+            };
+            await assert.rejects(f.login('provider-a.invalid'), /migration could not be completed/);
+            const journalKey = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+            const journal = f.map.get(journalKey);
+            assert.equal(JSON.parse(journal).snapshot.collections.history.length, 1);
+            assert.equal(JSON.parse(journal).snapshot.collections.history[0].lastWatchedAt, 400);
+
+            const { url, ...withoutProof } = original;
+            const unproven = JSON.stringify([{ ...withoutProof, url: '' }]);
+            f.map.set('iptv_watch_history', unproven);
+            f.storage.setItem = setItem;
+            f.restart();
+            assert.equal(await f.start(), null);
+            assert.match(f.auth.getRestoreError()?.message ?? '', /requires safe recovery/);
+            assert.equal(f.map.get('iptv_watch_history'), unproven);
+            assert.equal(f.map.get(journalKey), journal);
+            assert.equal(f.map.get(dataKey), installed);
+            assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+
+            const latest = JSON.stringify([legacyEpisode(8, 1, 7, 500, 450)]);
+            f.map.set('iptv_watch_history', latest);
+            const { ownerId } = JSON.parse(installed);
+            const preferences = 'iptv_preferences.account.' + ownerId;
+            f.map.set(preferences, JSON.stringify({
+                version: 1, revision: 1, ownerId, values: { 'privacy.record': 'progress-only' },
+            }));
+            f.restart();
+            assert.equal(await f.start(), null);
+            assert.equal(f.map.get('iptv_watch_history'), latest);
+            assert.equal(f.map.get(journalKey), journal);
+            assert.equal(f.map.get(dataKey), installed);
+
+            f.map.delete(preferences);
+            if (cleared) f.map.delete('iptv_watch_history');
+            f.restart();
+            assert.ok(await f.start());
+            const [restored] = JSON.parse(f.map.get(dataKey)).collections.history;
+            assert.equal(restored.contentId, cleared ? '3' : '8');
+            assert.equal(restored.lastWatchedAt, cleared ? 200 : 500);
+            assert.equal(f.map.has('iptv_watch_history'), false);
+        });
+    }
+});

@@ -487,9 +487,11 @@ export class AccountMigration {
         const legacyDigest = legacy === null ? null : await this._digest(legacy);
         const installed = installing && before !== null ? parseLegacyJson(before) : null;
         const installedHistory = (installing ? installed?.collections : snapshot.collections)?.history ?? [];
-        const stagedOnlyHistory = installing && (snapshot.collections.history?.length ?? 0) > installedHistory.length;
+        // A staged watch can change the episode, metadata or recency without adding a card.
+        const stagedHistoryDiffers = installing &&
+            JSON.stringify(snapshot.collections.history ?? []) !== JSON.stringify(installedHistory);
         const historyChanged = legacy === null
-            ? installing && (stagedOnlyHistory || retire.history !== undefined)
+            ? installing && (stagedHistoryDiffers || retire.history !== undefined)
             : legacyDigest !== retire.history;
         if (allowRestage && historyChanged) {
             const additional = legacy === null && legacyVerified && mayRecoverHistory()
@@ -510,7 +512,7 @@ export class AccountMigration {
                 const updated = await this._saveJournal(context, journalRaw, before, replacement, legacy);
                 return this._install(context, updated, false);
             }
-            if (stagedOnlyHistory && this._guardQuarantine) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            if (stagedHistoryDiffers && this._guardQuarantine) throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
 
         const verifiedRetirements = new Map();
