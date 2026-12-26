@@ -29,6 +29,8 @@ export const accountDataKey = ownerId => `iptv_account_data.${ownerId}`;
 export const accountUpgradeKey = ownerId => `iptv_account_upgrade.${ownerId}`;
 
 export const HISTORY_RECENT_LIMIT = 50;
+export const FAVOURITES_LIMIT = 100;
+
 export function retainsMigratedHistory(data) {
     return data.legacyUpgradeComplete === true && (data.retainMigratedHistory === true ||
         (Array.isArray(data.collections.history) && data.collections.history.length > HISTORY_RECENT_LIMIT));
@@ -305,6 +307,25 @@ function cleanFavourites(value, containsCredential) {
         }));
 }
 
+// Only the old FavouritesService writer's complete list is eligible. Artwork and
+// Last Watched progress stay in the original slot, outside scoped data.
+function recoveredFavourites(raw, data, containsCredential) {
+    if (raw == null || data.legacyFavouritesRecovered !== undefined || data.revision === Number.MAX_SAFE_INTEGER) return null;
+    const items = parseLegacyJson(raw);
+    if (!Array.isArray(items) || !items.length || items.length > FAVOURITES_LIMIT || !items.every(item =>
+        fields(item, ['id', 'type', 'name', 'meta', 'thumbnail', 'addedAt', 'progress']) &&
+        legacyText(item.name, containsCredential) && legacyText(item.meta, containsCredential) &&
+        typeof item.thumbnail === 'string' && safeNumber(item.addedAt) &&
+        (!('progress' in item) || safeNumber(item.progress)))) return null;
+    const incoming = cleanFavourites(items, containsCredential);
+    if (incoming.length !== items.length || new Set(incoming.map(item => item.id)).size !== incoming.length) return null;
+    const { favourites = [] } = data.collections;
+    if (!verifyCollection('favourites', favourites, cleanFavourites(favourites)) ||
+        favourites.length > FAVOURITES_LIMIT) return null;
+    const existing = new Set(favourites.map(item => item.id));
+    return [...favourites, ...incoming.filter(item => !existing.has(item.id))].slice(0, FAVOURITES_LIMIT);
+}
+
 function cleanNotifications(value, containsCredential) {
     const subscriptions = Object.create(null);
     for (const s of Object.values(value?.subscriptions ?? {})) {
@@ -426,14 +447,18 @@ export class AccountMigration {
             if (storage.getItem(dataKey) !== dataRecord) throw new Error();
             const pendingUpgrade = data.legacyUpgradeRevision === data.revision ||
                 (legacyVerified && this._eligibleHistoryBase(data));
-            const upgradeRecord = pendingUpgrade ? dataRecord : null;
             const requiresHistoryPermission = pendingUpgrade && !!data.collections.history?.length;
             if (pendingUpgrade) this._validateSnapshot(data, context);
             if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            const slotsCurrent = verifiedQuarantine && (() => storage.getItem(KEYS.history) === null &&
+                verifiedQuarantine.current() && storage.getItem(journalKey) === null);
+            // A prior release settled history alone. Only the exact favourites bytes
+            // bound to this owner, source and saved credential envelope can follow it.
+            const favourites = verifiedQuarantine && (pendingUpgrade || data.legacyUpgradeComplete === true)
+                ? recoveredFavourites(verifiedQuarantine.originals.get(KEYS.favourites), data, containsCredential) : null;
+            const upgradeRecord = pendingUpgrade || favourites ? { dataRecord, pendingUpgrade, slotsCurrent, favourites } : null;
             return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission,
-                quarantineCurrent: verifiedQuarantine && (() => storage.getItem(KEYS.history) === null &&
-                    verifiedQuarantine.current() &&
-                    storage.getItem(dataKey) === dataRecord) };
+                quarantineCurrent: slotsCurrent && (() => slotsCurrent() && storage.getItem(dataKey) === dataRecord) };
         } catch (error) {
             if (error?.message === LEGACY_RECOVERY_REQUIRED) throw error;
             throw new Error('Account migration could not be completed');
@@ -445,14 +470,29 @@ export class AccountMigration {
         try {
             const storage = this._storage;
             const key = accountDataKey(session.ownerId);
-            const data = readAccountData(storage, session);
-            if (!this._eligibleHistoryBase(data) || !current() || storage.getItem(key) !== upgradeRecord) throw new Error();
-            const { legacyUpgradeRevision, ...settled } = data;
-            const complete = { ...settled, legacyUpgradeComplete: true };
-            if (retainsMigratedHistory(complete)) complete.retainMigratedHistory = true;
-            const raw = JSON.stringify(complete);
-            storage.setItem(key, raw);
-            if (storage.getItem(key) !== raw) throw new Error();
+            const { dataRecord, pendingUpgrade, slotsCurrent, favourites } = upgradeRecord;
+            let data = readAccountData(storage, session);
+            let expected = dataRecord;
+            const unchanged = () => current() && (!slotsCurrent || slotsCurrent()) && storage.getItem(key) === expected;
+            if (!unchanged()) throw new Error();
+            if (pendingUpgrade) {
+                if (!this._eligibleHistoryBase(data)) throw new Error();
+                const { legacyUpgradeRevision, ...settled } = data;
+                data = { ...settled, legacyUpgradeComplete: true };
+                if (retainsMigratedHistory(data)) data.retainMigratedHistory = true;
+                expected = JSON.stringify(data);
+                storage.setItem(key, expected);
+                if (storage.getItem(key) !== expected) throw new Error();
+            }
+            if (!favourites) return;
+            const next = JSON.stringify({ ...data, revision: data.revision + 1, legacyFavouritesRecovered: true,
+                collections: { ...data.collections, favourites } });
+            if (!unchanged()) throw new Error();
+            // Import and mark once in one write. Quota denial leaves the settled
+            // account available and eligible for a retry on the next startup.
+            try { storage.setItem(key, next); } catch { /* Check the actual outcome below. */ }
+            const installed = storage.getItem(key);
+            if (installed !== next && installed !== expected) throw new Error();
         } catch {
             throw new Error('Account migration could not be completed');
         }

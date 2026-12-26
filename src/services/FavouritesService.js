@@ -1,8 +1,8 @@
 import { accountScope } from './AccountScope.js';
+import { FAVOURITES_LIMIT } from './AccountMigration.js';
 import { readCollection, writeCollection } from './ScopedAccountData.js';
 
 const STORAGE_KEY = 'iptv_favourites';
-const MAX_ENTRIES = 100;
 
 class FavouritesService {
     constructor() {
@@ -21,7 +21,7 @@ class FavouritesService {
         const idx = list.findIndex(f => f.id === item.id);
         if (idx >= 0) list.splice(idx, 1);
         list.unshift({ ...item, addedAt: Date.now() });
-        if (list.length > MAX_ENTRIES) list.length = MAX_ENTRIES;
+        if (list.length > FAVOURITES_LIMIT) list.length = FAVOURITES_LIMIT;
         if (!this._save(list)) return false;
         this._dispatch();
         return true;

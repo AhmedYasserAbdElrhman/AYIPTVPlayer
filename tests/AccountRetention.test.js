@@ -1534,6 +1534,130 @@ async function pendingLegacyRepair(t, { installed = false, firstNew = 35 } = {})
     return { ...f, dataKey, journalKey, journal, base, legacy, companion };
 }
 
+async function favouriteRepair(t, { settled = false, existing } = {}) {
+    const f = await pendingLegacyRepair(t);
+    const { default: favourites } = await import('../src/services/FavouritesService.js');
+    const items = Array.from({ length: 17 }, (_, i) => {
+        const type = i < 13 ? 'series' : i < 16 ? 'movie' : 'live';
+        return { id: type + ':' + (i + 1), type, name: 'Example ' + i, addedAt: 200 - i,
+            meta: i === 0 ? 'S1 · E2' : type === 'movie' ? '2026' : '', thumbnail: 'https://images.invalid/item.jpg?token=synthetic',
+            ...(i === 0 && { progress: 23 }) };
+    });
+    f.companion.set('iptv_favourites', JSON.stringify(items));
+    f.map.set('iptv_favourites', f.companion.get('iptv_favourites'));
+    const expected = items.map(({ id, type, name, addedAt, meta }) =>
+        ({ id, type, name, addedAt, meta: type === 'series' ? '' : meta }));
+    const { revision, collections: { history } } = JSON.parse(f.journal).snapshot;
+    const data = () => JSON.parse(f.map.get(f.dataKey));
+    const preserved = () => {
+        assert.equal(history.length, 84);
+        assert.deepEqual(data().collections.history, history);
+        for (const [key, value] of f.companion) assert.equal(f.map.get(key), value, key);
+        assert.equal(JSON.parse(f.map.get('iptv_settings')).credentials, JSON.parse(savedLegacyAccount).credentials);
+    };
+    if (settled) {
+        f.restart();
+        assert.ok(await f.start());
+        // Reconstruct the earlier release's settled record with its real protected proof.
+        const { version, ownerId, sourceId, legacyQuarantine } = data();
+        assert.ok(legacyQuarantine);
+        f.map.set(f.dataKey, JSON.stringify({ version, ownerId, sourceId, legacyQuarantine,
+            revision: revision + (existing ? 1 : 0), legacyUpgradeComplete: true, retainMigratedHistory: true,
+            collections: { history, ...(existing && { favourites: existing }) } }));
+    }
+    f.restart();
+    return { ...f, favourites, expected, data, preserved };
+}
+
+test('a pending legacy repair restores 17 sanitized favorites before Home opens', async t => {
+    const f = await favouriteRepair(t);
+    assert.ok(await f.start(), f.auth.getRestoreError()?.message);
+    f.preserved();
+    assert.equal(f.favourites.getAll().length, 17);
+    assert.deepEqual(f.favourites.getAll(), f.expected);
+    assert.deepEqual(f.data().collections.favourites, f.expected);
+    assert.equal(f.map.has(f.journalKey), false);
+});
+
+test('a settled legacy repair restores favorites once and respects later removals and clears', async t => {
+    const f = await favouriteRepair(t, { settled: true });
+    assert.ok(await f.start(), f.auth.getRestoreError()?.message);
+    f.preserved();
+    assert.equal(f.favourites.getAll().length, 17);
+    assert.deepEqual(f.data().collections.favourites, f.expected);
+    t.mock.method(f.favourites, '_dispatch', () => {});
+    assert.equal(f.favourites.remove(f.expected[0].id), true);
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(f.favourites.getAll(), f.expected.slice(1));
+    f.favourites.clear();
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(f.favourites.getAll(), []);
+    f.preserved();
+});
+
+test('a settled legacy repair merges favorites after scoped entries without duplicates or exceeding 100', async t => {
+    const existing = Array.from({ length: 90 }, (_, i) => ({
+        id: 'series:' + (i === 0 ? 1 : 100 + i), type: 'series', name: 'Scoped ' + i,
+        addedAt: 300 - i, meta: '',
+    }));
+    const f = await favouriteRepair(t, { settled: true, existing });
+    assert.ok(await f.start());
+    const merged = [...existing, ...f.expected.slice(1, 11)];
+    assert.equal(f.favourites.getAll().length, 100);
+    assert.deepEqual(f.favourites.getAll(), merged);
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(f.favourites.getAll(), merged);
+    f.preserved();
+});
+
+test('a settled legacy repair cannot restore favorites with changed bytes, credentials, owner or source', async t => {
+    const f = await favouriteRepair(t, { settled: true });
+    const envelope = JSON.parse(f.map.get('iptv_settings'));
+    for (const [key, value] of [
+        ['iptv_favourites', f.map.get('iptv_favourites') + ' '],
+        ['iptv_settings', JSON.stringify({ ...envelope, credentials: 'different-ciphertext' })],
+        [f.dataKey, JSON.stringify({ ...f.data(), ownerId: 'different_owner_fixture' })],
+        [f.dataKey, JSON.stringify({ ...f.data(), sourceId: 'different_source_fixture' })],
+    ]) {
+        const original = f.map.get(key);
+        f.map.set(key, value);
+        const before = f.map.get(f.dataKey);
+        f.restart();
+        assert.equal(await f.start(), null);
+        assert.deepEqual(f.favourites.getAll(), []);
+        assert.equal(f.map.get(f.dataKey), before);
+        assert.equal(f.map.get(key), value);
+        f.map.set(key, original);
+    }
+});
+
+test('a settled legacy repair retries favorites after quota denial without altering the original record', async t => {
+    const f = await favouriteRepair(t, { settled: true });
+    const original = f.map.get(f.dataKey);
+    const { setItem } = f.storage;
+    let denied = false;
+    f.storage.setItem = (key, value) => {
+        if (key === f.dataKey) {
+            denied = true;
+            throw new DOMException('quota denied', 'QuotaExceededError');
+        }
+        setItem(key, value);
+    };
+    assert.ok(await f.start(), f.auth.getRestoreError()?.message);
+    assert.equal(denied, true);
+    assert.equal(f.map.get(f.dataKey), original);
+    assert.deepEqual(f.favourites.getAll(), []);
+    f.preserved();
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(f.favourites.getAll(), f.expected);
+    f.preserved();
+});
+
 test('Splash resumes the proved 84-watch repair and keeps every watch through new watches, replay and restart', async t => {
     const f = await pendingLegacyRepair(t);
     const { default: history } = await import('../src/services/WatchHistoryService.js');
