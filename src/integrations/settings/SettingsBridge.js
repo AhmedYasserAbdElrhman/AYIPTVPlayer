@@ -7,7 +7,8 @@ import { createPreferencesStorage } from './PreferencesStorage.js';
  * Action handlers own their confirmations and must recheck current before late effects.
  */
 export function createSettingsBridge({
-    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention, notificationDefault = true,
+    session, isCurrent, storage, catalog = createCatalog(), capabilities, apply, actions = {}, retention,
+    notificationDefault = true, readNotificationDefault = () => notificationDefault,
 }) {
     if (!notificationDefault) {
         catalog = createCatalog(catalog.definitions.map(item => item.id === 'notifications.enabled'
@@ -45,6 +46,11 @@ export function createSettingsBridge({
         },
         replaceRecipient: core.replaceAppearance,
     });
+    function refreshNotificationDefault() {
+        if (!current()) return;
+        const value = readNotificationDefault();
+        if (core.setDefault('notifications.enabled', value).ok) notificationDefault = value;
+    }
     const account = retention && Object.freeze({
         shouldOfferAppearance() {
             const snapshot = reader.getSnapshot();
@@ -58,9 +64,10 @@ export function createSettingsBridge({
             });
         },
         resetItems(section, { saved } = reader.getSnapshot(), changedOnly = true) {
-            return catalog.definitions.filter(item => item.reset === 'default' &&
-                (section === 'all' || item.section === section) &&
-                supports(item, item.defaultValue) && (!changedOnly || saved[item.id] !== undefined));
+            return catalog.definitions.map(item => item.id === 'notifications.enabled'
+                ? { ...item, defaultValue: notificationDefault } : item)
+                .filter(item => item.reset === 'default' && (section === 'all' || item.section === section) &&
+                    supports(item, item.defaultValue) && (!changedOnly || saved[item.id] !== undefined));
         },
     });
     async function runAction(id) {
@@ -77,7 +84,7 @@ export function createSettingsBridge({
         return succeeded === true ? { ok: true } : { ok: false, error: 'action-failed' };
     }
     return Object.freeze({
-        initialize: core.initialize, reader, writer, runAction, appearanceLibrary, account,
+        initialize: core.initialize, reader, writer, runAction, appearanceLibrary, account, refreshNotificationDefault,
         activatePending: core.activatePending,
         dispose() {
             appearanceLibrary?.dispose();

@@ -1020,17 +1020,17 @@ class HomePage {
                 confirm: value => {
                     accepted = !this._isDestroyed && !document.hidden && this._accountCurrent() &&
                         (attested ? recover(true) : value === 'attest');
+                    if (accepted && attested && kind === 'notifications' && this._accountCurrent() && !this._isDestroyed) {
+                        this._onLegacyFollowsRestored?.();
+                    }
                     return accepted ? { ok: true } : { ok: false, message: text('restorePositionsFailed') };
                 },
                 onDispose: () => { if (this._progressPicker === picker) this._progressPicker = null; },
                 onClose: () => {
                     if (!this._canOfferLegacyRecovery()) return;
                     if (accepted && !attested) return this._openLegacyRecovery(kind, recover, next, true);
-                    if (accepted) {
-                        if (kind === 'notifications') this._onLegacyFollowsRestored?.();
-                        else this.refreshRecentItems();
-                        if (kind === 'favourites') this._loadCounts();
-                    }
+                    if (accepted && kind !== 'notifications') this.refreshRecentItems();
+                    if (accepted && kind === 'favourites') this._loadCounts();
                     next();
                 },
             });

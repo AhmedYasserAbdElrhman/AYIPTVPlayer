@@ -477,9 +477,7 @@ export default class SettingsPage {
             this.busy = true;
             const effective = snapshot.effective[item.id];
             const enabled = item.id === 'notifications.enabled' ? this.guideControls.enabled(effective) : effective;
-            const restored = item.id === 'notifications.enabled' && effective === true && !enabled &&
-                snapshot.saved[item.id] === undefined ? this.guideControls.enableNewlyRestoredChecks() : null;
-            const result = restored ?? await this._commit(this._request(item, !enabled, snapshot));
+            const result = await this._commit(this._request(item, !enabled, snapshot));
             if (!this.root) return;
             this.busy = false;
             this.refresh();

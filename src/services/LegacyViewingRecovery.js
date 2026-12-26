@@ -13,5 +13,11 @@ export function takeLegacyViewingRecovery(kind) {
             scope.playlists?.selected()?.kind !== 'playlist' && unchanged() && !privacy.hideRecent &&
             (kind !== 'progress' || privacy.progress);
     };
-    return allowed() ? scope.migration.takeCompanionRecovery(session, kind, allowed) : null;
+    const recover = allowed() ? scope.migration.takeCompanionRecovery(session, kind, allowed) : null;
+    if (!recover || kind !== 'notifications') return recover;
+    return attested => {
+        if (!recover(attested)) return false;
+        scope.bridge?.refreshNotificationDefault();
+        return true;
+    };
 }

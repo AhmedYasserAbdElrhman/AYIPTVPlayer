@@ -54,6 +54,7 @@ export function validSession(session) {
  * @property {(request:Target & {id:string}) => Promise<WriteResult>} resetPreference
  * @property {(request:Target & {section:string}) => Promise<WriteResult>} resetSection
  * @property {(request:Target) => Promise<WriteResult>} resetPreferences
+ * @property {(id:string, value:boolean|number|string) => Outcome} setDefault Refresh a verified immediate default without saving a preference.
  * @property {() => Outcome} retryEffects Retry immediate effects without writing.
  * @property {(id?: string) => Outcome} activatePending Apply one deferred definition by ID, or account-owned values at the next media load.
  * @property {(listener:(event:Committed) => void) => () => void} subscribe Returns a disposer.

@@ -1,4 +1,5 @@
 import { validSession } from './ports.js';
+import { acceptsPreferenceValue } from '../domain/definitions.js';
 import { migrateLegacy } from '../domain/migrations.js';
 import { resolveOverrides, resolvePreference } from '../domain/resolvePreference.js';
 
@@ -6,13 +7,13 @@ function failed(error) {
     return Object.freeze({ ok: false, error });
 }
 
-function availableSections(definitions, supports) {
+function availableSections(definitions, supports, defaults) {
     const sections = new Map();
     for (const d of definitions) {
         const allowed = d.allowed.filter(value => supports(d, value));
         if ((allowed.length < 2 && d.format !== 'categories') || !allowed.length || d.reset === 'preserve') continue;
         if (!sections.has(d.section)) sections.set(d.section, []);
-        sections.get(d.section).push(Object.freeze({ ...d, allowed: Object.freeze(allowed) }));
+        sections.get(d.section).push(Object.freeze({ ...d, defaultValue: defaults[d.id], allowed: Object.freeze(allowed) }));
     }
     return Object.freeze([...sections].map(([id, items]) => Object.freeze({
         id, items: Object.freeze(items.sort((a, b) => a.order - b.order)),
@@ -29,7 +30,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     const identity = Object.freeze({ ownerId, styleId, generation });
     const { definitions } = catalog;
     const empty = Object.freeze({});
-    const defaults = Object.freeze(Object.fromEntries(definitions.map(d => [d.id, d.defaultValue])));
+    let defaults = Object.freeze(Object.fromEntries(definitions.map(d => [d.id, d.defaultValue])));
     const records = {};
     const errors = {};
     const listeners = new Set();
@@ -101,7 +102,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     function resolve() {
         const saved = savedValues();
         const values = Object.fromEntries(definitions.map(d => [
-            d.id, resolvePreference(d, saved[d.id], d.defaultValue, supported),
+            d.id, resolvePreference(d, saved[d.id], defaults[d.id], supported),
         ]));
         // Filtering can invalidate a related pair even when its saved choices were valid.
         return { ...defaults, ...catalog.clean('appearance', values), ...catalog.clean('account', values) };
@@ -139,7 +140,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
 
     function listSections() {
         if (!ready || !current()) return Object.freeze([]);
-        return availableSections(definitions.filter(d => !errors[d.owner]), supported);
+        return availableSections(definitions.filter(d => !errors[d.owner]), supported, defaults);
     }
 
     function getSnapshot(overrides = empty) {
@@ -210,6 +211,23 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
         effective = confirmed;
         effectStatus = applyValues(confirmed) ? 'failed' : 'rollback-failed';
         return failed('effect-failed');
+    }
+
+    /** Refresh a verified device default without committing an account preference. */
+    function setDefault(id, value) {
+        if (!current()) return failed('stale-session');
+        if (!ready) return failed('not-ready');
+        const definition = definitions.find(candidate => candidate.id === id);
+        if (!definition || definition.reset !== 'default' || definition.effectiveAt !== 'now' ||
+            !acceptsPreferenceValue(definition, value)) return failed('invalid-values');
+        if (errors[definition.owner]) return failed(errors[definition.owner]);
+        if (!supported(definition, value) && definition.allowed.some(candidate => supported(definition, candidate))) {
+            return failed('unavailable');
+        }
+        if (defaults[id] === value) return Object.freeze({ ok: true });
+        if (temporary !== empty) return failed('busy');
+        defaults = Object.freeze({ ...defaults, [id]: value });
+        return applyConfirmed(undefined, [id]);
     }
 
     function check({ scope, expectedRevision }) {
@@ -320,14 +338,14 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
             if (!catalog.valid(scope, next)) return failed('invalid-values');
             for (const d of definitions) {
                 if (d.owner !== scope || next[d.id] === before.values[d.id]) continue;
-                if (operation === 'replace' && !supported(d, next[d.id] ?? d.defaultValue)) return failed('unavailable');
+                if (operation === 'replace' && !supported(d, next[d.id] ?? defaults[d.id])) return failed('unavailable');
                 changed.push(d.id);
             }
         } else if (operation === 'commit') {
             const invalid = validate(request);
             if (invalid) return invalid;
             for (const d of definitions) {
-                if (values[d.id] === undefined || values[d.id] === (next[d.id] ?? d.defaultValue)) continue;
+                if (values[d.id] === undefined || values[d.id] === (next[d.id] ?? defaults[d.id])) continue;
                 next[d.id] = values[d.id];
                 changed.push(d.id);
             }
@@ -336,7 +354,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
                 (operation === 'reset' || (operation === 'field' ? d.id === request.id : d.section === section)));
             if (!targets.length) return failed('invalid-section');
             for (const d of targets) {
-                if (next[d.id] === undefined || !supported(d, d.defaultValue)) continue;
+                if (next[d.id] === undefined || !supported(d, defaults[d.id])) continue;
                 delete next[d.id];
                 changed.push(d.id);
             }
@@ -388,7 +406,7 @@ export function createPreferences({ catalog, session, isCurrent, repository, sup
     }
 
     return Object.freeze({
-        initialize, getSnapshot, listSections, preview, cancelPreview, subscribe, dispose,
+        initialize, getSnapshot, listSections, preview, cancelPreview, subscribe, dispose, setDefault,
         retryEffects: () => retryEffects(),
         activatePending: id => retryEffects(definition =>
             id === undefined ? definition.owner === 'account' : definition.id === id),

@@ -258,10 +258,6 @@ export class App {
             },
             catchup: () => this._catchupContract(),
             checkNow: () => this._episodes.checkNow(),
-            onEpisodeChecksEnabled: () => {
-                this._episodes.hide();
-                this._episodes.opportunity();
-            },
             playArchive: (entry, channel, current, signal) => this._prepareCatchup(entry, channel, current, signal),
         };
     }

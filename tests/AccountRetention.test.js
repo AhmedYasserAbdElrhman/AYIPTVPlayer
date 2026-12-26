@@ -1896,17 +1896,49 @@ test('an approved legacy episode Off switch applies in the same session and pers
     await confirmCompanion('notifications');
     assert.equal(notifications.getSubscriptions().length, 3);
     assert.equal(notifications.isEnabled(), false);
-    const { default: GuideControls } = await import('../src/pages/settings/GuideControls.js');
-    const enable = t.mock.fn();
-    const controls = new GuideControls({}, { onEpisodeChecksEnabled: enable });
-    assert.equal(controls.enabled(true), false);
-    assert.deepEqual(controls.enableNewlyRestoredChecks(), { ok: true });
-    assert.equal(enable.mock.callCount(), 1);
-    assert.equal(controls.enabled(true), true);
-    // Restore Off through the explicit account setting and check it across restart.
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: SettingsPage } = await import('../src/pages/settings/SettingsPage.js');
+    const { default: nav } = await import('../src/utils/WebOSBackHandler.js');
     const { reader, writer } = f.scope().bridge;
-    const expectedRevision = reader.getSnapshot().revisions.account;
-    assert.equal((await writer.commit({ scope: 'account', expectedRevision, values: { 'notifications.enabled': false } })).ok, true);
+    const page = new SettingsPage({ ...f.scope().bridge, guideContext: {} });
+    const { app } = fixture(t, { beforeCleanup: () => page.destroy() });
+    nav.pushPageState('settings');
+    await page.mount(app);
+    page.sectionButtons.find(button => button.textContent === 'Episode checks').click();
+    const toggle = page.rowButtons.find(button =>
+        button.children[0].children[0].textContent === 'Check for new episodes');
+    assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+    toggle.click();
+    await new Promise(resolve => setImmediate(resolve));
+    const { saved, effective, revisions } = reader.getSnapshot();
+    assert.equal(saved['notifications.enabled'], true);
+    assert.equal(effective['notifications.enabled'], true);
+    assert.equal(notifications.isEnabled(), true);
+    assert.equal(JSON.parse(f.map.get(f.dataKey)).collections.notifications.enabled, false);
+    const defaults = f.scope().bridge.account.resetItems('notifications');
+    assert.equal(defaults.find(item => item.id === 'notifications.enabled').defaultValue, false);
+    const reset = await writer.resetPreference({
+        scope: 'account', expectedRevision: revisions.account, id: 'notifications.enabled',
+    });
+    assert.equal(reset.ok, true);
+    assert.equal(reader.getSnapshot().effective['notifications.enabled'], false);
+    assert.equal(notifications.isEnabled(), false);
+    const enable = await writer.commit({ scope: 'account', expectedRevision: reset.revision,
+        values: { 'notifications.enabled': true },
+    });
+    assert.equal(enable.ok, true);
+    f.restart().settingsOptions.capabilities['notifications.enabled'] = true;
+    assert.ok(await f.start());
+    assert.equal(notifications.isEnabled(), true);
+    const bridge = f.scope().bridge;
+    assert.equal(bridge.reader.getSnapshot().saved['notifications.enabled'], true);
+    const resetRow = bridge.account.resetItems('notifications').find(item => item.id === 'notifications.enabled');
+    assert.equal(resetRow.defaultValue, false);
+    assert.equal((await bridge.writer.resetPreference({
+        scope: 'account', expectedRevision: bridge.reader.getSnapshot().revisions.account,
+        id: 'notifications.enabled',
+    })).ok, true);
+    assert.equal(notifications.isEnabled(), false);
     f.restart();
     assert.ok(await f.start());
     assert.equal(notifications.isEnabled(), false);
@@ -2461,4 +2493,39 @@ test('clearing an absent position during an offer supersedes it just like comple
     assert.equal(cleared.revision, before.revision + 1);
     assert.equal(offer(true), false);
     assert.equal(JSON.parse(f.map.get(f.dataKey)).legacyProgressRecovered, undefined);
+});
+
+test('committed follow recovery notifies exactly once before a backgrounded picker closes', async t => {
+    const f = await pendingLegacyRepair(t);
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: nav } = await import('../src/utils/WebOSBackHandler.js');
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    f.restart();
+    assert.ok(await f.start());
+    const notify = t.mock.fn();
+    const page = new HomePage({ onLegacyFollowsRestored: notify });
+    const { app, doc, key, pop } = fixture(t, { beforeCleanup: () => page.destroy() });
+    page._container = app;
+    t.mock.method(page, '_applyEpisodeResults', () => {});
+    nav.pushPageState('home');
+    await page.offerProgressRecovery();
+    key('ArrowUp');
+    key('Enter');
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    await settle();
+    pop();
+    await settle();
+    assert.equal(doc.activeElement.textContent, 'Later');
+    assert.equal(notify.mock.callCount(), 0);
+    key('ArrowDown');
+    key('Enter');
+    assert.equal(notify.mock.callCount(), 1);
+    doc.hidden = true;
+    page.onBackground();
+    await settle();
+    pop();
+    await settle();
+    assert.equal(notifications.getSubscriptions().length, 3);
+    assert.equal(notify.mock.callCount(), 1);
 });
