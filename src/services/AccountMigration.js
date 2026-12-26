@@ -46,26 +46,32 @@ function verifyCollection(collection, input, cleaned) {
 
 const compositeId = /^(?:(?:live|movie|series):\d+|episode:\d+:\d+:\d+)$/;
 const sensitiveText = /(?:https?:|[a-z][a-z0-9+.-]*:\/|\/\/|\\|%[a-f0-9]{2}|\b(?:password|passwd|passcode|pwd|credentials?|secret|(?:access[-_ ]?|refresh[-_ ]?)?token|signature|username|authorization|api[-_ ]?key)\s*[:=]|\bbearer\s+\S|(?:\/[^\/\s]+){3})/i;
-const legacyText = value => typeof value === 'string' && !sensitiveText.test(value);
-const safeText = (value, credentials) => legacyText(value) &&
-    ![credentials?.username, credentials?.password].some(secret => secret &&
-        (value.trim() === secret || (secret.length >= 4 && value.includes(secret))))
-    ? value.slice(0, 500) : '';
+export function containsCredentialText(value, credentials) {
+    return [credentials?.username, credentials?.password].some(secret => secret &&
+        (value.trim() === secret || (secret.length >= 4 && value.includes(secret))));
+}
+
+const legacyText = (value, containsCredential) => typeof value === 'string' &&
+    !sensitiveText.test(value) && !containsCredential?.(value);
+const safeText = (value, containsCredential) => legacyText(value, containsCredential) ? value.slice(0, 500) : '';
 const safeNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const number = value => safeNumber(value) ? value : 0;
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const legacyArt = value => value === '' || (typeof value === 'string' &&
     /^https:\/\/image\.tmdb\.org\/t\/p\/(?:original|w[0-9]{2,4})\/[a-z0-9]{16,50}\.(?:jpe?g|png|webp)$/i.test(value));
 const optional = (check, value) => value == null || check(value);
+const safeDisplay = (value, containsCredential) => value == null || legacyText(value, containsCredential);
+const safeArtwork = (value, containsCredential) => value == null ||
+    (legacyArt(value) && !containsCredential?.(value));
 const fields = (value, allowed) => isObject(value) && Object.keys(value).every(key => allowed.includes(key));
 
-function safeLegacyFavourites(value) {
+function safeLegacyFavourites(value, containsCredential) {
     return Array.isArray(value) && value.every(item =>
         fields(item, ['id', 'type', 'name', 'meta', 'thumbnail', 'addedAt']) &&
         ['live', 'movie', 'series'].includes(item.type) &&
         (isMediaId(item.id) || (typeof item.id === 'string' && item.id.startsWith(item.type + ':') && compositeId.test(item.id))) &&
-        optional(legacyText, item.name) && optional(legacyText, item.meta) &&
-        optional(legacyArt, item.thumbnail) && optional(safeNumber, item.addedAt));
+        safeDisplay(item.name, containsCredential) && safeDisplay(item.meta, containsCredential) &&
+        safeArtwork(item.thumbnail, containsCredential) && optional(safeNumber, item.addedAt));
 }
 
 function safeLegacyProgress(value) {
@@ -76,7 +82,7 @@ function safeLegacyProgress(value) {
         optional(safeNumber, item.updatedAt));
 }
 
-function safeLegacyHistory(value) {
+function safeLegacyHistory(value, containsCredential) {
     return Array.isArray(value) && value.every(item =>
         fields(item, ['id', 'contentId', 'contentType', 'url', 'thumbnail', 'name', 'meta', 'reference',
             'seriesId', 'seriesName', 'season', 'episodeIdx', 'episodeNumber', 'lastWatchedAt', 'addedAt']) &&
@@ -85,8 +91,8 @@ function safeLegacyHistory(value) {
         optional(isMediaId, item.seriesId) && optional(isMediaId, item.season) &&
         optional(safeNumber, item.episodeIdx) && optional(safeNumber, item.episodeNumber) &&
         optional(safeNumber, item.lastWatchedAt) && optional(safeNumber, item.addedAt) &&
-        optional(legacyText, item.name) && optional(legacyText, item.meta) && optional(legacyText, item.seriesName) &&
-        (item.url == null || item.url === '') && item.reference == null && optional(legacyArt, item.thumbnail));
+        safeDisplay(item.name, containsCredential) && safeDisplay(item.meta, containsCredential) && safeDisplay(item.seriesName, containsCredential) &&
+        (item.url == null || item.url === '') && item.reference == null && safeArtwork(item.thumbnail, containsCredential));
 }
 
 const SAFE_QUARANTINE = {
@@ -102,36 +108,63 @@ const SAFE_QUARANTINE = {
 /** Legacy bytes stay untouched and outside scoped readers. Unknown layouts fail closed. */
 export const LEGACY_RECOVERY_REQUIRED = 'Legacy account data requires safe recovery';
 
-export function legacyAccountDataStatus(storage, verifiedRetirements) {
+// JSON.parse accepts duplicate keys and exposes only the final value. Inspect keys separately
+// after validating JSON grammar so earlier secret-bearing fields cannot be mistaken for harmless data.
+function parseLegacyJson(raw) {
+    const value = JSON.parse(raw);
+    const tokens = /"(?:[^"\\]|\\[\s\S])*"|[{}\[\]]/g;
+    const member = /\s*:/y;
+    const stack = [];
+    let match;
+    while ((match = tokens.exec(raw))) {
+        const [token] = match;
+        if (token === '{') stack.push(new Set());
+        else if (token === '[') stack.push(null);
+        else if (token === '}' || token === ']') stack.pop();
+        else {
+            const keys = stack[stack.length - 1];
+            member.lastIndex = tokens.lastIndex;
+            if (keys && member.test(raw)) {
+                const key = JSON.parse(token);
+                if (keys.has(key)) throw new Error(LEGACY_RECOVERY_REQUIRED);
+                keys.add(key);
+            }
+        }
+    }
+    return value;
+}
+
+export function legacyAccountDataStatus(storage, { verifiedRetirements, containsCredential } = {}) {
     let quarantined = false;
     for (const [collection, key] of Object.entries(KEYS)) {
         const raw = storage.getItem(key);
         if (raw === null || verifiedRetirements?.get(key) === raw) continue;
         quarantined = true;
         try {
-            if (!SAFE_QUARANTINE[collection]?.(JSON.parse(raw))) return 'unsafe';
+            if (!SAFE_QUARANTINE[collection]?.(parseLegacyJson(raw), containsCredential)) return 'unsafe';
         } catch { return 'unsafe'; }
     }
     return quarantined ? 'quarantined' : 'clear';
 }
 
-export function scopedHistoryEntry(entry, session, connection) {
+export function scopedHistoryEntry(entry, session, connection,
+    containsCredential = value => containsCredentialText(value, connection.credentials)) {
     const reference = capturePlaybackReference(entry, session, connection);
-    return reference ? sanitizeHistoryEntry(entry, reference, connection.credentials) : null;
+    return reference ? sanitizeHistoryEntry(entry, reference, containsCredential) : null;
 }
 
 /** Rehydrate a stored account reference without constructing a playback URL. */
-export function readScopedHistoryEntry(entry, session, credentials) {
+export function readScopedHistoryEntry(entry, session, containsCredential) {
     if (!entry || !matchesPlaybackReference(entry.reference, entry, session)) return null;
-    return sanitizeHistoryEntry(entry, entry.reference, credentials);
+    return sanitizeHistoryEntry(entry, entry.reference, containsCredential);
 }
 
-function sanitizeHistoryEntry(entry, reference, credentials) {
+function sanitizeHistoryEntry(entry, reference, containsCredential) {
     return {
         id: entry.contentType === 'episode' ? 'series:' + reference.seriesId : reference.type + ':' + reference.mediaId,
         contentId: reference.mediaId, contentType: reference.type,
-        name: safeText(entry.name, credentials), meta: safeText(entry.meta, credentials),
-        seriesId: reference.seriesId, seriesName: safeText(entry.seriesName, credentials), season: reference.season,
+        name: safeText(entry.name, containsCredential), meta: safeText(entry.meta, containsCredential),
+        seriesId: reference.seriesId, seriesName: safeText(entry.seriesName, containsCredential), season: reference.season,
         episodeIdx: Number.isSafeInteger(entry.episodeIdx) && entry.episodeIdx >= 0 ? entry.episodeIdx : null,
         ...(reference.type === 'episode' && Number.isSafeInteger(entry.episodeNumber) && entry.episodeNumber > 0 &&
             { episodeNumber: entry.episodeNumber }),
@@ -144,11 +177,11 @@ function sanitizeHistoryEntry(entry, reference, credentials) {
     };
 }
 
-function migrateHistory(input, session, connection) {
+function migrateHistory(input, session, connection, containsCredential) {
     const records = new Map();
     let complete = true;
     for (const item of input) {
-        const entry = item && scopedHistoryEntry(item, session, connection);
+        const entry = item && scopedHistoryEntry(item, session, connection, containsCredential);
         const legacyEpisodeId = entry?.contentType === 'episode'
             ? `episode:${entry.seriesId}:${entry.season}:${entry.contentId}` : null;
         if (!entry || (Object.prototype.hasOwnProperty.call(item, 'id') &&
@@ -180,22 +213,22 @@ function cleanProgress(value) {
             [id, { currentTime, duration, percentage, updatedAt }]));
 }
 
-function cleanFavourites(value, credentials) {
+function cleanFavourites(value, containsCredential) {
     if (!Array.isArray(value)) return [];
     return value.filter(f => f && ['live', 'movie', 'series'].includes(f.type)
         && typeof f.id === 'string' && f.id.startsWith(f.type + ':') && compositeId.test(f.id))
         .map(f => ({
-            id: f.id, type: f.type, name: safeText(f.name, credentials),
-            meta: f.type === 'series' ? '' : safeText(f.meta, credentials), addedAt: number(f.addedAt),
+            id: f.id, type: f.type, name: safeText(f.name, containsCredential),
+            meta: f.type === 'series' ? '' : safeText(f.meta, containsCredential), addedAt: number(f.addedAt),
         }));
 }
 
-function cleanNotifications(value, credentials) {
+function cleanNotifications(value, containsCredential) {
     const subscriptions = Object.create(null);
     for (const s of Object.values(value?.subscriptions ?? {})) {
         if (!s || !isMediaId(s.seriesId)) continue;
         subscriptions[s.seriesId] = {
-            seriesId: String(s.seriesId), seriesName: safeText(s.seriesName, credentials), subscribedAt: number(s.subscribedAt),
+            seriesId: String(s.seriesId), seriesName: safeText(s.seriesName, containsCredential), subscribedAt: number(s.subscribedAt),
             baselineEpisodeIds: Array.isArray(s.baselineEpisodeIds) ? s.baselineEpisodeIds.filter(isMediaId).map(String) : [],
         };
     }
@@ -204,8 +237,8 @@ function cleanNotifications(value, credentials) {
         && isMediaId(result.episodeId) && isMediaId(result.season)
         && Number.isSafeInteger(result.episodeIdx) && result.episodeIdx >= 0
         && isMediaExtension(result.containerExtension)).map(r => ({
-        seriesId: String(r.seriesId), seriesName: safeText(r.seriesName, credentials), episodeId: String(r.episodeId),
-        episodeTitle: safeText(r.episodeTitle, credentials), season: String(r.season),
+        seriesId: String(r.seriesId), seriesName: safeText(r.seriesName, containsCredential), episodeId: String(r.episodeId),
+        episodeTitle: safeText(r.episodeTitle, containsCredential), season: String(r.season),
         episodeNum: number(r.episodeNum), episodeIdx: r.episodeIdx, containerExtension: r.containerExtension,
     })) : [];
     return { enabled: value?.enabled !== false, subscriptions, results,
@@ -263,11 +296,12 @@ export class AccountMigration {
         this._guardQuarantine = guardQuarantine;
     }
 
-    async run({ session, connection, current, legacyVerified, mayRecoverHistory = () => true }) {
+    async run({ session, connection, current, legacyVerified, mayRecoverHistory = () => true,
+        containsCredential = value => containsCredentialText(value, connection.credentials) }) {
         const storage = this._storage;
         const journalKey = accountUpgradeKey(session.ownerId);
         const dataKey = accountDataKey(session.ownerId);
-        const context = { session, connection, legacyVerified, mayRecoverHistory, journalKey, dataKey,
+        const context = { session, connection, legacyVerified, mayRecoverHistory, containsCredential, journalKey, dataKey,
             assertCurrent: () => { if (!current()) throw new Error(); } };
         try {
             context.assertCurrent();
@@ -277,7 +311,7 @@ export class AccountMigration {
             if (pending !== null) {
                 quarantined = await this._install(context, pending);
             } else if (legacyVerified && existing.revision === 0) {
-                const journal = await this._stage(session, connection, mayRecoverHistory);
+                const journal = await this._stage(context);
                 const raw = await this._saveJournal(context, null, null, journal);
                 quarantined = await this._install(context, raw);
             } else if (legacyVerified && this._eligibleHistoryBase(existing)) {
@@ -328,40 +362,42 @@ export class AccountMigration {
     }
 
     _eligibleHistoryBase(data) {
-        // Prior builds staged revision 1 without provenance. An explicit empty history
-        // can be a deletion, whereas an empty collection set was written by migration.
-        return data.legacyUpgradeComplete !== true && (data.revision === data.legacyUpgradeRevision ||
-            (data.revision === 1 && (Object.keys(data.collections).length === 0 || data.collections.history?.length > 0)));
+        // The prior migrator emitted both empty variants. Scoped removal of existing
+        // history advances an installed history revision, so it cannot produce this shape.
+        const names = Object.keys(data.collections);
+        const firstLegacyRevision = data.revision === 1 && (names.length === 0 ||
+            (Array.isArray(data.collections.history) && (data.collections.history.length > 0 || names.length === 1)));
+        return data.legacyUpgradeComplete !== true &&
+            (data.revision === data.legacyUpgradeRevision || firstLegacyRevision);
     }
 
-    _validateSnapshot(snapshot, { session, connection }) {
+    _validateSnapshot(snapshot, { session, containsCredential }) {
         if (!fields(snapshot, ['version', 'ownerId', 'sourceId', 'revision', 'legacyUpgradeRevision', 'collections'])) {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         const history = snapshot.collections.history;
         if (history !== undefined && (!Array.isArray(history) || !history.every(entry => entry &&
-            JSON.stringify(readScopedHistoryEntry(entry, session, connection.credentials)) === JSON.stringify(entry)))) {
+            JSON.stringify(readScopedHistoryEntry(entry, session, containsCredential)) === JSON.stringify(entry)))) {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         for (const [name, value] of Object.entries(snapshot.collections)) {
             if (name === 'history') continue;
-            const clean = Object.prototype.hasOwnProperty.call(CLEANERS, name) && CLEANERS[name](value, connection.credentials);
+            const clean = Object.prototype.hasOwnProperty.call(CLEANERS, name) && CLEANERS[name](value, containsCredential);
             if (!clean || JSON.stringify(clean) !== JSON.stringify(value)) throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
     }
 
-    _proveHistory(legacy, { session, connection, legacyVerified, mayRecoverHistory }) {
+    _proveHistory(legacy, { session, connection, legacyVerified, mayRecoverHistory, containsCredential }) {
         if (legacy === null || !legacyVerified) return null;
         let input;
-        try { input = JSON.parse(legacy); } catch { return null; }
+        try { input = parseLegacyJson(legacy); } catch { return null; }
         if (!Array.isArray(input)) return null;
-        const converted = migrateHistory(input, session, connection);
+        const converted = migrateHistory(input, session, connection, containsCredential);
         return converted.complete && mayRecoverHistory() ? converted.entries : null;
     }
 
-    _mergeHistory(data, additional, revision) {
+    _mergeHistory(data, additional, revision, history = data.collections.history ?? []) {
         if (!Number.isSafeInteger(revision)) throw new Error();
-        const history = data.collections.history ?? [];
         const ids = new Set(history.map(entry => entry.id));
         return { ...data, revision, legacyUpgradeRevision: revision, collections: {
             ...data.collections, history: [...history, ...additional.filter(entry => !ids.has(entry.id))],
@@ -384,9 +420,9 @@ export class AccountMigration {
     }
 
     async _install(context, journalRaw, allowRestage = true) {
-        const { session, legacyVerified, mayRecoverHistory, journalKey, dataKey, assertCurrent } = context;
+        const { session, legacyVerified, mayRecoverHistory, containsCredential, journalKey, dataKey, assertCurrent } = context;
         const storage = this._storage;
-        const { journalDigest, ...journal } = JSON.parse(journalRaw);
+        const { journalDigest, ...journal } = parseLegacyJson(journalRaw);
         const { snapshot, retire, quarantined, baseDigest } = journal;
         const revision = snapshot?.revision;
         if (!fields(journal, ['snapshot', 'retire', 'quarantined', 'baseDigest']) ||
@@ -415,20 +451,32 @@ export class AccountMigration {
 
         const legacy = storage.getItem(KEYS.history);
         const legacyDigest = legacy === null ? null : await this._digest(legacy);
-        if (allowRestage && legacyDigest !== null && legacyDigest !== retire.history) {
-            const additional = this._proveHistory(legacy, context);
+        const installed = installing && before !== null ? parseLegacyJson(before) : null;
+        const installedHistory = (installing ? installed?.collections : snapshot.collections)?.history ?? [];
+        const stagedOnlyHistory = installing && (snapshot.collections.history?.length ?? 0) > installedHistory.length;
+        const historyChanged = legacy === null
+            ? installing && (stagedOnlyHistory || retire.history !== undefined)
+            : legacyDigest !== retire.history;
+        if (allowRestage && historyChanged) {
+            const additional = legacy === null && legacyVerified && mayRecoverHistory()
+                ? [] : this._proveHistory(legacy, context);
             if (additional) {
+                // A changed legacy snapshot supersedes history that never reached scoped storage.
+                if (installed) this._validateSnapshot(installed, context);
                 const replacement = {
                     ...journal,
-                    snapshot: this._mergeHistory(snapshot, additional, installing ? revision : revision + 1),
-                    retire: { ...retire, history: legacyDigest },
+                    snapshot: this._mergeHistory(snapshot, additional, installing ? revision : revision + 1, installedHistory),
+                    retire: { ...retire },
                     quarantined: quarantined.filter(key => key !== KEYS.history),
                 };
+                if (legacyDigest === null) delete replacement.retire.history;
+                else replacement.retire.history = legacyDigest;
                 if (!installing) replacement.baseDigest = await this._digest(before);
                 checkJournal();
                 const updated = await this._saveJournal(context, journalRaw, before, replacement, legacy);
                 return this._install(context, updated, false);
             }
+            if (stagedOnlyHistory && this._guardQuarantine) throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
 
         const verifiedRetirements = new Map();
@@ -437,12 +485,14 @@ export class AccountMigration {
             const value = storage.getItem(key);
             if (value === null) continue;
             if (digest === await this._digest(value) && storage.getItem(key) === value) {
+                parseLegacyJson(value);
                 verifiedRetirements.set(key, value);
             } else if (!quarantined.includes(key)) quarantined.push(key);
         }
         checkJournal();
-        if (storage.getItem(dataKey) !== before) throw new Error();
-        if (this._guardQuarantine && legacyAccountDataStatus(storage, verifiedRetirements) === 'unsafe') {
+        if (storage.getItem(dataKey) !== before || storage.getItem(KEYS.history) !== legacy ||
+            (!allowRestage && historyChanged && installing && this._guardQuarantine)) throw new Error();
+        if (this._guardQuarantine && legacyAccountDataStatus(storage, { verifiedRetirements, containsCredential }) === 'unsafe') {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         if (installing) storage.setItem(dataKey, serialized);
@@ -464,7 +514,7 @@ export class AccountMigration {
         return quarantined;
     }
 
-    async _stage(session, connection, mayRecoverHistory) {
+    async _stage({ session, connection, mayRecoverHistory, containsCredential }) {
         const retire = {};
         const quarantined = [];
         const snapshot = { version: 1, ownerId: session.ownerId, sourceId: session.sourceId, revision: 1,
@@ -476,13 +526,13 @@ export class AccountMigration {
             let complete;
             const importHistory = collection === 'history' && mayRecoverHistory();
             try {
-                value = JSON.parse(raw);
+                value = parseLegacyJson(raw);
                 if (importHistory && Array.isArray(value)) {
-                    const converted = migrateHistory(value, session, connection);
+                    const converted = migrateHistory(value, session, connection, containsCredential);
                     complete = converted.complete;
                     snapshot.collections.history = converted.entries;
                 } else if (this._proveLegacyKey({ session, key, raw }) === true) {
-                    const cleaned = CLEANERS[collection]?.(value, connection.credentials) ?? value;
+                    const cleaned = CLEANERS[collection]?.(value, containsCredential) ?? value;
                     complete = verifyCollection(collection, value, cleaned);
                     if (complete && collection !== 'recovery') snapshot.collections[collection] = cleaned;
                 }

@@ -10,16 +10,16 @@ import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
 import {
-    clearLegacyAccountData, legacyAccountDataStatus, initialEpisodeChecks, LEGACY_RECOVERY_REQUIRED,
+    clearLegacyAccountData, containsCredentialText, legacyAccountDataStatus, initialEpisodeChecks, LEGACY_RECOVERY_REQUIRED,
 } from '../services/AccountMigration.js';
 import { createPreferencesStorage } from '../integrations/settings/PreferencesStorage.js';
 import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
-function requireSafeLegacyData(scope) {
+function requireSafeLegacyData(scope, containsCredential = value => containsCredentialText(value, Settings.credentials)) {
     if (!scope?.retention) return;
     let status;
-    try { status = legacyAccountDataStatus(scope.storage); }
+    try { status = legacyAccountDataStatus(scope.storage, { containsCredential }); }
     catch { throw new Error('Account migration could not be completed'); }
     if (status === 'unsafe') throw new Error(LEGACY_RECOVERY_REQUIRED);
 }
@@ -121,6 +121,10 @@ class XtreamAuth {
             && (!legacyContext || legacyContext.current())
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
+        const previousCredentials = Settings.credentials;
+        const containsCredential = value => containsCredentialText(value, connection.credentials) ||
+            containsCredentialText(value, previousCredentials) ||
+            legacyContext?.checkCredentials(saved => containsCredentialText(value, saved));
         const preferences = scope?.retention && createPreferencesStorage(scope.storage, scope.settingsOptions.catalog);
         const mayRecoverHistory = (guard = mayPublish) => {
             if (!preferences) return true;
@@ -133,7 +137,7 @@ class XtreamAuth {
         };
         const maySave = () => {
             if (!mayPublish()) return false;
-            requireSafeLegacyData(scope);
+            requireSafeLegacyData(scope, containsCredential);
             requireHistoryPermission();
             return true;
         };
@@ -180,10 +184,11 @@ class XtreamAuth {
             bindLegacy = legacyVerified && !!scope.retention;
             if (legacyVerified) legacy = scope.legacyPreferences?.(binding, legacyContext ? legacyContext.ui : Settings.ui);
             migration = await scope.migration.run({
-                session: binding, connection: loadedConnection ?? connection, current: mayPublish, legacyVerified, mayRecoverHistory,
+                session: binding, connection: loadedConnection ?? connection, current: mayPublish,
+                legacyVerified, mayRecoverHistory, containsCredential,
             });
             requireEligible();
-            requireSafeLegacyData(scope);
+            requireSafeLegacyData(scope, containsCredential);
             durable = () => {
                 const latest = SettingsStorage.readProtectedState();
                 return !!latest && JSON.stringify(latest) === JSON.stringify(expectedState);
@@ -198,6 +203,7 @@ class XtreamAuth {
                 && candidate.generation === binding.generation && (bindLegacy ? mayPublish() : scope.isCurrent(binding)),
         });
         const publish = confirmedState => {
+            requireSafeLegacyData(scope, containsCredential);
             if (scope && confirmedState) expectedState = confirmedState;
             if (migration?.upgradeRecord && scope.retention) {
                 const verified = () => current() && durable() && !this.hasPendingLegacyLogout() &&
@@ -234,7 +240,7 @@ class XtreamAuth {
                 };
                 requireHistoryPermission();
                 if (restoring || loadedConnection) {
-                    requireSafeLegacyData(scope);
+                    requireSafeLegacyData(scope, containsCredential);
                     let confirmed;
                     try { confirmed = Settings.bindVerifiedSession(binding, loadedConnection); }
                     catch { throw new Error('Cannot save verified connection'); }

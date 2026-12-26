@@ -1175,3 +1175,138 @@ test('privacy changing during credential binding still blocks history publicatio
     assert.equal(await f.start(), null);
     assert.deepEqual(history.getRecent(), []);
 });
+
+test('a staged-only history entry never returns after the legacy reader clears or removes its original', async t => {
+    for (const legacy of ['[]', null]) {
+        await t.test(legacy === null ? 'removed key' : 'empty array', async sub => {
+            const f = await application(sub);
+            const { default: history } = await import('../src/services/WatchHistoryService.js');
+            const { setItem } = f.storage;
+            f.map.set('iptv_settings', savedLegacyAccount);
+            f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+            f.storage.setItem = (key, value) => {
+                if (key.startsWith('iptv_account_data.')) throw new Error('snapshot denied');
+                setItem(key, value);
+            };
+            assert.equal(await f.start(), null);
+            assert.equal(Array.from(f.map.keys()).some(key => key.startsWith('iptv_account_data.')), false);
+            assert.equal(Array.from(f.map.keys()).some(key => key.startsWith('iptv_account_upgrade.')), true);
+            if (legacy === null) f.map.delete('iptv_watch_history');
+            else f.map.set('iptv_watch_history', legacy);
+            f.storage.setItem = setItem;
+            f.restart();
+            assert.ok(await f.start());
+            assert.deepEqual(history.getRecent(), []);
+            assert.equal(f.map.has('iptv_watch_history'), false);
+        });
+    }
+});
+
+test('clearing legacy history during a staged repair preserves only previously installed scoped history', async t => {
+    for (const legacy of ['[]', null]) {
+        await t.test(legacy === null ? 'removed key' : 'empty array', async sub => {
+            const f = await application(sub);
+            const { default: history } = await import('../src/services/WatchHistoryService.js');
+            const { setItem } = f.storage;
+            f.map.set('iptv_settings', savedLegacyAccount);
+            f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+            f.storage.setItem = (key, value) => {
+                if (key === 'iptv_settings') throw new Error('binding denied');
+                setItem(key, value);
+            };
+            assert.equal(await f.start(), null);
+            f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(8)]));
+            f.storage.setItem = (key, value) => {
+                if (key.startsWith('iptv_account_data.')) throw new Error('repair write denied');
+                setItem(key, value);
+            };
+            await assert.rejects(f.login('provider-a.invalid'), /migration could not be completed/);
+            if (legacy === null) f.map.delete('iptv_watch_history');
+            else f.map.set('iptv_watch_history', legacy);
+            f.storage.setItem = setItem;
+            f.restart();
+            assert.ok(await f.start());
+            assert.deepEqual(history.getRecent().map(entry => entry.id), ['movie:7']);
+        });
+    }
+});
+
+test('legacy quarantine blocks credential text and duplicate fields during scoped teardown', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const saved = f.map.get('iptv_settings');
+    for (const favorites of [
+        JSON.stringify([{ id: 'live:7', type: 'live', name: 'test-secret' }]),
+        '[{"id":"live:7","type":"live","thumbnail":"https://provider-b.invalid/signed?token=synthetic","thumbnai\\u006c":""}]',
+    ]) {
+        f.map.set('iptv_favourites', favorites);
+        assert.equal(f.auth.logout({ clearCredentials: true }), false);
+        assert.equal(f.auth.eraseLocal().ok, false);
+        assert.equal(f.auth.isAuthenticated(), true);
+        assert.equal(f.map.get('iptv_settings'), saved);
+        assert.equal(f.map.get('iptv_favourites'), favorites);
+    }
+});
+
+test('legacy quarantine checks the prior password during an unbound credential rotation', async t => {
+    const f = await application(t);
+    const { setItem } = f.storage;
+    const favorites = JSON.stringify([{ id: 'live:7', type: 'live', meta: 'test-secret' }]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    f.storage.setItem = setItem;
+    f.map.set('iptv_favourites', favorites);
+    await assert.rejects(f.auth.login('provider-a.invalid', '80', 'test-account', 'rotated-synthetic'), /requires safe recovery/);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.get('iptv_favourites'), favorites);
+});
+
+test('verified-looking history with a shadowed playback URL stays untouched', async t => {
+    const f = await application(t);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    const shadowed = JSON.stringify([legacyMovie(7)]).replace('"url":',
+        '"url":"https://provider-b.invalid/signed?token=synthetic","url":');
+    f.map.set('iptv_watch_history', shadowed);
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError().message, /requires safe recovery/);
+    assert.equal(f.map.get('iptv_watch_history'), shadowed);
+    assert.equal(Array.from(f.map.keys()).some(key => key.startsWith('iptv_account_data.')), false);
+});
+
+test('an old empty-array upgrade can recover a first watch without reopening a scoped deletion', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { setItem } = f.storage;
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', '[]');
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+    const { legacyUpgradeRevision, ...prior } = JSON.parse(f.map.get(key));
+    assert.deepEqual(prior.collections, { history: [] });
+    f.map.set(key, JSON.stringify(prior));
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.ok(await f.start());
+    assert.ok(history.getById('movie:7'));
+});
+
+test('quarantine credential checks leave unrelated numeric media IDs and timestamps usable', async t => {
+    const f = await application(t);
+    const favorites = JSON.stringify([{ id: 7, type: 'live', name: 'Sample channel', addedAt: 123456 }]);
+    const progress = JSON.stringify({ 'movie:7': { currentTime: 7, duration: 100, percentage: 7, updatedAt: 123456 } });
+    f.map.set('iptv_favourites', favorites);
+    f.map.set('iptv_playback_progress', progress);
+    await f.auth.login('provider-a.invalid', '80', '7', '123456');
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    assert.equal(f.map.get('iptv_favourites'), favorites);
+    assert.equal(f.map.get('iptv_playback_progress'), progress);
+});
