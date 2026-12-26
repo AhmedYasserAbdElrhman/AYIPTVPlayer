@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 
-async function fixture(options = {}) {
+async function fixture({ beforeUnprotect, ...options } = {}) {
     const { createSourceRegistry } = await import('../src/sources/SourceRegistry.js');
     const { createXtreamSource } = await import('../src/sources/XtreamSource.js');
     const data = new Map();
@@ -28,7 +28,11 @@ async function fixture(options = {}) {
                 protection.set(ref, value);
                 return ref;
             },
-            unprotect: async value => protection.get(value), fetch: (...args) => fetch(...args),
+            unprotect: async value => {
+                await beforeUnprotect?.();
+                return protection.get(value);
+            },
+            fetch: (...args) => fetch(...args),
             changed: detail => switched.push(detail), ...options,
         });
         return { ...registry.management, ...registry };
@@ -684,4 +688,137 @@ test('pending write guidance is available in English and Arabic without source d
         assert.match(message, language === 'en' ? /check Sources or Privacy/ : /المصادر أو الخصوصية/);
         assert.doesNotMatch(message, /https:|secret|fixture/);
     }
+});
+
+async function appPlaylistVisibility(t) {
+    const { register } = await import('node:module');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: SplashPage } = await import('../src/pages/splash/SplashPage.js');
+    const { fixture: simulatedDom } = await import('./helpers/SettingsDom.js');
+    let app;
+    let session = {};
+    const previousConnectionChanged = auth.onConnectionChanged;
+    const dom = simulatedDom(t, { beforeCleanup() {
+        app?._destroyCurrent();
+        configureAccountScope(null);
+        auth.onConnectionChanged = previousConnectionChanged;
+    } });
+    let pauseOpening;
+    const sources = await fixture({
+        changed: change => app?._onPlaylistChanged(change),
+        beforeUnprotect: () => pauseOpening?.(),
+    });
+    function delayHydration() {
+        let begin;
+        let resume;
+        const started = new Promise(resolve => { begin = resolve; });
+        const released = new Promise(resolve => { resume = resolve; });
+        pauseOpening = () => {
+            pauseOpening = null;
+            begin();
+            return released;
+        };
+        return { started, resume };
+    }
+    const { registry, binding, storage, data } = sources;
+    const { id } = await imported(registry);
+    registry.select(id);
+    const scope = {
+        capture: () => session && binding,
+        isCurrent: candidate => !!session && candidate === binding,
+        dispose() {},
+        storage, bridge: { reader: {
+            getSnapshot: () => ({ ready: true, saved: {}, effective: {} }),
+            subscribe: () => () => {},
+        } }, playlists: registry,
+    };
+    t.mock.method(auth, 'isAuthenticated', () => !!session);
+    t.mock.method(auth, 'getSession', () => session);
+    t.mock.method(SplashPage.prototype, 'mount', async () => {});
+    t.mock.method(SplashPage.prototype, 'run', async () => session);
+    t.mock.method(SplashPage.prototype, 'dismiss', async () => {});
+
+    async function start(source, initialPage) {
+        scope.playlists = source;
+        app = new App(scope);
+        const home = t.mock.method(app, '_showHome', async () => {
+            app._currentPage = { constructor: { PAGE_ID: 'home' }, destroy() {} };
+        });
+        const decoder = t.mock.method(app, '_showLiveTV', async () => {});
+        t.mock.method(app, '_showStart', async () => { app._currentPage = initialPage; });
+        t.mock.method(app, '_applyAppearance', () => {});
+        t.mock.method(app, '_applyLocale', () => {});
+        t.mock.method(app, '_startEpisodeChecks', () => {});
+        await app.init();
+        return { app, home, decoder };
+    }
+
+    const live = { constructor: { PAGE_ID: 'livetv' }, onBackground() {}, destroy: t.mock.fn(),
+        getPlaylistRecovery: () => ({ id: 'a', sourceId: id, fullscreen: true }) };
+    const first = await start(registry, live);
+    const [visibility] = dom.listeners.get('visibilitychange');
+    const visible = hidden => {
+        dom.doc.hidden = hidden;
+        return visibility();
+    };
+    const key = 'iptv_playlist_sources.' + binding.ownerId;
+    return { ...first, live, registry, visible, delayHydration, observe: observeWrite(storage),
+        storedResume: () => JSON.parse(data.get(key)).recovery,
+        restart: () => start(sources.reopen(), null),
+        retire: () => { session = null; sources.setActive(null); auth.onConnectionChanged(); } };
+}
+
+test('foreground resolves the pending hide write before clearing the marker for document recreation', async t => {
+    const { observe, visible, storedResume, restart } = await appPlaylistVisibility(t);
+    observe.arm(2);
+    await visible(true);
+    assert.equal(storedResume().id, 'a');
+    await visible(false);
+    assert.equal(storedResume(), null);
+    const { decoder } = await restart();
+    assert.equal(decoder.mock.callCount(), 0);
+});
+
+test('foreground mounts authenticated Home when playlist read denial persists', async t => {
+    const { observe, visible, registry, app, live, home, storedResume } = await appPlaylistVisibility(t);
+    observe.arm(Infinity);
+    await visible(true);
+    assert.equal(live.destroy.mock.callCount(), 1);
+    assert.equal(app._currentPage, null);
+    await visible(false);
+    assert.equal(home.mock.callCount(), 1);
+    assert.equal(app._currentPage.constructor.PAGE_ID, 'home');
+    assert.equal(registry.selected().kind, 'xtream');
+
+    observe.recover();
+    // The source can recover through Settings without another visibility event.
+    assert.ok(await registry.recoverPending());
+    assert.equal(registry.selected().kind, 'playlist');
+    assert.equal(storedResume(), null);
+});
+
+test('an older foreground cannot clear a hide marker after a second hide or mount Home after logout', async t => {
+    const { observe, visible, registry, home, storedResume, retire, delayHydration } = await appPlaylistVisibility(t);
+    observe.arm(2);
+    await visible(true);
+    const firstOpening = delayHydration();
+    const foreground = visible(false);
+    await firstOpening.started;
+    await visible(true);
+    firstOpening.resume();
+    await foreground;
+    assert.equal(storedResume().id, 'a');
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.equal(home.mock.callCount(), 0);
+
+    const secondOpening = delayHydration();
+    const returning = visible(false);
+    await secondOpening.started;
+    retire();
+    secondOpening.resume();
+    await returning;
+    assert.equal(home.mock.callCount(), 0);
 });

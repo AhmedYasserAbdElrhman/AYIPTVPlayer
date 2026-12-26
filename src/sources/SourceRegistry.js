@@ -131,13 +131,14 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         return list;
     }
 
-    async function hydrate() {
+    async function hydrate(stillRelevant = () => true) {
+        if (!stillRelevant()) return false;
         const binding = capture();
         const pending = uncertainWrites.has(binding);
         const slot = stateForCurrent(pending);
         if (!same(slot, pending)) return false;
         const raw = slot.raw;
-        const eligible = () => same(slot, pending) && raw === slot.raw;
+        const eligible = () => stillRelevant() && same(slot, pending) && raw === slot.raw;
         for (const list of slot.record.lists) {
             if (!list.sealed || slot.loaded.has(list.id)) continue;
             let value;
@@ -160,8 +161,8 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         return slot(allowPending);
     }
 
-    function recoverPending() {
-        if (uncertainWrites.has(capture())) return hydrate();
+    function recoverPending(stillRelevant) {
+        if (uncertainWrites.has(capture())) return hydrate(stillRelevant);
     }
 
     function select(id, proof) {

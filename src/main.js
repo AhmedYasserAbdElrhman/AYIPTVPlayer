@@ -175,7 +175,9 @@ export class App {
         const session = await this._splash.run();
         this._applyAppearance();
         this._retentionMaintenance?.run();
-        document.addEventListener('visibilitychange', () => {
+        let visibilityRevision = 0;
+        document.addEventListener('visibilitychange', async () => {
+            const revision = ++visibilityRevision;
             if (!document.hidden) this._retentionMaintenance?.run();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
@@ -199,10 +201,21 @@ export class App {
                 }
             } else {
                 if (this._expirePlaylistIfNeeded()) return;
+                const session = XtreamAuth.getSession();
+                const sameAccount = XtreamAuth.captureSessionGuard();
+                const current = () => visibilityRevision === revision && !document.hidden &&
+                    sameAccount() && !!session && session === XtreamAuth.getSession();
+                const playlists = this._scope?.playlists;
+                const foregroundPage = this._currentPage;
+                const recovery = playlists?.recoverPending(current);
+                if (recovery) await recovery;
+                if (!current()) return;
+
                 clearPlayback();
-                this._scope?.playlists?.clearResume();
-                this._scope?.playlists?.recoverPending();
-                this._currentPage?.onForeground?.();
+                playlists?.clearResume();
+                if (playlists && !this._currentPage) await this._showHome(session, true);
+                if (!current()) return;
+                if (this._currentPage === foregroundPage) foregroundPage?.onForeground?.();
                 this._episodes.opportunity();
             }
         });
@@ -592,8 +605,9 @@ export class App {
         VodService.clearCache();
         EpgService.clearCache();
         ImageCache.clear();
+        if (reason === 'storage-recovered' && !document.hidden) this._scope?.playlists?.clearResume();
         this._schedulePlaylistExpiry();
-        if (!settingsOpen && (reason === 'storage-unavailable' || reason === 'storage-recovered')) {
+        if (!settingsOpen && !this._currentPage && (reason === 'storage-unavailable' || reason === 'storage-recovered')) {
             const session = XtreamAuth.getSession();
             if (session && !document.hidden) this._showHome(session, true);
         }

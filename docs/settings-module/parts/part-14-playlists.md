@@ -41,6 +41,14 @@ The channel-ID hash and address deduplication use the same canonical path. Equiv
 
 Four regression cases failed before the correction. The corrected candidate passed 194/194 focused and 561/561 full Node tests with zero failures, cancellations or skips. Additional checks cover localized pending guidance, persisted source and viewing removal, sign-out during quarantine, and an actual Family lock across an equivalent URL refresh.
 
+### Pending suspension marker and authenticated fallback
+
+The Orchestrator verified `5f4c4d87d63863ed39c1f25bac5070b435ed3481` with 561/561 Node tests and all three isolated builds. Re-review accepted the preceding corrections and reproduced two visibility issues while a playlist suspension write had an indeterminate outcome.
+
+Foreground recovery now resolves the pending playlist record before clearing the prior suspension marker. The captured visibility revision and authenticated session guard both the read and its completion. A second hide or owner teardown prevents the older foreground event from clearing the marker or mounting Home. If the playlist remains quarantined and the Live page was destroyed, the foreground event mounts authenticated Home. When storage becomes readable while the app is visible, recovery through either foreground or Sources clears the old marker before returning to playlist browsing.
+
+The two reported failures and the adjacent Sources recovery case reproduced before correction. Regression tests exercise the real App visibility handlers with synthetic storage and controlled decryption, including same-session document recreation, ongoing denial, a second hide and logout. The corrected candidate passed 218/218 focused and 564/564 full Node tests with zero failures, cancellations or skips.
+
 ## Scope and outcomes
 
 | Case | Behavior |
@@ -80,4 +88,4 @@ git --no-optional-locks diff --cached --check
 
 ## Next agent
 
-The author verified the indeterminate-write and canonical-identity corrections with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently re-review the exact candidate, repeat all three isolated builds and retest before integration.
+The author verified the suspension-marker and foreground fallback corrections with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently re-review the exact candidate, repeat all three isolated builds and retest before integration.
