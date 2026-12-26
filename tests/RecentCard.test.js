@@ -11,7 +11,8 @@ function fixture(t) {
         createElement(tag) {
             if (tag === 'canvas') return { getContext: () => ({ drawImage }), setAttribute() {} };
             return Object.assign(new EventTarget(), {
-                dataset: {}, isConnected: true,
+                dataset: {}, style: {}, isConnected: true,
+                remove() { this.isConnected = false; },
                 querySelector() { return this; },
                 insertBefore(image) { this.image = image; },
                 replaceWith(canvas) { this.replacement = canvas; },
@@ -113,4 +114,22 @@ test('delayed thumbnails cannot reveal protected cards or override artwork prefe
     card.dataset.familyProtected = 'true';
     RecentCard.setThumbnail(card, item.thumbnail, { type: 'movie' });
     assert.equal(card.image, undefined);
+});
+
+test('a refreshed image replaces the cached thumbnail only after it loads', async t => {
+    const { item } = fixture(t);
+    const card = RecentCard.create({ ...item, type: 'movie' });
+    const cached = card.image;
+    card.querySelector = selector => selector === 'img, canvas' ? cached : card;
+    const options = { type: 'movie', replace: true };
+    RecentCard.setThumbnail(card, 'https://example.invalid/new.jpg', options);
+    const failed = card.image;
+    assert.equal(failed.style.opacity, '0');
+    failed.dispatchEvent(new Event('error'));
+    assert.equal(failed.isConnected, false);
+    assert.equal(cached.isConnected, true);
+    RecentCard.setThumbnail(card, 'https://example.invalid/new.jpg', options);
+    await load(card.image);
+    assert.equal(cached.isConnected, false);
+    assert.equal(card.image.style.opacity, '');
 });

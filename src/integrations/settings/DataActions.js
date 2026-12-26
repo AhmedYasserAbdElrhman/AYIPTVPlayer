@@ -1,5 +1,6 @@
 import { clearPlaylistSecrets, playlistStorageKey } from './PlaylistStorage.js';
 import { retentionDeadline } from '../../settings/index.js';
+import { homeArtworkKey } from './HomeArtworkStorage.js';
 export const familyStorageKey = ownerId => 'iptv_family_protection.' + ownerId;
 
 export const ACCOUNT_DIRECTORY = 'iptv_account_directory';
@@ -53,7 +54,8 @@ export function createDataActions({ storage, removeCredentials }) {
     }
 
     function clearTransient(record) {
-        try { return remove('iptv_suspended_playback.' + record.ownerId) && clearPlaylistSecrets(storage, record); }
+        try { return remove('iptv_suspended_playback.' + record.ownerId) &&
+            remove(homeArtworkKey(record.ownerId)) && clearPlaylistSecrets(storage, record); }
         catch { return false; }
     }
 
@@ -74,6 +76,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 'iptv_suspended_playback.' + record.ownerId,
                 familyStorageKey(record.ownerId),
                 playlistStorageKey(record.ownerId),
+                homeArtworkKey(record.ownerId),
             ];
             // An absent directory row proves completion only if its exact keys are already gone.
             if (!rows.length) return keys.every(key => storage.getItem(key) === null);
@@ -81,7 +84,7 @@ export function createDataActions({ storage, removeCredentials }) {
                 const value = storage.getItem(key);
                 if (value === null) continue;
                 // Installed settings and account data must still belong to the intended owner.
-                if (key !== keys[1] && key !== keys[4]) {
+                if (key !== keys[1] && key !== keys[4] && key !== homeArtworkKey(record.ownerId)) {
                     const data = JSON.parse(value);
                     if (data?.version !== 1 || data.ownerId !== record.ownerId ||
                         ([keys[0], keys[5], keys[6]].includes(key) && data.sourceId !== record.sourceId) ||

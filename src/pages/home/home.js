@@ -20,6 +20,7 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
+import { createHomeArtworkCache, encodeHomePreview } from '../../integrations/settings/HomeArtworkStorage.js';
 
 function catalogueArtwork(item) {
     const url = item?.cover || item?.stream_icon;
@@ -66,6 +67,13 @@ class HomePage {
         this._browse = browse ?? {};
         this._recentCount = this._browse['home.recentCount'] ?? 10;
         this._accountCurrent = captureAccountGuard();
+        const scope = accountScope();
+        const binding = scope?.retention && scope.capture();
+        if (binding && browse && !playlist) {
+            this._previewCache = createHomeArtworkCache(scope.storage, binding,
+                () => !this._isDestroyed && this._accountCurrent());
+            this._previewPending = new Set();
+        }
         this._container = null;
         this._keyHandler = this._onKeyDown.bind(this);
         this._clockTimer = null;
@@ -234,6 +242,7 @@ class HomePage {
         this._favChangedHandler = (e) => {
             if (this._playlist) return;
             this._favouriteItems = e.detail.list;
+            this._prunePreviews();
             this._recentCards.forEach(card => {
                 card.classList.toggle('recent-card--fav', !card.dataset.familyProtected && FavouritesService.has(card.dataset.itemId));
             });
@@ -564,7 +573,7 @@ class HomePage {
                 this._playlist.getCategories());
         }
         // Warm the catalogue caches without blocking Home.
-        const categories = service => service.getCategories().catch(() => []);
+        const categories = service => service.getCategories().catch(() => null);
         this._loadCount('liveCount', LiveService, () => LiveService.getStreams(), 'channel', 'live', categories(LiveService));
         this._loadCount('moviesCount', VodService, () => VodService.getStreams(), 'movie', 'movies', categories(VodService));
         this._loadCount('seriesCount', SeriesService, () => SeriesService.getSeries(), 'series', 'series', categories(SeriesService));
@@ -579,9 +588,9 @@ class HomePage {
                 if (this._scopedBrowse) {
                     const [items, groups] = await Promise.all([load(), categories]);
                     if (!this._accountCurrent() || target !== this._els[key]) return;
-                    const visible = eligibleItems(items, type, this._browse, groups);
+                    const visible = eligibleItems(items, type, this._browse, groups ?? []);
                     length = visible.length;
-                    this._attachCatalogueArt(type === 'movies' ? 'movie' : type, visible, groups);
+                    if (groups) this._attachCatalogueArt(type === 'movies' ? 'movie' : type, visible, groups);
                 } else {
                     ({ length } = await load());
                 }
@@ -594,6 +603,34 @@ class HomePage {
     }
 
     // ─── Recent / Favourites ───────────────────────────────────
+
+    _allowsPreview(id, category) {
+        const [type] = id.split(':');
+        const browseType = type === 'movie' ? 'movies' : type;
+        return allowsArtwork(this._browse['browse.artwork'], type) && !this._family?.hasLocks(type) &&
+            !this._family?.isLocked(familySavedTarget(this._family, { id, type })) &&
+            !hiddenCategoryIds(this._browse, browseType).has(category);
+    }
+
+    _prunePreviews() {
+        if (!this._previewCache) return;
+        const visible = new Set([...this._recentItems, ...this._favouriteItems].map(item => item.id));
+        this._previewCache.prune((id, category) => visible.has(id) && this._allowsPreview(id, category));
+    }
+
+    _savePreview(card, url, category, image) {
+        const id = card.dataset.itemId;
+        const current = () => !this._isDestroyed && this._accountCurrent() && card.isConnected &&
+            !card.dataset.familyProtected && this._artwork.get(id) === url && this._allowsPreview(id, category);
+        if (this._previewPending.has(id) || !current()) return;
+        this._previewPending.add(id);
+        setTimeout(() => {
+            this._previewPending.delete(id);
+            if (!current()) return;
+            const preview = encodeHomePreview(image);
+            if (preview) this._previewCache.put(id, category, preview);
+        }, 0);
+    }
 
     // Scoped records omit provider URLs. Keep only the current Home rows' matches
     // and attach them in place so late catalogues cannot reset remote focus.
@@ -611,19 +648,27 @@ class HomePage {
         for (const item of items) {
             const id = String(type === 'series' ? item.series_id : item.stream_id);
             if (!wanted.has(id) || !providerItemAllowed(item, open)) continue;
-            matches.set(id, matches.has(id) ? '' : catalogueArtwork(item));
+            matches.set(id, matches.has(id) ? null : { url: catalogueArtwork(item), category: String(item.category_id) });
         }
-        for (const [id, url] of matches) {
-            if (url) this._artwork.set(type + ':' + id, url);
+        this._previewCache?.prune((id, category) => !id.startsWith(type + ':') ||
+            matches.get(id.slice(type.length + 1))?.category === category);
+        for (const [id, match] of matches) {
+            if (match?.url) this._artwork.set(type + ':' + id, match.url);
         }
         for (const cards of [this._recentCards, this._favouriteCards]) {
             for (const card of cards) {
                 const { itemId, familyProtected } = card.dataset;
                 if (familyProtected || !itemId.startsWith(type + ':')) continue;
-                const url = this._artwork.get(itemId);
+                const match = matches.get(itemId.slice(type.length + 1));
+                const url = match?.url;
                 if (url) RecentCard.setThumbnail(card, url, {
                     type, artwork, resizeThumbnail: cards === this._recentCards, current: this._accountCurrent,
+                    ...(this._previewCache && { replace: true, crossOrigin: true,
+                        onLoad: img => this._savePreview(card, url, match.category, img) }),
                 });
+                else if (this._previewCache && !this._previewCache.get(itemId)) {
+                    card.querySelector('img[data-cached-artwork]')?.remove();
+                }
             }
         }
     }
@@ -663,6 +708,7 @@ class HomePage {
 
         // Favourites from service
         this._favouriteItems = this._playlist ? this._playlist.favourites() : FavouritesService.getAll();
+        this._prunePreviews();
 
         this._renderFavourites();
         this._renderRecentItems();
@@ -882,10 +928,13 @@ class HomePage {
             ? t('seasonShort', { number: locale.digits(episode[1]) }) + ' · ' +
                 t('episodeShort', { number: locale.digits(episode[2]) })
             : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
+        const cached = !thumbnail && this._previewCache?.get(item.id);
+        if (cached && this._allowsPreview(item.id, cached.category)) thumbnail = cached.preview;
         return RecentCard.create(
             { ...item, thumbnail, meta, isFavourite: this._hasFavourite(item.id) },
             {
-                resizeThumbnail, artwork: this._browse['browse.artwork'], current: this._accountCurrent,
+                resizeThumbnail, cached: !!cached && thumbnail === cached.preview,
+                artwork: this._browse['browse.artwork'], current: this._accountCurrent,
                 onClick: (id) => this._openRecentItem(id),
                 onFavToggle: () => this._toggleFavourite(item),
             }

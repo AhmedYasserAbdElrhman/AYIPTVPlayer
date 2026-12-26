@@ -85,7 +85,7 @@ test('Home catalogue counts exclude account-hidden groups without mutating provi
     assert.equal(execute.mock.callCount(), 6);
 });
 
-function scopedArtwork(t, artwork = 'normal') {
+function scopedArtwork(t, artwork = 'normal', setup) {
     const execute = mockCatalogues(t);
     execute.mock.mockImplementation(async (_endpoint, { requestId }) => {
         if (requestId.endsWith('_categories')) return [{ category_id: 1 }, { category_id: 2 }];
@@ -115,11 +115,31 @@ function scopedArtwork(t, artwork = 'normal') {
         dataset: { itemId: item.id, ...(item.familyProtected && { familyProtected: 'true' }) }, remove() {},
     }));
     const patch = t.mock.method(RecentCard, 'setThumbnail', () => {});
+    setup?.(page);
     page._buildFocusGrid();
     page._loadRecentItems();
     page._loadCounts();
     return { page, create, patch, execute, storage, scope };
 }
+
+test('Home displays retained previews in both rows before catalogue completion', async t => {
+    const preview = 'data:image/jpeg;base64,/9j/AA==';
+    const { create, patch, execute } = scopedArtwork(t, 'normal', page => {
+        page._previewCache = {
+            get: id => ['movie:7', 'movie:8', 'movie:10'].includes(id) ? { preview, category: id === 'movie:8' ? '2' : '1' } : null,
+            prune() {},
+        };
+    });
+    const cards = create.mock.calls.map(call => call.arguments[0]);
+    assert.equal(cards.filter(item => item.id === 'movie:7' && item.thumbnail === preview).length, 2);
+    assert.equal(cards.find(item => item.id === 'movie:8').thumbnail, undefined);
+    assert.equal(cards.find(item => item.id === 'movie:10').familyProtected, true);
+    assert.equal(patch.mock.callCount(), 0);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(execute.mock.callCount(), 6);
+    assert.equal(patch.mock.calls.filter(call => call.arguments[1] === 'https://art.invalid/movie-7' &&
+        call.arguments[2].replace).length, 2);
+});
 
 test('Home reuses scoped count requests to patch missing Favorites and Last Watched artwork in place', async t => {
     const { page, patch, create, execute, storage } = scopedArtwork(t);

@@ -1,5 +1,6 @@
 import { accountDataKey, accountUpgradeKey, cleanAccountCollection, readAccountData, readScopedHistoryEntry } from './AccountMigration.js';
 import { invalidateViewingWrites } from './ViewingPrivacy.js';
+import { homeArtworkKey } from '../integrations/settings/HomeArtworkStorage.js';
 
 const types = {
     history: ['live', 'movie', 'series'],
@@ -111,6 +112,11 @@ export function createScopedViewingActions(scope, onChange) {
                 : collection.filter(item => !ids.has(item.id));
             if (!current()) return failure('stale-session');
             if (ticket.count) {
+                if (kind !== 'progress') {
+                    const key = homeArtworkKey(session.ownerId);
+                    if (storage.getItem(key) !== null) storage.removeItem(key);
+                    if (storage.getItem(key) !== null) return failure(markerCleared ? 'partial-remove' : 'remove-failed');
+                }
                 const next = JSON.stringify({
                     ...data, revision: revision + 1, collections: { ...data.collections, [kind]: remaining },
                 });

@@ -59,18 +59,33 @@ const RecentCard = {
 
     setThumbnail(card, thumbnail, opts = {}) {
         if (!thumbnail || card.dataset.familyProtected || !allowsArtwork(opts.artwork, opts.type)) return;
+        const thumb = card.querySelector('.recent-card__thumb');
+        const previous = opts.replace ? thumb.querySelector('img, canvas') : null;
         const img = document.createElement('img');
         img.alt = '';
         img.loading = 'lazy';
         img.decoding = 'async';
-        if (opts.resizeThumbnail) {
+        if (opts.resizeThumbnail || opts.onLoad || previous) {
             img.addEventListener('load', () => {
-                if (opts.current?.() !== false) _resizeThumbnail(img);
+                if (opts.current?.() === false) return img.remove();
+                if (previous) {
+                    previous.remove();
+                    img.style.opacity = '';
+                }
+                opts.onLoad?.(img);
+                if (opts.resizeThumbnail) _resizeThumbnail(img);
             }, { once: true });
         }
-        img.addEventListener('error', () => img.remove(), { once: true });
+        img.addEventListener('error', () => {
+            img.remove();
+            if (opts.crossOrigin && opts.current?.() !== false) {
+                RecentCard.setThumbnail(card, thumbnail, { ...opts, crossOrigin: false, onLoad: undefined });
+            }
+        }, { once: true });
+        if (previous) img.style.opacity = '0';
+        if (opts.cached) img.dataset.cachedArtwork = 'true';
+        if (opts.crossOrigin) img.crossOrigin = 'anonymous';
         img.src = thumbnail;
-        const thumb = card.querySelector('.recent-card__thumb');
         thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
     },
 
