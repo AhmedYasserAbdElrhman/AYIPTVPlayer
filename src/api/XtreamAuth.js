@@ -11,7 +11,7 @@ import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
 import {
     clearLegacyAccountData, containsCredentialText, legacyAccountDataStatus, initialEpisodeChecks,
-    readAccountData, LEGACY_RECOVERY_REQUIRED,
+    needsLegacyQuarantine, readAccountData, LEGACY_RECOVERY_REQUIRED,
 } from '../services/AccountMigration.js';
 import { createPreferencesStorage } from '../integrations/settings/PreferencesStorage.js';
 import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
@@ -167,7 +167,7 @@ class XtreamAuth {
             const sameSavedOwner = saved?.ownerId === identity.ownerId && saved.styleId === identity.styleId &&
                 saved.sourceId === identity.sourceId;
             if (!restoring && sameSavedOwner && scope.retention && this._session === null &&
-                readAccountData(scope.storage, identity).legacyQuarantine !== undefined) {
+                needsLegacyQuarantine(scope.storage, readAccountData(scope.storage, identity), containsCredential)) {
                 if (!scope.retention.canRestore(saved)) throw new Error(LEGACY_RECOVERY_REQUIRED);
                 legacyContext = await SettingsStorage.readLoadedAccount(session => scope.retention.canRestore(session));
                 ensureCurrent();
@@ -276,7 +276,6 @@ class XtreamAuth {
 
         if (retryBound) {
             try {
-                if (!migration.quarantineCurrent) throw new Error(LEGACY_RECOVERY_REQUIRED);
                 Settings.applyVerifiedConnection(loadedConnection, binding);
                 publish();
             } catch (error) {

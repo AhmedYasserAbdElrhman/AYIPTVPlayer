@@ -1761,3 +1761,84 @@ test('protected quarantine proof cannot authorize changed bytes, a different env
     assert.equal(f.map.get(f.dataKey), afterWatch);
     for (const [key, value] of f.companion) assert.equal(f.map.get(key), value, key);
 });
+
+test('settled quarantine no longer restricts the recovered owner once companion slots pass strict validation', async t => {
+    for (const scenario of ['retained return', 'Splash restart', 'manual Login retry']) {
+        await t.test(scenario, async sub => {
+            const f = await pendingLegacyRepair(sub);
+            const { default: history } = await import('../src/services/WatchHistoryService.js');
+            f.restart();
+            assert.ok(await f.start());
+            const session = f.scope().capture();
+            assert.equal(history.add(legacyMovie(85)), true);
+            const original = f.map.get(f.dataKey);
+
+            // Simulate external resolution of the companions while the account is active.
+            for (const key of f.companion.keys()) f.map.delete(key);
+            const safeFavourite = '[{"id":7,"type":"movie","thumbnail":""}]';
+            if (scenario === 'manual Login retry') f.map.set('iptv_favourites', safeFavourite);
+
+            if (scenario === 'retained return') {
+                assert.equal(f.auth.logout({ clearCredentials: true }), true);
+                assert.equal(f.map.has('iptv_settings'), false);
+                assert.equal(f.auth.isAuthenticated(), false);
+                f.now(1000 + RETENTION_MS - 1);
+                await f.login('provider-a.invalid');
+                assert.notEqual(f.scope().capture().activationId, session.activationId);
+                f.now(1000 + RETENTION_MS);
+                assert.equal(f.auth.prepareAccountAccess(), true);
+            } else {
+                f.denyLogin(scenario === 'manual Login retry');
+                f.restart();
+                if (scenario === 'manual Login retry') {
+                    assert.equal(await f.start(), null);
+                    f.denyLogin(false);
+                    await f.login('provider-a.invalid');
+                    assert.notEqual(f.scope().capture().activationId, session.activationId);
+                    assert.equal(f.map.get('iptv_favourites'), safeFavourite);
+                } else assert.ok(await f.start(), f.auth.getRestoreError()?.message);
+            }
+
+            assert.equal(f.scope().capture().ownerId, session.ownerId);
+            assert.equal(f.map.get(f.dataKey), original);
+            assert.equal(JSON.parse(original).retainMigratedHistory, true);
+            assert.equal(JSON.parse(original).collections.history.length, 85);
+            assert.ok(history.getById('movie:1'));
+            assert.ok(history.getById('movie:85'));
+            f.restart();
+            assert.ok(await f.start());
+            assert.ok(history.getById('movie:1'));
+            assert.ok(history.getById('movie:85'));
+        });
+    }
+});
+
+test('cleared companion slots cannot bypass exact quarantine while legacy binding is pending', async t => {
+    const f = await pendingLegacyRepair(t);
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    f.restart();
+    assert.equal(await f.start(), null);
+    const original = f.map.get(f.dataKey);
+    const { legacyUpgradeRevision, legacyUpgradeComplete } = JSON.parse(original);
+    assert.ok(legacyUpgradeRevision);
+    assert.equal(legacyUpgradeComplete, undefined);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+
+    for (const key of f.companion.keys()) f.map.delete(key);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError()?.message ?? '', /requires safe recovery/);
+    assert.equal(f.auth.isAuthenticated(), false);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.get(f.dataKey), original);
+
+    for (const [key, value] of f.companion) f.map.set(key, value);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(JSON.parse(f.map.get(f.dataKey)).collections.history.length, 84);
+});

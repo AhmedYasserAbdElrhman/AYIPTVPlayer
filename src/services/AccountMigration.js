@@ -188,6 +188,18 @@ export function legacyAccountDataStatus(storage, { verifiedRetirements, verified
     return quarantined ? 'quarantined' : 'clear';
 }
 
+/** Settled evidence is optional once the ordinary safety gate can admit the account. */
+export function needsLegacyQuarantine(storage, data, containsCredential) {
+    if (data.legacyQuarantine === undefined) return false;
+    try {
+        return data.legacyUpgradeComplete !== true || data.legacyUpgradeRevision !== undefined ||
+            storage.getItem(accountUpgradeKey(data.ownerId)) !== null ||
+            legacyAccountDataStatus(storage, { containsCredential }) === 'unsafe';
+    } catch {
+        throw new Error('Account migration could not be completed');
+    }
+}
+
 export function scopedHistoryEntry(entry, session, connection,
     containsCredential = value => containsCredentialText(value, connection.credentials)) {
     const reference = capturePlaybackReference(entry, session, connection);
@@ -408,7 +420,8 @@ export class AccountMigration {
             const dataRecord = storage.getItem(dataKey);
             const data = readAccountData(storage, session);
             if (data.legacyQuarantine !== undefined) parseLegacyJson(dataRecord);
-            const verifiedQuarantine = this._guardQuarantine ? await this._readQuarantine(context, data) : null;
+            const verifiedQuarantine = this._guardQuarantine && needsLegacyQuarantine(storage, data, containsCredential)
+                ? await this._readQuarantine(context, data) : null;
             context.assertCurrent();
             if (storage.getItem(dataKey) !== dataRecord) throw new Error();
             const pendingUpgrade = data.legacyUpgradeRevision === data.revision ||
