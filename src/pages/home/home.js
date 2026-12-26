@@ -1,7 +1,7 @@
 import { familyTarget, familySavedTarget } from '../../services/FamilyTargets.js';
 import { familyText } from '../../i18n/FamilyText.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
-import { eligibleItems } from '../../services/BrowsePolicy.js';
+import { allowsArtwork, eligibleItems, hiddenCategoryIds, providerItemAllowed, providerOpenCategories } from '../../services/BrowsePolicy.js';
 import { countLabel, daysLeft, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl, isolate } from '../../i18n/formatters.js';
 import SettingPicker from '../../components/SettingPicker/SettingPicker.js';
@@ -20,6 +20,16 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
+
+function catalogueArtwork(item) {
+    const url = item?.cover || item?.stream_icon;
+    if (!url) return '';
+    try {
+        const parsed = new URL(url);
+        if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) return parsed.href;
+    } catch { /* Leave the placeholder for invalid provider URLs. */ }
+    return '';
+}
 
 /**
  * Home page controller — Smart TV remote optimised.
@@ -50,6 +60,7 @@ class HomePage {
         this._playlistAccess = playlistAccess;
         this._family = family?.access;
         this._familyCategories = new Map();
+        this._artwork = new Map();
         this._signOut = signOut;
         this._scopedBrowse = Boolean(browse);
         this._browse = browse ?? {};
@@ -130,6 +141,7 @@ class HomePage {
 
     destroy() {
         this._isDestroyed = true;
+        this._artwork.clear();
         this._episodeAccess?.abort();
         this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
@@ -560,7 +572,9 @@ class HomePage {
                 if (this._scopedBrowse) {
                     const [items, groups] = await Promise.all([load(), categories]);
                     if (!this._accountCurrent() || target !== this._els[key]) return;
-                    length = eligibleItems(items, type, this._browse, groups).length;
+                    const visible = eligibleItems(items, type, this._browse, groups);
+                    length = visible.length;
+                    this._attachCatalogueArt(type === 'movies' ? 'movie' : type, visible, groups);
                 } else {
                     ({ length } = await load());
                 }
@@ -573,6 +587,39 @@ class HomePage {
     }
 
     // ─── Recent / Favourites ───────────────────────────────────
+
+    // Scoped records omit provider URLs. Keep only the current Home rows' matches
+    // and attach them in place so late catalogues cannot reset remote focus.
+    _attachCatalogueArt(type, items, groups) {
+        const artwork = this._browse['browse.artwork'];
+        if (this._playlist || !allowsArtwork(artwork, type) || this._family?.hasLocks(type)) return;
+        const wanted = new Set();
+        for (const item of [...this._recentItems, ...this._favouriteItems]) {
+            if (item.type === type && !item.thumbnail) wanted.add(item.id.slice(type.length + 1));
+        }
+        if (!wanted.size) return;
+        let open;
+        try { open = providerOpenCategories(groups); } catch { return; }
+        const matches = new Map();
+        for (const item of items) {
+            const id = String(type === 'series' ? item.series_id : item.stream_id);
+            if (!wanted.has(id) || !providerItemAllowed(item, open)) continue;
+            matches.set(id, matches.has(id) ? '' : catalogueArtwork(item));
+        }
+        for (const [id, url] of matches) {
+            if (url) this._artwork.set(type + ':' + id, url);
+        }
+        for (const cards of [this._recentCards, this._favouriteCards]) {
+            for (const card of cards) {
+                const { itemId, familyProtected } = card.dataset;
+                if (familyProtected || !itemId.startsWith(type + ':')) continue;
+                const url = this._artwork.get(itemId);
+                if (url) RecentCard.setThumbnail(card, url, {
+                    type, artwork, resizeThumbnail: cards === this._recentCards, current: this._accountCurrent,
+                });
+            }
+        }
+    }
 
     _checkFamilyCategories() {
         const access = this._family;
@@ -802,6 +849,7 @@ class HomePage {
 
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
         const access = this._playlist ? this._playlistAccess : this._family;
+        let thumbnail = item.thumbnail || this._artwork.get(item.id);
         if (access && this._playlist) {
             const channel = this._playlist.item(item.contentId);
             if (!channel || access.isLocked(familyTarget(access, 'live', channel))) {
@@ -810,9 +858,14 @@ class HomePage {
         } else if (access) {
             const target = familySavedTarget(access, item);
             const catalogue = this._familyCategories.get(target.type);
-            const verified = catalogue?.get(target.id)?.target;
-            if ((access.hasLocks(target.type) && !verified) || access.isLocked(verified ?? target)) {
+            const verified = catalogue?.get(target.id);
+            if ((access.hasLocks(target.type) && !verified) || access.isLocked(verified?.target ?? target)) {
                 return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
+            }
+            // Locked catalogues are refreshed independently on foreground.
+            if (verified && allowsArtwork(this._browse['browse.artwork'], item.type)) {
+                const hidden = hiddenCategoryIds(this._browse, item.type === 'movie' ? 'movies' : item.type);
+                if (!hidden.has(verified.target.categoryId)) thumbnail = catalogueArtwork(verified.item);
             }
         }
         const locale = formatters();
@@ -823,7 +876,7 @@ class HomePage {
                 t('episodeShort', { number: locale.digits(episode[2]) })
             : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
         return RecentCard.create(
-            { ...item, meta, isFavourite: this._hasFavourite(item.id) },
+            { ...item, thumbnail, meta, isFavourite: this._hasFavourite(item.id) },
             {
                 resizeThumbnail, artwork: this._browse['browse.artwork'], current: this._accountCurrent,
                 onClick: (id) => this._openRecentItem(id),

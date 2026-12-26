@@ -57,6 +57,23 @@ const RecentCard = {
         card.querySelector?.('.recent-card__thumb img')?.removeAttribute?.('src');
     },
 
+    setThumbnail(card, thumbnail, opts = {}) {
+        if (!thumbnail || card.dataset.familyProtected || !allowsArtwork(opts.artwork, opts.type)) return;
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        if (opts.resizeThumbnail) {
+            img.addEventListener('load', () => {
+                if (opts.current?.() !== false) _resizeThumbnail(img);
+            }, { once: true });
+        }
+        img.addEventListener('error', () => img.remove(), { once: true });
+        img.src = thumbnail;
+        const thumb = card.querySelector('.recent-card__thumb');
+        thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
+    },
+
     /**
      * Creates a recent-card button element.
      * @param {Object} item
@@ -121,21 +138,7 @@ const RecentCard = {
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
 
-        if (item.thumbnail && allowsArtwork(opts.artwork, item.type)) {
-            const img = document.createElement('img');
-            img.alt = '';
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            if (opts.resizeThumbnail) {
-                img.addEventListener('load', () => {
-                    if (opts.current?.() !== false) _resizeThumbnail(img);
-                }, { once: true });
-            }
-            img.addEventListener('error', () => img.remove(), { once: true });
-            img.src = item.thumbnail;
-            const thumb = card.querySelector('.recent-card__thumb');
-            thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
-        }
+        if (item.thumbnail) RecentCard.setThumbnail(card, item.thumbnail, { ...opts, type: item.type });
 
         if (opts.onClick) {
             card.addEventListener('click', () => opts.onClick(item.id));

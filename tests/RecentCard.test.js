@@ -91,3 +91,26 @@ test('restricted artwork omits the native image request and retains the card', t
     assert.equal(RecentCard.create({ ...item, type: 'live' }, { artwork: 'none' }).image, undefined);
     assert.equal(RecentCard.create({ ...item, type: 'live' }, { artwork: 'logos' }).image.src, item.thumbnail);
 });
+
+test('delayed catalogue artwork uses the existing card and the Last Watched resize guard', async t => {
+    const { item, drawImage } = fixture(t);
+    const card = RecentCard.create({ ...item, thumbnail: '', type: 'movie' });
+    assert.equal(card.image, undefined);
+    let active = true;
+    const options = { type: 'movie', current: () => active, resizeThumbnail: true };
+    RecentCard.setThumbnail(card, item.thumbnail, options);
+    assert.equal(card.image.src, item.thumbnail);
+    active = false;
+    await load(Object.assign(card.image, { naturalWidth: 800, naturalHeight: 1200 }));
+    assert.equal(drawImage.mock.callCount(), 0);
+});
+
+test('delayed thumbnails cannot reveal protected cards or override artwork preferences', t => {
+    const { item } = fixture(t);
+    const card = RecentCard.create({ id: 'movie:7', type: 'movie' });
+    RecentCard.setThumbnail(card, item.thumbnail, { type: 'movie', artwork: 'logos' });
+    assert.equal(card.image, undefined);
+    card.dataset.familyProtected = 'true';
+    RecentCard.setThumbnail(card, item.thumbnail, { type: 'movie' });
+    assert.equal(card.image, undefined);
+});
