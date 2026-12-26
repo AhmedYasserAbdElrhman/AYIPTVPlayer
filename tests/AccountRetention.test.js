@@ -965,3 +965,213 @@ test('expiry never revives an obsolete unbound envelope or authenticates its sto
     assert.deepEqual([f.decryptions(), f.calls()], activity);
     assert.equal(f.auth.isAuthenticated(), false);
 });
+
+test('recovery restages changed, fully proven history after the older reader writes across a pending retirement', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { removeItem } = f.storage;
+    let deny = true;
+    f.storage.removeItem = key => {
+        if (deny && key === 'iptv_watch_history') throw new Error('retirement denied');
+        removeItem(key);
+    };
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+    assert.equal(JSON.parse(f.map.get(key)).snapshot.revision, 1);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(8)]));
+    f.restart();
+    await assert.rejects(f.login('provider-b.invalid'), /unresolved local account data/i);
+    assert.equal(await f.start(), null);
+    assert.equal(JSON.parse(f.map.get(key)).snapshot.revision, 2);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(9)]));
+    deny = false;
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(history.getRecent().map(entry => entry.id).sort(), ['movie:7', 'movie:8', 'movie:9']);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+});
+
+test('an empty interrupted first snapshot can recover its first legacy watch across repeated binding denial', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const favorites = JSON.stringify([{ id: 7, type: 'live', name: 'Sample channel' }]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_favourites', favorites);
+    const { setItem } = f.storage;
+    let deny = true;
+    f.storage.setItem = (key, value) => {
+        if (deny && key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+    const oldRecord = JSON.parse(f.map.get(key));
+    assert.deepEqual(oldRecord.collections, {});
+    // Simulate an installed snapshot from the prior release with no repair provenance.
+    delete oldRecord.legacyUpgradeRevision;
+    f.map.set(key, JSON.stringify(oldRecord));
+
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(8)]));
+    f.restart();
+    f.denyLogin(true);
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.has('iptv_watch_history'), true);
+    f.denyLogin(false);
+    deny = false;
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(history.getRecent().map(entry => entry.id).sort(), ['movie:7', 'movie:8']);
+    assert.equal(f.map.get('iptv_favourites'), favorites);
+});
+
+test('a pending first journal cannot install or retire history after recording becomes disallowed', async t => {
+    const f = await application(t);
+    const original = JSON.stringify([legacyMovie(7)]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', original);
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key.startsWith('iptv_account_data.')) throw new Error('account write denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+    const { createHash } = await import('node:crypto');
+    const { journalDigest, ...legacy } = JSON.parse(f.map.get(key));
+    const { snapshot } = legacy;
+    delete snapshot.legacyUpgradeRevision;
+    const journal = JSON.stringify({ ...legacy, journalDigest: createHash('sha256').update(JSON.stringify(legacy)).digest('hex') });
+    f.map.set(key, journal);
+    f.storage.setItem = setItem;
+    for (const privacy of ['save-neither', 'progress-only']) {
+        f.map.set('iptv_preferences.account.' + snapshot.ownerId, JSON.stringify({
+            version: 1, revision: 1, ownerId: snapshot.ownerId, values: { 'privacy.record': privacy },
+        }));
+        f.restart();
+        assert.equal(await f.start(), null);
+        assert.equal(f.map.get(key), journal);
+        assert.equal(f.map.get('iptv_watch_history'), original);
+        assert.equal(f.map.has('iptv_account_data.' + snapshot.ownerId), false);
+    }
+});
+
+test('verified legacy history keeps credential-bearing display text out of the journal and scoped data', async t => {
+    const f = await application(t);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([{
+        ...legacyMovie(7), name: 'test-secret', meta: 'Playback password=synthetic-display-credential',
+        seriesName: 'authorization: Bearer synthetic-display-token',
+    }]));
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key.startsWith('iptv_account_data.')) throw new Error('account write denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+    assert.doesNotMatch(f.map.get(key), /test-secret|synthetic-display-/);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.ok(await f.start());
+    assert.doesNotMatch(f.map.get('iptv_account_data.' + f.scope().capture().ownerId), /test-secret|synthetic-display-/);
+});
+
+test('a denied verified binding gives Login a redacted storage error', async t => {
+    const f = await application(t);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('synthetic binding failure');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError()?.message ?? '', /Cannot save verified connection/);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+});
+
+test('an old journal containing a credential field stays quarantined before any owner data is installed', async t => {
+    const f = await application(t);
+    const { createHash } = await import('node:crypto');
+    const original = JSON.stringify([legacyMovie(7)]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', original);
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key.startsWith('iptv_account_data.')) throw new Error('account write denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+    const { journalDigest, ...legacy } = JSON.parse(f.map.get(key));
+    delete legacy.snapshot.legacyUpgradeRevision;
+    legacy.snapshot.collections.history[0].meta = 'access_token=synthetic-legacy';
+    const journal = JSON.stringify({ ...legacy, journalDigest: createHash('sha256').update(JSON.stringify(legacy)).digest('hex') });
+    f.map.set(key, journal);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError().message, /requires safe recovery/);
+    assert.equal(f.map.get(key), journal);
+    assert.equal(f.map.get('iptv_watch_history'), original);
+    assert.equal(f.map.has('iptv_account_data.' + legacy.snapshot.ownerId), false);
+});
+
+test('verified binding readback denial reports storage guidance and resumes after restart', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { setItem, getItem } = f.storage;
+    let deny = false;
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    f.storage.setItem = (key, value) => {
+        setItem(key, value);
+        if (key === 'iptv_settings') deny = true;
+    };
+    f.storage.getItem = key => {
+        if (deny && key === 'iptv_settings') throw new Error('synthetic binding readback denied');
+        return getItem(key);
+    };
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError()?.message ?? '', /Cannot save verified connection/);
+    assert.equal(JSON.parse(f.map.get('iptv_settings')).credentials, JSON.parse(savedLegacyAccount).credentials);
+    assert.deepEqual(history.getRecent(), []);
+    f.storage.setItem = setItem;
+    f.storage.getItem = getItem;
+    f.restart();
+    assert.ok(await f.start());
+    assert.ok(history.getById('movie:7'));
+    const data = JSON.parse(f.map.get('iptv_account_data.' + f.scope().capture().ownerId));
+    assert.equal(data.legacyUpgradeComplete, true);
+    assert.equal(data.legacyUpgradeRevision, undefined);
+});
+
+test('privacy changing during credential binding still blocks history publication', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    const { setItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        setItem(key, value);
+        if (key !== 'iptv_settings') return;
+        const { ownerId } = JSON.parse(value).accountSession;
+        setItem('iptv_preferences.account.' + ownerId, JSON.stringify({
+            version: 1, ownerId, revision: 1, values: { 'privacy.record': 'save-neither' },
+        }));
+    };
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError()?.message ?? '', /requires safe recovery/);
+    assert.equal(f.auth.isAuthenticated(), false);
+    assert.deepEqual(history.getRecent(), []);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.deepEqual(history.getRecent(), []);
+});

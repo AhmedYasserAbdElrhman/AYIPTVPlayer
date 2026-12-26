@@ -45,14 +45,15 @@ function verifyCollection(collection, input, cleaned) {
 }
 
 const compositeId = /^(?:(?:live|movie|series):\d+|episode:\d+:\d+:\d+)$/;
-const safeText = value => typeof value === 'string' && !/(?:https?:|\/\/|[?&](?:token|password|username|signature)=)/i.test(value)
+const sensitiveText = /(?:https?:|[a-z][a-z0-9+.-]*:\/|\/\/|\\|%[a-f0-9]{2}|\b(?:password|passwd|passcode|pwd|credentials?|secret|(?:access[-_ ]?|refresh[-_ ]?)?token|signature|username|authorization|api[-_ ]?key)\s*[:=]|\bbearer\s+\S|(?:\/[^\/\s]+){3})/i;
+const legacyText = value => typeof value === 'string' && !sensitiveText.test(value);
+const safeText = (value, credentials) => legacyText(value) &&
+    ![credentials?.username, credentials?.password].some(secret => secret &&
+        (value.trim() === secret || (secret.length >= 4 && value.includes(secret))))
     ? value.slice(0, 500) : '';
 const safeNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const number = value => safeNumber(value) ? value : 0;
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
-
-const legacyText = value => typeof value === 'string' &&
-    !/(?:[a-z]+:\/|\/\/|\\|%[a-f0-9]{2}|(?:password|passwd|secret|token|signature|username)\s*[:=]|(?:\/[^\/\s]+){3})/i.test(value);
 const legacyArt = value => value === '' || (typeof value === 'string' &&
     /^https:\/\/image\.tmdb\.org\/t\/p\/(?:original|w[0-9]{2,4})\/[a-z0-9]{16,50}\.(?:jpe?g|png|webp)$/i.test(value));
 const optional = (check, value) => value == null || check(value);
@@ -116,21 +117,21 @@ export function legacyAccountDataStatus(storage, verifiedRetirements) {
 
 export function scopedHistoryEntry(entry, session, connection) {
     const reference = capturePlaybackReference(entry, session, connection);
-    return reference ? sanitizeHistoryEntry(entry, reference) : null;
+    return reference ? sanitizeHistoryEntry(entry, reference, connection.credentials) : null;
 }
 
 /** Rehydrate a stored account reference without constructing a playback URL. */
-export function readScopedHistoryEntry(entry, session) {
+export function readScopedHistoryEntry(entry, session, credentials) {
     if (!entry || !matchesPlaybackReference(entry.reference, entry, session)) return null;
-    return sanitizeHistoryEntry(entry, entry.reference);
+    return sanitizeHistoryEntry(entry, entry.reference, credentials);
 }
 
-function sanitizeHistoryEntry(entry, reference) {
+function sanitizeHistoryEntry(entry, reference, credentials) {
     return {
         id: entry.contentType === 'episode' ? 'series:' + reference.seriesId : reference.type + ':' + reference.mediaId,
         contentId: reference.mediaId, contentType: reference.type,
-        name: safeText(entry.name), meta: safeText(entry.meta),
-        seriesId: reference.seriesId, seriesName: safeText(entry.seriesName), season: reference.season,
+        name: safeText(entry.name, credentials), meta: safeText(entry.meta, credentials),
+        seriesId: reference.seriesId, seriesName: safeText(entry.seriesName, credentials), season: reference.season,
         episodeIdx: Number.isSafeInteger(entry.episodeIdx) && entry.episodeIdx >= 0 ? entry.episodeIdx : null,
         ...(reference.type === 'episode' && Number.isSafeInteger(entry.episodeNumber) && entry.episodeNumber > 0 &&
             { episodeNumber: entry.episodeNumber }),
@@ -179,22 +180,22 @@ function cleanProgress(value) {
             [id, { currentTime, duration, percentage, updatedAt }]));
 }
 
-function cleanFavourites(value) {
+function cleanFavourites(value, credentials) {
     if (!Array.isArray(value)) return [];
     return value.filter(f => f && ['live', 'movie', 'series'].includes(f.type)
         && typeof f.id === 'string' && f.id.startsWith(f.type + ':') && compositeId.test(f.id))
         .map(f => ({
-            id: f.id, type: f.type, name: safeText(f.name),
-            meta: f.type === 'series' ? '' : safeText(f.meta), addedAt: number(f.addedAt),
+            id: f.id, type: f.type, name: safeText(f.name, credentials),
+            meta: f.type === 'series' ? '' : safeText(f.meta, credentials), addedAt: number(f.addedAt),
         }));
 }
 
-function cleanNotifications(value) {
+function cleanNotifications(value, credentials) {
     const subscriptions = Object.create(null);
     for (const s of Object.values(value?.subscriptions ?? {})) {
         if (!s || !isMediaId(s.seriesId)) continue;
         subscriptions[s.seriesId] = {
-            seriesId: String(s.seriesId), seriesName: safeText(s.seriesName), subscribedAt: number(s.subscribedAt),
+            seriesId: String(s.seriesId), seriesName: safeText(s.seriesName, credentials), subscribedAt: number(s.subscribedAt),
             baselineEpisodeIds: Array.isArray(s.baselineEpisodeIds) ? s.baselineEpisodeIds.filter(isMediaId).map(String) : [],
         };
     }
@@ -203,8 +204,8 @@ function cleanNotifications(value) {
         && isMediaId(result.episodeId) && isMediaId(result.season)
         && Number.isSafeInteger(result.episodeIdx) && result.episodeIdx >= 0
         && isMediaExtension(result.containerExtension)).map(r => ({
-        seriesId: String(r.seriesId), seriesName: safeText(r.seriesName), episodeId: String(r.episodeId),
-        episodeTitle: safeText(r.episodeTitle), season: String(r.season),
+        seriesId: String(r.seriesId), seriesName: safeText(r.seriesName, credentials), episodeId: String(r.episodeId),
+        episodeTitle: safeText(r.episodeTitle, credentials), season: String(r.season),
         episodeNum: number(r.episodeNum), episodeIdx: r.episodeIdx, containerExtension: r.containerExtension,
     })) : [];
     return { enabled: value?.enabled !== false, subscriptions, results,
@@ -266,84 +267,170 @@ export class AccountMigration {
         const storage = this._storage;
         const journalKey = accountUpgradeKey(session.ownerId);
         const dataKey = accountDataKey(session.ownerId);
-        const assertCurrent = () => { if (!current()) throw new Error(); };
+        const context = { session, connection, legacyVerified, mayRecoverHistory, journalKey, dataKey,
+            assertCurrent: () => { if (!current()) throw new Error(); } };
         try {
-            assertCurrent();
+            context.assertCurrent();
             const pending = storage.getItem(journalKey);
             const existing = readAccountData(storage, session);
             let quarantined = [];
-            const authorizeRepair = () => legacyVerified && mayRecoverHistory();
             if (pending !== null) {
-                quarantined = await this._install(session, pending, assertCurrent, authorizeRepair);
+                quarantined = await this._install(context, pending);
             } else if (legacyVerified && existing.revision === 0) {
                 const journal = await this._stage(session, connection, mayRecoverHistory);
-                const raw = this._saveJournal(journalKey, dataKey, null, journal, assertCurrent);
-                return { ok: true, quarantined: await this._install(session, raw, assertCurrent) };
+                const raw = await this._saveJournal(context, null, null, journal);
+                quarantined = await this._install(context, raw);
+            } else if (legacyVerified && this._eligibleHistoryBase(existing)) {
+                this._validateSnapshot(existing, context);
+                const base = storage.getItem(dataKey);
+                const legacy = storage.getItem(KEYS.history);
+                const converted = this._proveHistory(legacy, context);
+                if (converted) {
+                    const snapshot = this._mergeHistory(existing, converted, existing.revision + 1);
+                    const journal = {
+                        snapshot, retire: { history: await this._digest(legacy) },
+                        quarantined: [], baseDigest: await this._digest(base),
+                    };
+                    const raw = await this._saveJournal(context, null, base, journal, legacy);
+                    quarantined = await this._install(context, raw);
+                }
             }
 
-            // Before the credential envelope was bound, the old reader could add new history.
-            // Only the first scoped revision is eligible. Scoped deletion and writes advance it.
-            if (!legacyVerified) return { ok: true, quarantined };
-            const base = storage.getItem(dataKey);
+            context.assertCurrent();
             const data = readAccountData(storage, session);
-            const history = data.collections.history;
-            const legacy = storage.getItem(KEYS.history);
-            if (data.revision !== 1 || legacy === null || !Array.isArray(history) || history.length === 0 ||
-                !history.every(entry => entry && JSON.stringify(readScopedHistoryEntry(entry, session)) === JSON.stringify(entry)) ||
-                !mayRecoverHistory()) return { ok: true, quarantined };
-            let input;
-            try { input = JSON.parse(legacy); } catch { return { ok: true, quarantined }; }
-            if (!Array.isArray(input)) return { ok: true, quarantined };
-            const converted = migrateHistory(input, session, connection);
-            if (!converted.complete) return { ok: true, quarantined };
-            const ids = new Set(history.map(entry => entry.id));
-            const additional = converted.entries.filter(entry => !ids.has(entry.id));
-            const snapshot = { ...data, revision: data.revision + 1,
-                collections: { ...data.collections, history: [...history, ...additional] } };
-            const journal = {
-                snapshot, retire: { history: await this._digest(legacy) },
-                quarantined: quarantined.filter(key => key !== KEYS.history), baseDigest: await this._digest(base),
-            };
-            journal.journalDigest = await this._digest(JSON.stringify(journal));
-            assertCurrent();
-            if (storage.getItem(KEYS.history) !== legacy || !mayRecoverHistory()) throw new Error();
-            const raw = this._saveJournal(journalKey, dataKey, base, journal, assertCurrent);
-            return { ok: true, quarantined: await this._install(session, raw, assertCurrent, authorizeRepair) };
+            const pendingUpgrade = data.legacyUpgradeRevision === data.revision ||
+                (legacyVerified && this._eligibleHistoryBase(data));
+            const upgradeRecord = pendingUpgrade ? storage.getItem(dataKey) : null;
+            const requiresHistoryPermission = pendingUpgrade && !!data.collections.history?.length;
+            if (pendingUpgrade) this._validateSnapshot(data, context);
+            if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission };
         } catch (error) {
             if (error?.message === LEGACY_RECOVERY_REQUIRED) throw error;
             throw new Error('Account migration could not be completed');
         }
     }
 
-    _saveJournal(journalKey, dataKey, base, journal, assertCurrent) {
+    finishLegacyUpgrade(session, upgradeRecord, current) {
+        if (upgradeRecord === null) return;
+        try {
+            const storage = this._storage;
+            const key = accountDataKey(session.ownerId);
+            const data = readAccountData(storage, session);
+            if (!this._eligibleHistoryBase(data) || !current() || storage.getItem(key) !== upgradeRecord) throw new Error();
+            const { legacyUpgradeRevision, ...settled } = data;
+            const raw = JSON.stringify({ ...settled, legacyUpgradeComplete: true });
+            storage.setItem(key, raw);
+            if (storage.getItem(key) !== raw) throw new Error();
+        } catch {
+            throw new Error('Account migration could not be completed');
+        }
+    }
+
+    _eligibleHistoryBase(data) {
+        // Prior builds staged revision 1 without provenance. An explicit empty history
+        // can be a deletion, whereas an empty collection set was written by migration.
+        return data.legacyUpgradeComplete !== true && (data.revision === data.legacyUpgradeRevision ||
+            (data.revision === 1 && (Object.keys(data.collections).length === 0 || data.collections.history?.length > 0)));
+    }
+
+    _validateSnapshot(snapshot, { session, connection }) {
+        if (!fields(snapshot, ['version', 'ownerId', 'sourceId', 'revision', 'legacyUpgradeRevision', 'collections'])) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        const history = snapshot.collections.history;
+        if (history !== undefined && (!Array.isArray(history) || !history.every(entry => entry &&
+            JSON.stringify(readScopedHistoryEntry(entry, session, connection.credentials)) === JSON.stringify(entry)))) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        for (const [name, value] of Object.entries(snapshot.collections)) {
+            if (name === 'history') continue;
+            const clean = Object.prototype.hasOwnProperty.call(CLEANERS, name) && CLEANERS[name](value, connection.credentials);
+            if (!clean || JSON.stringify(clean) !== JSON.stringify(value)) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+    }
+
+    _proveHistory(legacy, { session, connection, legacyVerified, mayRecoverHistory }) {
+        if (legacy === null || !legacyVerified) return null;
+        let input;
+        try { input = JSON.parse(legacy); } catch { return null; }
+        if (!Array.isArray(input)) return null;
+        const converted = migrateHistory(input, session, connection);
+        return converted.complete && mayRecoverHistory() ? converted.entries : null;
+    }
+
+    _mergeHistory(data, additional, revision) {
+        if (!Number.isSafeInteger(revision)) throw new Error();
+        const history = data.collections.history ?? [];
+        const ids = new Set(history.map(entry => entry.id));
+        return { ...data, revision, legacyUpgradeRevision: revision, collections: {
+            ...data.collections, history: [...history, ...additional.filter(entry => !ids.has(entry.id))],
+        } };
+    }
+
+    async _saveJournal({ journalKey, dataKey, assertCurrent, mayRecoverHistory }, prior, base, journal, legacy) {
         const storage = this._storage;
+        const journalDigest = await this._digest(JSON.stringify(journal));
         assertCurrent();
-        if (storage.getItem(journalKey) !== null || storage.getItem(dataKey) !== base) throw new Error();
-        const raw = JSON.stringify(journal);
+        if ((journal.snapshot.collections.history?.length || 'history' in journal.retire) && !mayRecoverHistory()) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        if (storage.getItem(journalKey) !== prior || storage.getItem(dataKey) !== base ||
+            (legacy !== undefined && storage.getItem(KEYS.history) !== legacy)) throw new Error();
+        const raw = JSON.stringify({ ...journal, journalDigest });
         storage.setItem(journalKey, raw);
         if (storage.getItem(journalKey) !== raw) throw new Error();
         return raw;
     }
 
-    async _install(session, journalRaw, assertCurrent, authorizeRepair) {
+    async _install(context, journalRaw, allowRestage = true) {
+        const { session, legacyVerified, mayRecoverHistory, journalKey, dataKey, assertCurrent } = context;
         const storage = this._storage;
-        const journalKey = accountUpgradeKey(session.ownerId);
-        const dataKey = accountDataKey(session.ownerId);
         const { journalDigest, ...journal } = JSON.parse(journalRaw);
         const { snapshot, retire, quarantined, baseDigest } = journal;
-        if (snapshot?.version !== 1 || snapshot.ownerId !== session.ownerId
-            || snapshot.sourceId !== session.sourceId || snapshot.revision !== (baseDigest === undefined ? 1 : 2)
-            || !isObject(snapshot.collections) || !isObject(retire) || !Array.isArray(quarantined)
-            || Object.keys(retire).some(key => !Object.prototype.hasOwnProperty.call(KEYS, key))
-            || journalDigest !== await this._digest(JSON.stringify(journal))) throw new Error();
+        const revision = snapshot?.revision;
+        if (!fields(journal, ['snapshot', 'retire', 'quarantined', 'baseDigest']) ||
+            snapshot?.version !== 1 || snapshot.ownerId !== session.ownerId || snapshot.sourceId !== session.sourceId ||
+            !Number.isSafeInteger(revision) || (baseDigest === undefined ? revision !== 1 : revision < 2) ||
+            (snapshot.legacyUpgradeRevision !== undefined && snapshot.legacyUpgradeRevision !== revision) ||
+            !isObject(snapshot.collections) || !fields(retire, Object.keys(KEYS)) ||
+            !Array.isArray(quarantined) || quarantined.some(key => !Object.values(KEYS).includes(key)) ||
+            journalDigest !== await this._digest(JSON.stringify(journal))) throw new Error();
 
-        const serialized = JSON.stringify(snapshot);
-        const before = storage.getItem(dataKey);
+        this._validateSnapshot(snapshot, context);
+        const requiresHistoryPermission = !!snapshot.collections.history?.length || 'history' in retire;
         const checkJournal = () => {
             assertCurrent();
-            if (baseDigest !== undefined && !authorizeRepair()) throw new Error();
+            if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            if ((baseDigest !== undefined || (this._guardQuarantine && snapshot.legacyUpgradeRevision !== undefined)) &&
+                !legacyVerified) throw new Error();
             if (storage.getItem(journalKey) !== journalRaw) throw new Error();
         };
+        checkJournal();
+        const serialized = JSON.stringify(snapshot);
+        const before = storage.getItem(dataKey);
+        const installing = before !== serialized;
+        if (installing && (baseDigest === undefined ? before !== null : before === null ||
+            baseDigest !== await this._digest(before))) throw new Error();
+
+        const legacy = storage.getItem(KEYS.history);
+        const legacyDigest = legacy === null ? null : await this._digest(legacy);
+        if (allowRestage && legacyDigest !== null && legacyDigest !== retire.history) {
+            const additional = this._proveHistory(legacy, context);
+            if (additional) {
+                const replacement = {
+                    ...journal,
+                    snapshot: this._mergeHistory(snapshot, additional, installing ? revision : revision + 1),
+                    retire: { ...retire, history: legacyDigest },
+                    quarantined: quarantined.filter(key => key !== KEYS.history),
+                };
+                if (!installing) replacement.baseDigest = await this._digest(before);
+                checkJournal();
+                const updated = await this._saveJournal(context, journalRaw, before, replacement, legacy);
+                return this._install(context, updated, false);
+            }
+        }
+
         const verifiedRetirements = new Map();
         for (const [collection, digest] of Object.entries(retire)) {
             const key = KEYS[collection];
@@ -353,9 +440,6 @@ export class AccountMigration {
                 verifiedRetirements.set(key, value);
             } else if (!quarantined.includes(key)) quarantined.push(key);
         }
-        const installing = before !== serialized;
-        if (installing && (baseDigest === undefined ? before !== null : before === null ||
-            baseDigest !== await this._digest(before))) throw new Error();
         checkJournal();
         if (storage.getItem(dataKey) !== before) throw new Error();
         if (this._guardQuarantine && legacyAccountDataStatus(storage, verifiedRetirements) === 'unsafe') {
@@ -368,6 +452,7 @@ export class AccountMigration {
         };
         checkInstalled();
         for (const [key, value] of verifiedRetirements) {
+            checkInstalled();
             if (storage.getItem(key) === value) {
                 storage.removeItem(key);
                 if (storage.getItem(key) !== null) throw new Error();
@@ -382,7 +467,8 @@ export class AccountMigration {
     async _stage(session, connection, mayRecoverHistory) {
         const retire = {};
         const quarantined = [];
-        const snapshot = { version: 1, ownerId: session.ownerId, sourceId: session.sourceId, revision: 1, collections: {} };
+        const snapshot = { version: 1, ownerId: session.ownerId, sourceId: session.sourceId, revision: 1,
+            ...(this._guardQuarantine && { legacyUpgradeRevision: 1 }), collections: {} };
         for (const [collection, key] of Object.entries(KEYS)) {
             const raw = this._storage.getItem(key);
             if (raw == null) continue;
@@ -396,7 +482,7 @@ export class AccountMigration {
                     complete = converted.complete;
                     snapshot.collections.history = converted.entries;
                 } else if (this._proveLegacyKey({ session, key, raw }) === true) {
-                    const cleaned = cleanAccountCollection(collection, value);
+                    const cleaned = CLEANERS[collection]?.(value, connection.credentials) ?? value;
                     complete = verifyCollection(collection, value, cleaned);
                     if (complete && collection !== 'recovery') snapshot.collections[collection] = cleaned;
                 }
@@ -404,6 +490,6 @@ export class AccountMigration {
             if (complete) retire[collection] = await this._digest(raw);
             else quarantined.push(key);
         }
-        return { snapshot, retire, quarantined, journalDigest: await this._digest(JSON.stringify({ snapshot, retire, quarantined })) };
+        return { snapshot, retire, quarantined };
     }
 }

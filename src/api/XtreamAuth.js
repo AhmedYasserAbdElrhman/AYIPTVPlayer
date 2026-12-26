@@ -114,15 +114,27 @@ class XtreamAuth {
         let loadedConnection = null;
         let durable = null;
         let bindLegacy = false;
+        let migration = null;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
             && (!bindLegacy || scope.retention.canRestore(null))
             && (!legacyContext || legacyContext.current())
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
+        const preferences = scope?.retention && createPreferencesStorage(scope.storage, scope.settingsOptions.catalog);
+        const mayRecoverHistory = (guard = mayPublish) => {
+            if (!preferences) return true;
+            const result = preferences.read({ ...binding, kind: 'account' }, guard);
+            if (!result.ok) throw new Error('Cannot load account preferences');
+            return (result.values['privacy.record'] ?? 'history-progress') === 'history-progress';
+        };
+        const requireHistoryPermission = (guard = mayPublish) => {
+            if (migration?.requiresHistoryPermission && !mayRecoverHistory(guard)) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        };
         const maySave = () => {
             if (!mayPublish()) return false;
             requireSafeLegacyData(scope);
+            requireHistoryPermission();
             return true;
         };
         if (scope) {
@@ -167,15 +179,8 @@ class XtreamAuth {
             }
             bindLegacy = legacyVerified && !!scope.retention;
             if (legacyVerified) legacy = scope.legacyPreferences?.(binding, legacyContext ? legacyContext.ui : Settings.ui);
-            const preferences = scope.retention && createPreferencesStorage(scope.storage, scope.settingsOptions.catalog);
-            await scope.migration.run({
-                session: binding, connection: loadedConnection ?? connection, current: mayPublish, legacyVerified,
-                mayRecoverHistory: () => {
-                    if (!preferences) return true;
-                    const result = preferences.read({ ...binding, kind: 'account' }, mayPublish);
-                    if (!result.ok) throw new Error('Cannot load account preferences');
-                    return (result.values['privacy.record'] ?? 'history-progress') === 'history-progress';
-                },
+            migration = await scope.migration.run({
+                session: binding, connection: loadedConnection ?? connection, current: mayPublish, legacyVerified, mayRecoverHistory,
             });
             requireEligible();
             requireSafeLegacyData(scope);
@@ -194,6 +199,12 @@ class XtreamAuth {
         });
         const publish = confirmedState => {
             if (scope && confirmedState) expectedState = confirmedState;
+            if (migration?.upgradeRecord && scope.retention) {
+                const verified = () => current() && durable() && !this.hasPendingLegacyLogout() &&
+                    scope.isCandidateEligible(binding) && admission.current();
+                requireHistoryPermission(verified);
+                scope.migration.finishLegacyUpgrade(binding, migration.upgradeRecord, verified);
+            }
             if (admission && !admission.activate()) {
                 this._retireSession();
                 Settings.forgetConnection();
@@ -221,13 +232,17 @@ class XtreamAuth {
                     bindLegacy = false;
                     publish(confirmed);
                 };
+                requireHistoryPermission();
                 if (restoring || loadedConnection) {
                     requireSafeLegacyData(scope);
-                    publishLegacy(Settings.bindVerifiedSession(binding, loadedConnection));
+                    let confirmed;
+                    try { confirmed = Settings.bindVerifiedSession(binding, loadedConnection); }
+                    catch { throw new Error('Cannot save verified connection'); }
+                    publishLegacy(confirmed);
                 } else await Settings.commitConnection(connection, binding, maySave, publishLegacy);
             } catch (error) {
                 bridge.dispose();
-                if (current() && persisted()) Settings.forgetConnection();
+                if (current()) Settings.forgetConnection();
                 throw error;
             }
             ensureCurrent();
@@ -448,7 +463,8 @@ class XtreamAuth {
             return await this._authenticate(Settings.export(true), true, signal);
         } catch (error) {
             if (!signal?.aborted && this._request === expectedRequest) {
-                if ([LEGACY_RECOVERY_REQUIRED, 'Account migration could not be completed', 'Cannot load account preferences'].includes(error?.message)) {
+                if ([LEGACY_RECOVERY_REQUIRED, 'Account migration could not be completed', 'Cannot load account preferences',
+                    'Cannot save verified connection'].includes(error?.message)) {
                     this._restoreError = new Error(error.message);
                     Settings.forgetConnection();
                 }
