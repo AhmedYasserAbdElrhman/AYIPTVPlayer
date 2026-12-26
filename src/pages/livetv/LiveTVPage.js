@@ -1,3 +1,4 @@
+import CategorySidebar from '../../components/FamilyPrompt/CategorySidebar.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
 import { familyText } from '../../i18n/FamilyText.js';
@@ -68,6 +69,9 @@ class LiveTVPage {
         this._playlist = playlist;
         this._xtreamLive = xtreamLive;
         this._family = family?.access;
+        this._categorySidebar = new CategorySidebar('live', family,
+            () => this._region === 2 && this.isAccountCurrent() && this._visCatEls[this._catIdx],
+            () => this._refreshFamilyCatalogue());
         this._familyPrompt = family?.prompt;
         this._browse = browse;
         this._guideContext = guideContext;
@@ -537,7 +541,11 @@ class LiveTVPage {
             invoker: this._el.familyLock, current,
         });
         if (!result?.ok || !current()) return;
-        if (this._familyLocked(this._guidePlaying)) this._stop();
+        return this._refreshFamilyCatalogue();
+    }
+
+    async _refreshFamilyCatalogue() {
+        if (this._familyLocked(this._guidePlaying ?? this._returnTune?.stream ?? this._autoCandidate?.stream)) this._stop();
         this._guide?.recheck();
         this._restoreState = { ...this.getState(), playingId: null };
         this._vlist?.destroy();
@@ -653,10 +661,10 @@ class LiveTVPage {
             const btn = e.target.closest('.cat-item');
             if (!btn) return;
             const idx = this._visCatEls.indexOf(btn);
-            if (idx >= 0) {
-                this._focusTo(2, idx);
-                this._pickCat(btn.dataset.cid);
-            }
+            if (idx < 0) return;
+            this._focusTo(2, idx);
+            if (e.target.closest('.cat-item__lock')) this._categorySidebar.focusLock();
+            return this._enter();
         });
     }
 
@@ -706,7 +714,7 @@ class LiveTVPage {
                 this._pickCat(category, false);
                 this._filterCats();
                 this._filterCh();
-                const index = this._visCatEls.findIndex(el => el.dataset.cid === category);
+                const index = this._visCatEls.findIndex(el => el.dataset.cid === this._activeCat);
                 if (!this._inputActive) this._focusTo(2, index);
             }
             return true;
@@ -811,28 +819,11 @@ class LiveTVPage {
     }
 
     _addCat(id, name, count) {
-        const access = this._family;
-        const locked = access && (/^\d+$/.test(id) || this._playlist && /^[a-f0-9]{64}$/.test(id)) && access.isLocked(familyTarget(access, 'live', { id }, true));
-        if (locked) name = familyText('protectedGroup');
-        const el = document.createElement('button');
-        el.className = 'cat-item';
-        el.dataset.cid = String(id);
-
-        const ns = document.createElement('span');
-        ns.className = 'cat-item__name';
-        ns.dir = 'auto';
-        ns.textContent = name;
-
-        const cs = document.createElement('span');
-        cs.className = 'cat-item__count';
-        if (!locked) cs.textContent = formatters().number(count);
-
-        el.appendChild(ns);
-        el.appendChild(cs);
-
-        this._el.catList.appendChild(el);
-        this._catEls.push(el);
-        this._catNameLC.push(name.toLowerCase());
+        const { row, label } = this._categorySidebar.createRow(id, name, count);
+        row.dataset.cid = String(id);
+        this._el.catList.appendChild(row);
+        this._catEls.push(row);
+        this._catNameLC.push(label.toLowerCase());
     }
 
     /* ═══════════════ RENDER CHANNELS — VirtualList + lazy images ═══════════════ */
@@ -933,6 +924,14 @@ class LiveTVPage {
     /* ═══════════════ CATEGORY SELECTION ═══════════════ */
 
     _pickCat(catId, render = true) {
+        if (this._categorySidebar.locked(catId)) {
+            if (!render) catId = ALL_CAT_ID;
+            else return this._categorySidebar.admit(catId, () => this._applyCategory(catId, true));
+        }
+        this._applyCategory(catId, render);
+    }
+
+    _applyCategory(catId, render) {
         if (render) this._browse?.remember(catId);
         if (this._activeCat === catId) return;
         this._activeCat = catId;
@@ -1549,6 +1548,7 @@ class LiveTVPage {
     }
 
     _right() {
+        if (this._categorySidebar.clearLockFocus()) return;
         switch (this._region) {
             case 0: case 1: case 2:
                 if (this._viewStreams.length) this._focusTo(4, this._chIdx);
@@ -1564,6 +1564,7 @@ class LiveTVPage {
     }
 
     _left() {
+        if (this._region === 2) return this._categorySidebar.focusLock();
         switch (this._region) {
             case 3: case 4:
                 this._focusTo(2, this._catIdx);
@@ -1583,7 +1584,8 @@ class LiveTVPage {
                 break;
             case 2: {
                 const el = this._visCatEls[this._catIdx];
-                if (el) this._pickCat(el.dataset.cid);
+                if (el && this._categorySidebar.lockFocus) return this._categorySidebar.toggle(el.dataset.cid);
+                if (el) return this._pickCat(el.dataset.cid);
                 break;
             }
             case 3:
@@ -1613,6 +1615,7 @@ class LiveTVPage {
     /* ═══════════════ FOCUS — 2 DOM writes max ═══════════════ */
 
     _focusTo(region, index) {
+        this._categorySidebar.clearLockFocus();
         // Remove old
         if (this._prev) {
             const c = this._prev.className;

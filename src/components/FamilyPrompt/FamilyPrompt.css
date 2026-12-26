@@ -63,3 +63,56 @@
     content: '🔒';
     font-size: 1.35em;
 }
+
+/* The lock sits on the outer edge of the sidebar in both reading directions. */
+.cat-item[data-locked] { padding: 0; gap: 0; align-items: stretch; }
+.cat-item__select, .cat-item__lock {
+    display: flex;
+    align-items: center;
+    color: inherit;
+    font: inherit;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+.cat-item__select {
+    flex: 1;
+    min-width: 0;
+    gap: 10px;
+    padding: 12px 4px;
+    padding-inline-end: 14px;
+    text-align: start;
+}
+.cat-item__lock {
+    position: relative;
+    justify-content: center;
+    flex: 0 0 52px;
+    min-height: 58px;
+    border-radius: 8px;
+}
+.cat-item__lock::before, .cat-item__lock::after {
+    content: '';
+    position: absolute;
+    border: 3px solid currentColor;
+}
+.cat-item__lock::before {
+    width: 12px;
+    height: 10px;
+    top: calc(50% - 14px);
+    border-radius: 10px 10px 0 0;
+    border-bottom: 0;
+}
+.cat-item__lock::after {
+    width: 20px;
+    height: 14px;
+    top: calc(50% - 4px);
+    border-radius: 4px;
+}
+.cat-item[data-locked="false"] .cat-item__lock::before { margin-inline-start: 12px; border-inline-end: 0; }
+.cat-item[data-locked="true"] .cat-item__lock::after { background: currentColor; }
+.cat-item[data-lock-focus].focused { box-shadow: none; border-inline-start-color: transparent; }
+.cat-item[data-lock-focus] .cat-item__lock, .cat-item__lock:hover {
+    box-shadow: inset 0 0 0 3px var(--border-focus);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.25);
+    color: #fff;
+}
