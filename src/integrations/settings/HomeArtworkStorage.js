@@ -1,7 +1,8 @@
 // A small, disposable cache of decoded previews. Provider URLs never enter storage.
 export const homeArtworkKey = ownerId => 'iptv_home_artwork.' + ownerId;
 const MAX_AGE = 24 * 60 * 60 * 1000;
-const MAX_PREVIEW = 12 * 1024;
+const PREVIEW_VERSION = 2;
+const MAX_PREVIEW = 20 * 1024;
 const MAX_STORAGE = 512 * 1024;
 const validId = /^(live|movie|series):\d{1,24}$/;
 const validCategory = /^\d{1,24}$/;
@@ -11,11 +12,14 @@ const validPreview = preview => typeof preview === 'string' && preview.length <=
 export function createHomeArtworkCache(storage, { ownerId, sourceId }, current, clock = Date.now) {
     const key = homeArtworkKey(ownerId);
     const entries = new Map();
+    let firstCards = new Set();
+    let storedSize = 0;
     try {
         const raw = current() && storage.getItem(key);
         if (raw && raw.length <= MAX_STORAGE) {
             const record = JSON.parse(raw);
             if (record.version === 1 && record.ownerId === ownerId && record.sourceId === sourceId) {
+                storedSize = raw.length;
                 for (const [id, entry] of Object.entries(record.entries)) {
                     if (validId.test(id) && validCategory.test(entry?.category) && validPreview(entry?.preview) &&
                         Number.isFinite(entry.savedAt)) entries.set(id, entry);
@@ -34,15 +38,18 @@ export function createHomeArtworkCache(storage, { ownerId, sourceId }, current, 
         try {
             if (!entries.size) {
                 storage.removeItem(key);
+                storedSize = 0;
                 return true;
             }
             const serialize = () => JSON.stringify({ version: 1, ownerId, sourceId, entries: Object.fromEntries(entries) });
             let raw = serialize();
             while (raw.length > MAX_STORAGE) {
-                entries.delete(entries.keys().next().value);
+                const oldest = [...entries.keys()].find(id => !firstCards.has(id));
+                entries.delete(oldest ?? entries.keys().next().value);
                 raw = serialize();
             }
             storage.setItem(key, raw);
+            storedSize = raw.length;
             return true;
         } catch { return false; }
     }
@@ -52,14 +59,22 @@ export function createHomeArtworkCache(storage, { ownerId, sourceId }, current, 
             const entry = current() && entries.get(id);
             if (entry && fresh(entry)) return { category: entry.category, preview: entry.preview };
         },
+        needsPreview(id) {
+            if (!current()) return false;
+            const entry = entries.get(id);
+            if (entry) return entry.version !== PREVIEW_VERSION || !fresh(entry);
+            // Avoid repeatedly fetching offscreen cards that would evict each other.
+            return firstCards.has(id) || storedSize + MAX_PREVIEW <= MAX_STORAGE;
+        },
         put(id, category, preview) {
             if (!current() || !validId.test(id) || !validCategory.test(category) || !validPreview(preview)) return false;
             entries.delete(id);
-            entries.set(id, { category, preview, savedAt: clock() });
+            entries.set(id, { category, preview, savedAt: clock(), version: PREVIEW_VERSION });
             return persist();
         },
-        prune(keep) {
+        prune(keep, priority = firstCards) {
             if (!current()) return;
+            firstCards = priority;
             let changed = false;
             for (const [id, entry] of entries) {
                 if (!fresh(entry) || !keep(id, entry.category)) changed = entries.delete(id) || changed;
@@ -69,17 +84,34 @@ export function createHomeArtworkCache(storage, { ownerId, sourceId }, current, 
     };
 }
 
-export function encodeHomePreview(image) {
+function readPreview(blob) {
+    return new Promise(resolve => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reader.onabort = () => resolve();
+        reader.readAsDataURL(blob);
+    });
+}
+
+// Match the centred cover crop. The Home image area ranges from 254 × 223
+// to 254 × 134 as the episode row arrives, so keep enough height for both.
+export async function encodeHomePreview(image) {
     try {
         const { naturalWidth, naturalHeight } = image;
         if (!naturalWidth || !naturalHeight) return;
-        const scale = Math.min(1, 144 / Math.max(naturalWidth, naturalHeight));
+        const width = Math.min(naturalWidth, naturalHeight * 2);
+        const height = Math.min(naturalHeight, naturalWidth * 0.9);
+        const x = (naturalWidth - width) / 2;
+        const y = (naturalHeight - height) / 2;
         const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(naturalHeight * scale));
-        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-        for (const quality of [0.7, 0.45]) {
-            const preview = canvas.toDataURL('image/jpeg', quality);
+        for (const [limit, quality] of [[280, 0.76], [256, 0.65], [254, 0.48]]) {
+            canvas.width = Math.min(width, limit);
+            canvas.height = Math.max(1, Math.round(height * canvas.width / width));
+            canvas.getContext('2d').drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+            // Skip the FileReader allocation if base64 alone would exceed the budget.
+            if (!blob || 4 * Math.ceil(blob.size / 3) + 'data:image/jpeg;base64,'.length > MAX_PREVIEW) continue;
+            const preview = await readPreview(blob);
             if (validPreview(preview)) return preview;
         }
     } catch { /* Cross-origin images may require a CORS-enabled request. */ }
@@ -107,7 +139,9 @@ function loadPreview(url, signal) {
 
 // Give native loads for the visible cards priority, then fill the missing previews
 // for both rows in the background with one anonymous image request at a time.
-export function createHomeArtworkWarmup({ load = loadPreview, schedule = callback => setTimeout(callback, 250) } = {}) {
+export function createHomeArtworkWarmup({
+    load = loadPreview, encode = encodeHomePreview, schedule = callback => setTimeout(callback, 250),
+} = {}) {
     const controller = new AbortController();
     const pending = new Map();
     let running = false;
@@ -117,7 +151,7 @@ export function createHomeArtworkWarmup({ load = loadPreview, schedule = callbac
             const [id, task] = pending.entries().next().value;
             try {
                 if (task.needed()) {
-                    const preview = await load(task.url, controller.signal);
+                    const preview = task.image ? await encode(task.image) : await load(task.url, controller.signal);
                     if (preview && !controller.signal.aborted && task.needed()) task.save(preview);
                 }
             } catch { /* Native artwork remains available on cache failures. */ }
@@ -127,6 +161,10 @@ export function createHomeArtworkWarmup({ load = loadPreview, schedule = callbac
     }
 
     return {
+        supply(id, url, image) {
+            const task = pending.get(id);
+            if (task?.url === url && task.needed()) task.image = image;
+        },
         add(id, url, needed, save) {
             if (controller.signal.aborted || pending.has(id)) return;
             pending.set(id, { url, needed, save });

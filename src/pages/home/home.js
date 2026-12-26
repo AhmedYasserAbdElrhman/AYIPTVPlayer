@@ -21,7 +21,9 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import { canShowEpisodes, observeEpisodes, readEpisodes } from '../../services/EpisodeFeed.js';
-import { createHomeArtworkCache, createHomeArtworkWarmup, encodeHomePreview } from '../../integrations/settings/HomeArtworkStorage.js';
+import { createHomeArtworkCache, createHomeArtworkWarmup } from '../../integrations/settings/HomeArtworkStorage.js';
+
+const FIRST_SCREEN_CARDS = 8;
 
 function catalogueArtwork(item) {
     const url = item?.cover || item?.stream_icon;
@@ -74,7 +76,6 @@ class HomePage {
         if (binding && browse && !playlist) {
             this._previewCache = createHomeArtworkCache(scope.storage, binding,
                 () => !this._isDestroyed && this._accountCurrent());
-            this._previewPending = new Set();
             this._previewWarmup = createHomeArtworkWarmup();
         }
         this._container = null;
@@ -628,21 +629,10 @@ class HomePage {
     _prunePreviews() {
         if (!this._previewCache) return;
         const visible = new Set([...this._recentItems, ...this._favouriteItems].map(item => item.id));
-        this._previewCache.prune((id, category) => visible.has(id) && this._allowsPreview(id, category));
-    }
-
-    _savePreview(card, url, category, image) {
-        const id = card.dataset.itemId;
-        const current = () => !this._isDestroyed && this._accountCurrent() && card.isConnected &&
-            !card.dataset.familyProtected && this._artwork.get(id) === url && this._allowsPreview(id, category);
-        if (this._previewPending.has(id) || !current()) return;
-        this._previewPending.add(id);
-        setTimeout(() => {
-            this._previewPending.delete(id);
-            if (!current()) return;
-            const preview = encodeHomePreview(image);
-            if (preview) this._previewCache.put(id, category, preview);
-        }, 0);
+        // Reserve the first screen of both tabs even when Favourites exceeds the cache budget.
+        const firstCards = new Set([this._recentItems, this._favouriteItems]
+            .flatMap(row => row.slice(0, FIRST_SCREEN_CARDS).map(item => item.id)));
+        this._previewCache.prune((id, category) => visible.has(id) && this._allowsPreview(id, category), firstCards);
     }
 
     // Scoped records omit provider URLs. Keep only the current Home rows' matches
@@ -665,12 +655,13 @@ class HomePage {
         }
         this._previewCache?.prune((id, category) => !id.startsWith(type + ':') ||
             matches.get(id.slice(type.length + 1))?.category === category);
-        for (const [id, match] of matches) {
+        for (const id of wanted) {
+            const match = matches.get(id);
             if (!match?.url) continue;
             const itemId = type + ':' + id;
             this._artwork.set(itemId, match.url);
             this._previewWarmup?.add(itemId, match.url, () =>
-                !this._isDestroyed && this._accountCurrent() && !this._previewCache.get(itemId) &&
+                !this._isDestroyed && this._accountCurrent() && this._previewCache.needsPreview(itemId) &&
                 this._artwork.get(itemId) === match.url && this._allowsPreview(itemId, match.category) &&
                 (this._recentItems.some(item => item.id === itemId) || this._favouriteItems.some(item => item.id === itemId)),
             preview => this._previewCache.put(itemId, match.category, preview));
@@ -684,7 +675,7 @@ class HomePage {
                 if (url) RecentCard.setThumbnail(card, url, {
                     type, artwork, resizeThumbnail: cards === this._recentCards, current: this._accountCurrent,
                     ...(this._previewCache && { replace: true, crossOrigin: true,
-                        onLoad: img => this._savePreview(card, url, match.category, img) }),
+                        onLoad: img => this._previewWarmup?.supply(itemId, url, img) }),
                 });
                 else if (this._previewCache && !this._previewCache.get(itemId)) {
                     card.querySelector('img[data-cached-artwork]')?.remove();
@@ -732,6 +723,14 @@ class HomePage {
 
         this._renderFavourites();
         this._renderRecentItems();
+
+        // Start decoding local previews before webOS composites the first visible row.
+        if (!this._previewCache) return;
+        const active = this._showFavourites ? this._favouriteCards : this._recentCards;
+        for (const card of active.slice(0, FIRST_SCREEN_CARDS)) {
+            const image = card.querySelector?.('img[data-cached-artwork]');
+            image?.decode?.().catch(() => { /* Native artwork can still replace it. */ });
+        }
     }
 
     _removeCard(card) {

@@ -364,6 +364,27 @@ test('scoped Home preferences display at most fifteen recent cards and retain al
     assert.equal(hidden._rows[2].length, 100);
 });
 
+test('Home requests early decoding only for cached images on the first screen of the active tab', async t => {
+    const { default: WatchHistoryService } = await import('../src/services/WatchHistoryService.js');
+    t.mock.method(WatchHistoryService, 'getRecent', () => []);
+    const page = home();
+    t.mock.method(FavouritesService, 'getAll', () => page._favouriteItems);
+    page._els.recentEmpty = button();
+    page._previewCache = { prune() {} };
+    const decoded = [];
+    page._createRecentCard = ({ id }) => ({
+        ...button(id),
+        querySelector: selector => selector === 'img[data-cached-artwork]' && id !== '1'
+            ? { decode: async () => { decoded.push(id); } } : null,
+    });
+    page._loadRecentItems();
+    assert.deepEqual(decoded, ['0', '2', '3', '4', '5', '6', '7']);
+    page._showFavourites = false;
+    decoded.length = 0;
+    page._loadRecentItems();
+    assert.deepEqual(decoded, []);
+});
+
 test('synthetic Home benchmark mounts 100 favorites and prepares 15 recent thumbnails without network', async t => {
     const previousDocument = globalThis.document;
     const { default: WatchHistoryService } = await import('../src/services/WatchHistoryService.js');

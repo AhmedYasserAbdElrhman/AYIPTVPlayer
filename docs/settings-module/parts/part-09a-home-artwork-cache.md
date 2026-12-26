@@ -37,3 +37,25 @@ To capture the initial render, reloaded the same installed bundle through the in
 | Movies catalogue response finished | 4.605 s |
 
 The first cached image decoded about 0.56 seconds before the first catalogue response finished. The observer recorded all 27 cached previews during the run. The close-and-relaunch confirms persistence. The timed values come from the instrumented reload and are a single device sample.
+
+## First-frame poster quality
+
+The original 144 px limit applied to the longest edge. A 342 × 513 portrait became a 96 × 144 JPEG. Home stretched that preview across a 254 px card until the catalogue supplied the full poster. Replacing the preview on the same card caused the visible change in sharpness.
+
+Home now saves a centred crop that covers both card heights, before and after New Episodes arrives. It tries a 280 px wide JPEG, then 256 or 254 px if the encoded image exceeds 20 KiB. It never enlarges the source. JPEG decoded faster than WebP in the LG comparison. The first eight cards in each tab get priority within the existing 512 KiB limit.
+
+The active tab starts decoding its first cached images without waiting for a catalogue. A single background queue reuses loaded images and encodes previews asynchronously. Fresh card-sized previews skip repeat encoding. An old preview can appear during migration. A new item needs its source image before Home can cache it.
+
+### LG measurements with a warm cache
+
+The inspector sampled the installed app on the same TV with caching enabled. Times are relative to navigation on reload. In every run the first sample with Home cards had seven complete images with nonzero natural widths. This measures image availability in the page. Check visual sharpness on the TV by closing and reopening the app, watching the first row as New Episodes arrives, then switching to Favourites.
+
+| Measurement | Original | Updated |
+| --- | --- | --- |
+| Six visible portrait widths | 96 px | 256 or 280 px |
+| First sample with all seven images | 1.425, 1.237 s | 1.165, 1.316, 1.250 s |
+| Serialized cache for 25 unique items | 131,577 characters | 404,541 characters |
+| Frame intervals over 50 ms in the next 3.5 s | 8, 6 | 7, 7, 6 |
+| Longest interval per run | 133, 140 ms | 133, 299, 167 ms |
+
+The first catalogue response arrived at 1.862–1.914 s in the updated runs. The 299 ms interval began at 4.639 s in one run. Its cause is unconfirmed. These samples show comparable initial availability and leave some uncertainty about frame pacing.
