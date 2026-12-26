@@ -349,6 +349,19 @@ function cleanNotifications(value, containsCredential) {
     };
 }
 
+function recoveredNotifications(raw, data, containsCredential) {
+    if (raw == null || data.legacyNotificationsRecovered !== undefined || data.revision === Number.MAX_SAFE_INTEGER) return null;
+    const value = parseLegacyJson(raw);
+    if (!recognizableCompanion('notifications', value, containsCredential) || !Object.keys(value.subscriptions).length) return null;
+    const incoming = cleanNotifications(value, containsCredential);
+    if (!verifyCollection('notifications', value, incoming)) return null;
+    const existing = data.collections.notifications;
+    if (existing === undefined) return incoming;
+    if (!verifyCollection('notifications', existing, cleanNotifications(existing))) return null;
+    // Keep the current account's check settings, results and any newer episode baselines.
+    return { ...existing, subscriptions: { ...incoming.subscriptions, ...existing.subscriptions } };
+}
+
 function cleanChannelOutputs(values) {
     return Object.fromEntries(Object.entries(isObject(values) ? values : {}).filter(([id, output]) =>
         isMediaId(id) && Number(id) > 0 && ['hls', 'ts'].includes(output)));
@@ -452,11 +465,14 @@ export class AccountMigration {
             if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
             const slotsCurrent = verifiedQuarantine && (() => storage.getItem(KEYS.history) === null &&
                 verifiedQuarantine.current() && storage.getItem(journalKey) === null);
-            // A prior release settled history alone. Only the exact favourites bytes
-            // bound to this owner, source and saved credential envelope can follow it.
-            const favourites = verifiedQuarantine && (pendingUpgrade || data.legacyUpgradeComplete === true)
-                ? recoveredFavourites(verifiedQuarantine.originals.get(KEYS.favourites), data, containsCredential) : null;
-            const upgradeRecord = pendingUpgrade || favourites ? { dataRecord, pendingUpgrade, slotsCurrent, favourites } : null;
+            // Earlier upgrades settled history and favourites separately. Recover only
+            // the exact slots verified for this owner, source and saved credentials.
+            const originals = verifiedQuarantine && (pendingUpgrade || data.legacyUpgradeComplete === true)
+                ? verifiedQuarantine.originals : null;
+            const favourites = recoveredFavourites(originals?.get(KEYS.favourites), data, containsCredential);
+            const notifications = recoveredNotifications(originals?.get(KEYS.notifications), data, containsCredential);
+            const upgradeRecord = pendingUpgrade || favourites || notifications
+                ? { dataRecord, pendingUpgrade, slotsCurrent, favourites, notifications } : null;
             return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission,
                 quarantineCurrent: slotsCurrent && (() => slotsCurrent() && storage.getItem(dataKey) === dataRecord) };
         } catch (error) {
@@ -470,7 +486,7 @@ export class AccountMigration {
         try {
             const storage = this._storage;
             const key = accountDataKey(session.ownerId);
-            const { dataRecord, pendingUpgrade, slotsCurrent, favourites } = upgradeRecord;
+            const { dataRecord, pendingUpgrade, slotsCurrent, favourites, notifications } = upgradeRecord;
             let data = readAccountData(storage, session);
             let expected = dataRecord;
             const unchanged = () => current() && (!slotsCurrent || slotsCurrent()) && storage.getItem(key) === expected;
@@ -484,9 +500,13 @@ export class AccountMigration {
                 storage.setItem(key, expected);
                 if (storage.getItem(key) !== expected) throw new Error();
             }
-            if (!favourites) return;
-            const next = JSON.stringify({ ...data, revision: data.revision + 1, legacyFavouritesRecovered: true,
-                collections: { ...data.collections, favourites } });
+            if (!favourites && !notifications) return;
+            const next = JSON.stringify({
+                ...data, revision: data.revision + 1,
+                ...(favourites && { legacyFavouritesRecovered: true }),
+                ...(notifications && { legacyNotificationsRecovered: true }),
+                collections: { ...data.collections, ...(favourites && { favourites }), ...(notifications && { notifications }) },
+            });
             if (!unchanged()) throw new Error();
             // Import and mark once in one write. Quota denial leaves the settled
             // account available and eligible for a retry on the next startup.
