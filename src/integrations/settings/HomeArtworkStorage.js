@@ -84,3 +84,60 @@ export function encodeHomePreview(image) {
         }
     } catch { /* Cross-origin images may require a CORS-enabled request. */ }
 }
+
+function loadPreview(url, signal) {
+    return new Promise(resolve => {
+        const image = new Image();
+        function finish(preview) {
+            clearTimeout(timeout);
+            signal.removeEventListener('abort', cancel);
+            image.onload = image.onerror = null;
+            if (!preview) image.removeAttribute('src');
+            resolve(preview);
+        }
+        const cancel = () => finish();
+        const timeout = setTimeout(cancel, 5000);
+        signal.addEventListener('abort', cancel, { once: true });
+        image.crossOrigin = 'anonymous';
+        image.onload = () => finish(encodeHomePreview(image));
+        image.onerror = cancel;
+        image.src = url;
+    });
+}
+
+// Give native loads for the visible cards priority, then fill the missing previews
+// for both rows in the background with one anonymous image request at a time.
+export function createHomeArtworkWarmup({ load = loadPreview, schedule = callback => setTimeout(callback, 250) } = {}) {
+    const controller = new AbortController();
+    const pending = new Map();
+    let running = false;
+
+    async function drain() {
+        while (!controller.signal.aborted && pending.size) {
+            const [id, task] = pending.entries().next().value;
+            try {
+                if (task.needed()) {
+                    const preview = await load(task.url, controller.signal);
+                    if (preview && !controller.signal.aborted && task.needed()) task.save(preview);
+                }
+            } catch { /* Native artwork remains available on cache failures. */ }
+            pending.delete(id);
+        }
+        running = false;
+    }
+
+    return {
+        add(id, url, needed, save) {
+            if (controller.signal.aborted || pending.has(id)) return;
+            pending.set(id, { url, needed, save });
+            if (!running) {
+                running = true;
+                schedule(drain);
+            }
+        },
+        stop() {
+            controller.abort();
+            pending.clear();
+        },
+    };
+}

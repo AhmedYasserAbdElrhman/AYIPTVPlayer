@@ -49,3 +49,36 @@ test('Home preview cache prunes removed cards and explicit invalidations', () =>
     cache.prune(() => false);
     assert.equal(f.map.size, 0);
 });
+
+test('background artwork warms one missing preview at a time and cancels on departure', async () => {
+    const { createHomeArtworkWarmup } = await import('../src/integrations/settings/HomeArtworkStorage.js');
+    const started = [];
+    const saved = [];
+    const finishes = [];
+    const warmup = createHomeArtworkWarmup({
+        schedule: callback => setTimeout(callback, 0),
+        load(url, signal) {
+            started.push(url);
+            return new Promise(resolve => {
+                finishes.push({ resolve, signal });
+                signal.addEventListener('abort', () => resolve(), { once: true });
+            });
+        },
+    });
+    const ready = () => new Promise(resolve => setTimeout(resolve, 15));
+    warmup.add('existing', 'existing', () => false, value => saved.push(value));
+    warmup.add('first', 'first', () => true, value => saved.push(value));
+    warmup.add('first', 'duplicate', () => true, value => saved.push(value));
+    warmup.add('second', 'second', () => true, value => saved.push(value));
+    warmup.add('third', 'third', () => true, value => saved.push(value));
+    await ready();
+    assert.deepEqual(started, ['first']);
+    finishes[0].resolve(preview);
+    await ready();
+    assert.deepEqual(started, ['first', 'second']);
+    assert.deepEqual(saved, [preview]);
+    warmup.stop();
+    assert.equal(finishes[1].signal.aborted, true);
+    await ready();
+    assert.deepEqual(started, ['first', 'second']);
+});

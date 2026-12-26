@@ -14,4 +14,10 @@ Node v20.12.2 passed 672 tests on the implementation. A packaged build and a hea
 
 The first LG run reached Login with a pending-cleanup message. Read-only inspection found the saved account still present and matched the TV bundle to a local bundle built with an empty Vite settings environment. On an upgraded device keep `VITE_SETTINGS_MODULE=1`. Keep `VITE_SETTINGS_PLAYLISTS=1` if playlist support was already active. Put the values in that worktree's ignored `.env` before packaging and install over the current app. Check the generated bundle before installing.
 
-For the cold-to-warm LG comparison, open both Home rows and scroll to warm the previews. Close and relaunch the app without reinstalling. Compare when visible previews decode with when the catalogue requests finish. The corrected warm start on LG remains to be measured. Use aggregate timings and counts in debug reports.
+For the cold-to-warm LG comparison, open both Home rows and scroll to warm the previews. Close and relaunch the app without reinstalling. Compare when visible previews decode with when the catalogue requests finish. Use aggregate timings and counts in debug reports.
+
+## Automatic warm-up follow-up
+
+The corrected LG bundle initially had seven stored previews. Scrolling both rows filled all 27. After reloading, the 10 Last Watched and 17 Favourites previews appeared at about 1.76 seconds. The first Live, Series and Movies catalogue responses completed at 2.25, 4.93 and 11.35 seconds from navigation.
+
+The follow-up allows visible images to start first, then fills missing previews from both rows one request at a time. It skips entries already cached, cancels on leaving Home and rechecks ownership, artwork settings and family restrictions before writing. Chrome verified a cold open that cached all 27 previews without opening Favourites or scrolling. On reopening, all 27 decoded before the intentionally delayed catalogue answered. Automatic warm-up still needs a device run.

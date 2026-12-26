@@ -20,7 +20,7 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
-import { createHomeArtworkCache, encodeHomePreview } from '../../integrations/settings/HomeArtworkStorage.js';
+import { createHomeArtworkCache, createHomeArtworkWarmup, encodeHomePreview } from '../../integrations/settings/HomeArtworkStorage.js';
 
 function catalogueArtwork(item) {
     const url = item?.cover || item?.stream_icon;
@@ -73,6 +73,7 @@ class HomePage {
             this._previewCache = createHomeArtworkCache(scope.storage, binding,
                 () => !this._isDestroyed && this._accountCurrent());
             this._previewPending = new Set();
+            this._previewWarmup = createHomeArtworkWarmup();
         }
         this._container = null;
         this._keyHandler = this._onKeyDown.bind(this);
@@ -154,6 +155,7 @@ class HomePage {
 
     destroy() {
         this._isDestroyed = true;
+        this._previewWarmup?.stop();
         this._artwork.clear();
         this._progressPicker?.destroy();
         this._episodeAccess?.abort();
@@ -653,7 +655,14 @@ class HomePage {
         this._previewCache?.prune((id, category) => !id.startsWith(type + ':') ||
             matches.get(id.slice(type.length + 1))?.category === category);
         for (const [id, match] of matches) {
-            if (match?.url) this._artwork.set(type + ':' + id, match.url);
+            if (!match?.url) continue;
+            const itemId = type + ':' + id;
+            this._artwork.set(itemId, match.url);
+            this._previewWarmup?.add(itemId, match.url, () =>
+                !this._isDestroyed && this._accountCurrent() && !this._previewCache.get(itemId) &&
+                this._artwork.get(itemId) === match.url && this._allowsPreview(itemId, match.category) &&
+                (this._recentItems.some(item => item.id === itemId) || this._favouriteItems.some(item => item.id === itemId)),
+            preview => this._previewCache.put(itemId, match.category, preview));
         }
         for (const cards of [this._recentCards, this._favouriteCards]) {
             for (const card of cards) {
