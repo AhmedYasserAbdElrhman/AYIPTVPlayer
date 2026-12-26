@@ -53,23 +53,22 @@ class Settings {
         const commit = await SettingsStorage.prepareSave({ ...this.export(), server, credentials, accountSession });
         if (!current()) throw new Error('Sign-in superseded');
         const confirmedState = commit();
-        ++this._saveRevision;
-        this.accountSession = accountSession;
-        this.server = { ...server };
-        this.credentials = { ...credentials };
+        this.applyVerifiedConnection({ server, credentials }, accountSession);
         publish(confirmedState);
         this._notify('connection', this.export());
     }
 
     bindVerifiedSession(session, connection) {
         const confirmed = SettingsStorage.bindVerifiedSession(session);
-        ++this._saveRevision;
-        this.accountSession = session;
-        if (connection) {
-            this.server = { ...connection.server };
-            this.credentials = { ...connection.credentials };
-        }
+        this.applyVerifiedConnection(connection ?? this, session);
         return confirmed;
+    }
+
+    applyVerifiedConnection({ server, credentials }, accountSession) {
+        ++this._saveRevision;
+        this.accountSession = accountSession;
+        this.server = { ...server };
+        this.credentials = { ...credentials };
     }
 
     /**

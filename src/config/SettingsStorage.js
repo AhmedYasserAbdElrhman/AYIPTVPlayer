@@ -80,12 +80,13 @@ class SettingsStorage {
         return raw !== null && canRestore(JSON.parse(raw)?.accountSession);
     }
 
-    /** Read the previous loaded owner and UI for an already verified manual retry. */
-    static async readUnboundLegacyAccount() {
+    /** Read the exact loaded account for a verified manual retry. */
+    static async readLoadedAccount(canRestore = session => session == null) {
         const raw = localStorage.getItem(STORAGE_KEY);
         const state = this.readProtectedState();
-        const current = () => this._loadedAnchor === raw && localStorage.getItem(STORAGE_KEY) === raw;
-        if (!state || state.accountSession != null || !current()) throw new Error('Unresolved local account data');
+        const current = () => !!state && this._loadedAnchor === raw && localStorage.getItem(STORAGE_KEY) === raw &&
+            !this.hasPendingLegacyLogout() && canRestore(state.accountSession);
+        if (!current()) throw new Error('Unresolved local account data');
         const credentials = await this._decrypt(state.anchor);
         if (!current()) throw new Error('Unresolved local account data');
         return {

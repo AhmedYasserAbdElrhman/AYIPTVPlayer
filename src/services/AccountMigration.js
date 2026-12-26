@@ -21,8 +21,18 @@ export function clearLegacyAccountData(getStorage) {
     return complete;
 }
 
+const COMPANION_KEYS = Object.entries(KEYS).filter(([collection]) => collection !== 'history');
+const QUARANTINE_KIND = 'legacy-history-repair-quarantine-v1';
+const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
 export const accountDataKey = ownerId => `iptv_account_data.${ownerId}`;
 export const accountUpgradeKey = ownerId => `iptv_account_upgrade.${ownerId}`;
+
+export const HISTORY_RECENT_LIMIT = 50;
+export function retainsMigratedHistory(data) {
+    return data.legacyUpgradeComplete === true && (data.retainMigratedHistory === true ||
+        (Array.isArray(data.collections.history) && data.collections.history.length > HISTORY_RECENT_LIMIT));
+}
 
 function verifyCollection(collection, input, cleaned) {
     if (collection === 'favourites') {
@@ -65,13 +75,14 @@ const safeArtwork = (value, containsCredential) => value == null ||
     (legacyArt(value) && !containsCredential?.(value));
 const fields = (value, allowed) => isObject(value) && Object.keys(value).every(key => allowed.includes(key));
 
-function safeLegacyFavourites(value, containsCredential) {
+function safeLegacyFavourites(value, containsCredential, opaqueArtwork = false) {
     return Array.isArray(value) && value.every(item =>
-        fields(item, ['id', 'type', 'name', 'meta', 'thumbnail', 'addedAt']) &&
+        (opaqueArtwork ? isObject(item) : fields(item, ['id', 'type', 'name', 'meta', 'thumbnail', 'addedAt'])) &&
         ['live', 'movie', 'series'].includes(item.type) &&
         (isMediaId(item.id) || (typeof item.id === 'string' && item.id.startsWith(item.type + ':') && compositeId.test(item.id))) &&
         safeDisplay(item.name, containsCredential) && safeDisplay(item.meta, containsCredential) &&
-        safeArtwork(item.thumbnail, containsCredential) && optional(safeNumber, item.addedAt));
+        (opaqueArtwork ? optional(value => typeof value === 'string', item.thumbnail) :
+            safeArtwork(item.thumbnail, containsCredential)) && optional(safeNumber, item.addedAt));
 }
 
 function safeLegacyProgress(value) {
@@ -105,6 +116,35 @@ const SAFE_QUARANTINE = {
         fields(value.subscriptions, []) && Array.isArray(value.results) && value.results.length === 0,
 };
 
+function recognizableCompanion(collection, value, containsCredential) {
+    switch (collection) {
+        case 'favourites':
+            return safeLegacyFavourites(value, containsCredential, true);
+        case 'progress':
+            return safeLegacyProgress(value);
+        case 'notifications':
+            return fields(value, ['enabled', 'subscriptions', 'results', 'lastSuccess']) &&
+                optional(flag => typeof flag === 'boolean', value.enabled) && optional(safeNumber, value.lastSuccess) &&
+                Array.isArray(value.results) && value.results.length === 0 && isObject(value.subscriptions) &&
+                Object.entries(value.subscriptions).every(([id, sub]) =>
+                    fields(sub, ['seriesId', 'seriesName', 'thumbnail', 'subscribedAt', 'baselineEpisodeIds']) &&
+                    isMediaId(id) && String(sub.seriesId) === id && safeDisplay(sub.seriesName, containsCredential) &&
+                    optional(art => typeof art === 'string', sub.thumbnail) && optional(safeNumber, sub.subscribedAt) &&
+                    Array.isArray(sub.baselineEpisodeIds) && sub.baselineEpisodeIds.every(isMediaId));
+        case 'recovery':
+            return fields(value, ['savedAt', 'historyId', 'liveState', 'progressKey', 'currentTime',
+                'replay', 'fromDetails', 'listPage', 'listState']) &&
+                safeNumber(value.savedAt) && typeof value.historyId === 'string' && compositeId.test(value.historyId) &&
+                (isObject(value.liveState) || (safeNumber(value.currentTime) &&
+                    typeof value.progressKey === 'string' && compositeId.test(value.progressKey))) &&
+                optional(isObject, value.replay) && optional(isObject, value.listState) &&
+                optional(flag => typeof flag === 'boolean', value.fromDetails) &&
+                optional(page => typeof page === 'string', value.listPage);
+        default:
+            return false;
+    }
+}
+
 /** Legacy bytes stay untouched and outside scoped readers. Unknown layouts fail closed. */
 export const LEGACY_RECOVERY_REQUIRED = 'Legacy account data requires safe recovery';
 
@@ -134,12 +174,13 @@ function parseLegacyJson(raw) {
     return value;
 }
 
-export function legacyAccountDataStatus(storage, { verifiedRetirements, containsCredential } = {}) {
+export function legacyAccountDataStatus(storage, { verifiedRetirements, verifiedQuarantine, containsCredential } = {}) {
     let quarantined = false;
     for (const [collection, key] of Object.entries(KEYS)) {
         const raw = storage.getItem(key);
         if (raw === null || verifiedRetirements?.get(key) === raw) continue;
         quarantined = true;
+        if (verifiedQuarantine?.get(key) === raw) continue;
         try {
             if (!SAFE_QUARANTINE[collection]?.(parseLegacyJson(raw), containsCredential)) return 'unsafe';
         } catch { return 'unsafe'; }
@@ -318,19 +359,23 @@ async function sha256(value) {
  * digests of exact originals eligible for retirement. Legacy recovery is transient.
  */
 export class AccountMigration {
-    constructor({ storage, digest = sha256, proveLegacyKey = () => false, guardQuarantine = false }) {
+    constructor({ storage, digest = sha256, proveLegacyKey = () => false, guardQuarantine = false,
+        protect, unprotect }) {
         this._storage = storage;
         this._digest = digest;
         this._proveLegacyKey = proveLegacyKey;
         this._guardQuarantine = guardQuarantine;
+        this._protect = protect;
+        this._unprotect = unprotect;
     }
 
-    async run({ session, connection, current, legacyVerified, mayRecoverHistory = () => true,
+    async run({ session, connection, current, legacyVerified, quarantineAnchor, mayRecoverHistory = () => true,
         containsCredential = value => containsCredentialText(value, connection.credentials) }) {
         const storage = this._storage;
         const journalKey = accountUpgradeKey(session.ownerId);
         const dataKey = accountDataKey(session.ownerId);
-        const context = { session, connection, legacyVerified, mayRecoverHistory, containsCredential, journalKey, dataKey,
+        const context = { session, connection, legacyVerified, mayRecoverHistory, containsCredential,
+            journalKey, dataKey, quarantineAnchor,
             assertCurrent: () => { if (!current()) throw new Error(); } };
         try {
             context.assertCurrent();
@@ -338,12 +383,12 @@ export class AccountMigration {
             const existing = readAccountData(storage, session);
             let quarantined = [];
             if (pending !== null) {
-                quarantined = await this._install(context, pending);
+                quarantined = await this._install(context, pending, { allowQuarantine: true });
             } else if (legacyVerified && existing.revision === 0) {
                 const journal = await this._stage(context);
                 const raw = await this._saveJournal(context, null, null, journal);
                 quarantined = await this._install(context, raw);
-            } else if (legacyVerified && this._eligibleHistoryBase(existing)) {
+            } else if (legacyVerified && existing.legacyQuarantine === undefined && this._eligibleHistoryBase(existing)) {
                 this._validateSnapshot(existing, context);
                 const base = storage.getItem(dataKey);
                 const legacy = storage.getItem(KEYS.history);
@@ -360,14 +405,22 @@ export class AccountMigration {
             }
 
             context.assertCurrent();
+            const dataRecord = storage.getItem(dataKey);
             const data = readAccountData(storage, session);
+            if (data.legacyQuarantine !== undefined) parseLegacyJson(dataRecord);
+            const verifiedQuarantine = this._guardQuarantine ? await this._readQuarantine(context, data) : null;
+            context.assertCurrent();
+            if (storage.getItem(dataKey) !== dataRecord) throw new Error();
             const pendingUpgrade = data.legacyUpgradeRevision === data.revision ||
                 (legacyVerified && this._eligibleHistoryBase(data));
-            const upgradeRecord = pendingUpgrade ? storage.getItem(dataKey) : null;
+            const upgradeRecord = pendingUpgrade ? dataRecord : null;
             const requiresHistoryPermission = pendingUpgrade && !!data.collections.history?.length;
             if (pendingUpgrade) this._validateSnapshot(data, context);
             if (requiresHistoryPermission && !mayRecoverHistory()) throw new Error(LEGACY_RECOVERY_REQUIRED);
-            return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission };
+            return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission,
+                quarantineCurrent: verifiedQuarantine && (() => storage.getItem(KEYS.history) === null &&
+                    verifiedQuarantine.current() &&
+                    storage.getItem(dataKey) === dataRecord) };
         } catch (error) {
             if (error?.message === LEGACY_RECOVERY_REQUIRED) throw error;
             throw new Error('Account migration could not be completed');
@@ -382,7 +435,9 @@ export class AccountMigration {
             const data = readAccountData(storage, session);
             if (!this._eligibleHistoryBase(data) || !current() || storage.getItem(key) !== upgradeRecord) throw new Error();
             const { legacyUpgradeRevision, ...settled } = data;
-            const raw = JSON.stringify({ ...settled, legacyUpgradeComplete: true });
+            const complete = { ...settled, legacyUpgradeComplete: true };
+            if (retainsMigratedHistory(complete)) complete.retainMigratedHistory = true;
+            const raw = JSON.stringify(complete);
             storage.setItem(key, raw);
             if (storage.getItem(key) !== raw) throw new Error();
         } catch {
@@ -401,7 +456,11 @@ export class AccountMigration {
     }
 
     _validateSnapshot(snapshot, { session, containsCredential }) {
-        if (!fields(snapshot, ['version', 'ownerId', 'sourceId', 'revision', 'legacyUpgradeRevision', 'collections'])) {
+        if (!fields(snapshot, ['version', 'ownerId', 'sourceId', 'revision', 'legacyUpgradeRevision',
+            'legacyQuarantine', 'collections']) || snapshot.version !== 1 || snapshot.ownerId !== session.ownerId ||
+            snapshot.sourceId !== session.sourceId || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1 ||
+            !isObject(snapshot.collections) ||
+            (snapshot.legacyQuarantine !== undefined && typeof snapshot.legacyQuarantine !== 'string')) {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         const history = snapshot.collections.history;
@@ -438,7 +497,8 @@ export class AccountMigration {
         } };
     }
 
-    async _saveJournal({ journalKey, dataKey, assertCurrent, mayRecoverHistory }, prior, base, journal, legacy) {
+    async _saveJournal({ journalKey, dataKey, assertCurrent, mayRecoverHistory }, prior, base, journal, legacy,
+        inputsCurrent = () => true) {
         const storage = this._storage;
         const journalDigest = await this._digest(JSON.stringify(journal));
         assertCurrent();
@@ -446,14 +506,61 @@ export class AccountMigration {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         if (storage.getItem(journalKey) !== prior || storage.getItem(dataKey) !== base ||
-            (legacy !== undefined && storage.getItem(KEYS.history) !== legacy)) throw new Error();
+            (legacy !== undefined && storage.getItem(KEYS.history) !== legacy) || !inputsCurrent()) throw new Error();
         const raw = JSON.stringify({ ...journal, journalDigest });
         storage.setItem(journalKey, raw);
         if (storage.getItem(journalKey) !== raw) throw new Error();
         return raw;
     }
 
-    async _install(context, journalRaw, allowRestage = true) {
+    async _readQuarantine({ session, quarantineAnchor }, data) {
+        if (data.legacyQuarantine === undefined) return null;
+        if (quarantineAnchor === undefined) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        const { ownerId, sourceId } = session;
+        const proof = parseLegacyJson(await this._unprotect(data.legacyQuarantine));
+        if (proof.kind !== QUARANTINE_KIND || proof.ownerId !== ownerId || proof.sourceId !== sourceId ||
+            proof.anchor !== await this._digest(quarantineAnchor) || !Number.isSafeInteger(proof.revision) ||
+            proof.revision < 2 || proof.revision > data.revision || !isDigest(proof.history) || !isDigest(proof.retirement) ||
+            !fields(proof.slots, COMPANION_KEYS.map(([name]) => name))) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        if (data.legacyUpgradeRevision !== undefined && (data.legacyUpgradeRevision !== proof.revision ||
+            proof.history !== await this._digest(JSON.stringify(data.collections.history)))) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        const originals = new Map();
+        for (const [collection, key] of COMPANION_KEYS) {
+            const value = this._storage.getItem(key);
+            const expected = proof.slots[collection];
+            if (value === null ? expected !== null : !isDigest(expected) || await this._digest(value) !== expected) {
+                throw new Error(LEGACY_RECOVERY_REQUIRED);
+            }
+            originals.set(key, value);
+        }
+        const current = () => [...originals].every(([key, value]) => this._storage.getItem(key) === value);
+        if (!current()) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        return { originals, current, retirement: proof.retirement };
+    }
+
+    async _protectQuarantine(context, revision, history, retirement) {
+        const { session, quarantineAnchor, containsCredential } = context;
+        const slots = {};
+        const originals = new Map();
+        for (const [collection, key] of COMPANION_KEYS) {
+            const value = this._storage.getItem(key);
+            if (value !== null && !recognizableCompanion(collection, parseLegacyJson(value), containsCredential)) {
+                throw new Error(LEGACY_RECOVERY_REQUIRED);
+            }
+            slots[collection] = value === null ? null : await this._digest(value);
+            originals.set(key, value);
+        }
+        const token = await this._protect(JSON.stringify({
+            kind: QUARANTINE_KIND, ownerId: session.ownerId, sourceId: session.sourceId,
+            anchor: await this._digest(quarantineAnchor), revision,
+            history: await this._digest(JSON.stringify(history)), retirement, slots,
+        }));
+        return { token, current: () => [...originals].every(([key, value]) => this._storage.getItem(key) === value) };
+    }
+
+    async _install(context, journalRaw, { allowRestage = true, allowQuarantine = false } = {}) {
         const { session, legacyVerified, mayRecoverHistory, containsCredential, journalKey, dataKey, assertCurrent } = context;
         const storage = this._storage;
         const { journalDigest, ...journal } = parseLegacyJson(journalRaw);
@@ -493,6 +600,7 @@ export class AccountMigration {
         const historyChanged = legacy === null
             ? installing && (stagedHistoryDiffers || retire.history !== undefined)
             : legacyDigest !== retire.history;
+        if (snapshot.legacyQuarantine !== undefined && historyChanged) throw new Error(LEGACY_RECOVERY_REQUIRED);
         if (allowRestage && historyChanged) {
             const additional = legacy === null && legacyVerified && mayRecoverHistory()
                 ? [] : this._proveHistory(legacy, context);
@@ -510,7 +618,7 @@ export class AccountMigration {
                 if (!installing) replacement.baseDigest = await this._digest(before);
                 checkJournal();
                 const updated = await this._saveJournal(context, journalRaw, before, replacement, legacy);
-                return this._install(context, updated, false);
+                return this._install(context, updated, { allowRestage: false });
             }
             if (stagedHistoryDiffers && this._guardQuarantine) throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
@@ -528,13 +636,48 @@ export class AccountMigration {
         checkJournal();
         if (storage.getItem(dataKey) !== before || storage.getItem(KEYS.history) !== legacy ||
             (!allowRestage && historyChanged && installing && this._guardQuarantine)) throw new Error();
-        if (this._guardQuarantine && legacyAccountDataStatus(storage, { verifiedRetirements, containsCredential }) === 'unsafe') {
-            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        const proof = this._guardQuarantine ? await this._readQuarantine(context, snapshot) : null;
+        if (proof && (Object.keys(retire).length !== 1 || retire.history !== proof.retirement ||
+            (legacy !== null && !verifiedRetirements.has(KEYS.history)))) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        const checkInputs = () => {
+            checkJournal();
+            if (storage.getItem(dataKey) !== before || storage.getItem(KEYS.history) !== legacy ||
+                (proof && !proof.current())) throw new Error(LEGACY_RECOVERY_REQUIRED);
+        };
+        checkInputs();
+        if (this._guardQuarantine && legacyAccountDataStatus(storage, {
+            verifiedRetirements, verifiedQuarantine: proof?.originals, containsCredential,
+        }) === 'unsafe') {
+            // Only a preexisting owner-verified repair can authorize companion isolation.
+            // Reprove its exact current history before extending the journal.
+            const additional = allowQuarantine && legacyVerified && context.quarantineAnchor !== undefined &&
+                this._protect && isDigest(baseDigest) && snapshot.legacyUpgradeRevision === revision &&
+                Object.keys(retire).length === 1 && verifiedRetirements.has(KEYS.history) && this._proveHistory(legacy, context);
+            if (!additional?.length) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            const original = installed ?? snapshot;
+            this._validateSnapshot(original, context);
+            if (!this._eligibleHistoryBase(original) || (installing && original.revision !== revision - 1) ||
+                JSON.stringify(this._mergeHistory(original, additional, revision)) !== serialized) {
+                throw new Error(LEGACY_RECOVERY_REQUIRED);
+            }
+            const nextRevision = installing ? revision : revision + 1;
+            if (!Number.isSafeInteger(nextRevision)) throw new Error();
+            const isolated = await this._protectQuarantine(context, nextRevision, snapshot.collections.history, retire.history);
+            const replacement = {
+                ...journal,
+                snapshot: { ...snapshot, revision: nextRevision, legacyUpgradeRevision: nextRevision,
+                    legacyQuarantine: isolated.token },
+                baseDigest: installing ? baseDigest : await this._digest(before),
+            };
+            checkInputs();
+            const updated = await this._saveJournal(context, journalRaw, before, replacement, legacy, isolated.current);
+            return this._install(context, updated, { allowRestage: false });
         }
         if (installing) storage.setItem(dataKey, serialized);
         const checkInstalled = () => {
             checkJournal();
             if (storage.getItem(dataKey) !== serialized) throw new Error();
+            if (proof && !proof.current()) throw new Error(LEGACY_RECOVERY_REQUIRED);
         };
         checkInstalled();
         for (const [key, value] of verifiedRetirements) {
@@ -542,9 +685,11 @@ export class AccountMigration {
             if (storage.getItem(key) === value) {
                 storage.removeItem(key);
                 if (storage.getItem(key) !== null) throw new Error();
-            } else if (!quarantined.includes(key)) quarantined.push(key);
+            } else if (proof) throw new Error(LEGACY_RECOVERY_REQUIRED);
+            else if (!quarantined.includes(key)) quarantined.push(key);
         }
         checkInstalled();
+        if (proof && storage.getItem(KEYS.history) !== null) throw new Error(LEGACY_RECOVERY_REQUIRED);
         storage.removeItem(journalKey);
         if (storage.getItem(journalKey) !== null) throw new Error();
         return quarantined;

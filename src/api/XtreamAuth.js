@@ -10,17 +10,21 @@ import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
 import {
-    clearLegacyAccountData, containsCredentialText, legacyAccountDataStatus, initialEpisodeChecks, LEGACY_RECOVERY_REQUIRED,
+    clearLegacyAccountData, containsCredentialText, legacyAccountDataStatus, initialEpisodeChecks,
+    readAccountData, LEGACY_RECOVERY_REQUIRED,
 } from '../services/AccountMigration.js';
 import { createPreferencesStorage } from '../integrations/settings/PreferencesStorage.js';
 import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
 
-function requireSafeLegacyData(scope, containsCredential = value => containsCredentialText(value, Settings.credentials)) {
+function requireSafeLegacyData(scope, containsCredential = value => containsCredentialText(value, Settings.credentials),
+    quarantineCurrent) {
     if (!scope?.retention) return;
     let status;
-    try { status = legacyAccountDataStatus(scope.storage, { containsCredential }); }
-    catch { throw new Error('Account migration could not be completed'); }
+    try {
+        status = quarantineCurrent ? (quarantineCurrent() ? 'quarantined' : 'unsafe') :
+            legacyAccountDataStatus(scope.storage, { containsCredential });
+    } catch { throw new Error('Account migration could not be completed'); }
     if (status === 'unsafe') throw new Error(LEGACY_RECOVERY_REQUIRED);
 }
 
@@ -114,6 +118,7 @@ class XtreamAuth {
         let loadedConnection = null;
         let durable = null;
         let bindLegacy = false;
+        let retryBound = false;
         let migration = null;
         let expectedState = initialState;
         const mayPublish = () => current() && !this.hasPendingLegacyLogout() && persisted()
@@ -147,7 +152,7 @@ class XtreamAuth {
             const saved = state?.accountSession;
             if (!restoring && state && !saved && scope.retention) {
                 if (!scope.retention.canRestore(null)) throw new Error(LEGACY_RECOVERY_REQUIRED);
-                legacyContext = await SettingsStorage.readUnboundLegacyAccount();
+                legacyContext = await SettingsStorage.readLoadedAccount();
                 ensureCurrent();
                 if (!persisted() || !matchesVerifiedLegacyAccount(connection, authResponse.userInfo.username, legacyContext)) {
                     throw new Error('Unresolved local account data');
@@ -159,26 +164,38 @@ class XtreamAuth {
             const identity = await scope.resolve(connection, authResponse.userInfo.username, () => current() && persisted());
             ensureCurrent();
             if (scope.retention) scope.confirmsIdentity(identity);
-            if (restoring && saved && (saved.ownerId !== identity.ownerId || saved.styleId !== identity.styleId
-                || saved.sourceId !== identity.sourceId || !Number.isSafeInteger(saved.generation)
-                || saved.generation < 1)) throw new Error('Cannot verify saved account');
+            const sameSavedOwner = saved?.ownerId === identity.ownerId && saved.styleId === identity.styleId &&
+                saved.sourceId === identity.sourceId;
+            if (!restoring && sameSavedOwner && scope.retention && this._session === null &&
+                readAccountData(scope.storage, identity).legacyQuarantine !== undefined) {
+                if (!scope.retention.canRestore(saved)) throw new Error(LEGACY_RECOVERY_REQUIRED);
+                legacyContext = await SettingsStorage.readLoadedAccount(session => scope.retention.canRestore(session));
+                ensureCurrent();
+                if (!persisted() || !matchesVerifiedLegacyAccount(connection, authResponse.userInfo.username, legacyContext) ||
+                    !legacyContext.matchesPassword(connection.credentials.password)) throw new Error(LEGACY_RECOVERY_REQUIRED);
+                loadedConnection = { ...connection, server: legacyContext.server };
+                retryBound = true;
+            }
+            const restoreBinding = restoring || retryBound;
+            if (restoreBinding && saved && (!sameSavedOwner || !Number.isSafeInteger(saved.generation) ||
+                saved.generation < 1)) throw new Error('Cannot verify saved account');
 
             const prior = saved?.generation ?? this._connectionGeneration;
             if (!Number.isSafeInteger(prior) || prior < 0 || prior >= Number.MAX_SAFE_INTEGER) {
                 throw new Error('Cannot verify account generation');
             }
-            const activationId = restoring ? (saved?.activationId ?? identity.sourceId) : scope.issueSessionId();
+            const activationId = restoreBinding ? (saved?.activationId ?? identity.sourceId) : scope.issueSessionId();
             if (typeof activationId !== 'string' || !/^[a-z0-9_-]{16,128}$/i.test(activationId)) {
                 throw new Error('Cannot verify account activation');
             }
-            binding = Object.freeze({ ...identity, activationId, generation: restoring && saved ? prior : prior + 1 });
+            binding = Object.freeze({ ...identity, activationId, generation: restoreBinding && saved ? prior : prior + 1 });
             admission = scope.admit(binding);
             captureAdmission(admission);
             requireEligible();
             // Only a verified match to the previous saved context can claim legacy data.
-            const legacyVerified = (restoring && !!state && !saved) || !!legacyContext;
+            const legacyVerified = !saved && ((restoring && !!state) || !!legacyContext);
             if (scope.retention && (admission?.returning || legacyVerified ||
-                (restoring && saved?.suppressAppearanceOffer === true))) {
+                (restoreBinding && saved?.suppressAppearanceOffer === true))) {
                 binding = Object.freeze({ ...binding, suppressAppearanceOffer: true });
             }
             bindLegacy = legacyVerified && !!scope.retention;
@@ -186,14 +203,16 @@ class XtreamAuth {
             migration = await scope.migration.run({
                 session: binding, connection: loadedConnection ?? connection, current: mayPublish,
                 legacyVerified, mayRecoverHistory, containsCredential,
+                quarantineAnchor: scope.retention && (restoreBinding || (bindLegacy && loadedConnection))
+                    ? state?.anchor : undefined,
             });
             requireEligible();
-            requireSafeLegacyData(scope, containsCredential);
+            requireSafeLegacyData(scope, containsCredential, migration?.quarantineCurrent);
             durable = () => {
                 const latest = SettingsStorage.readProtectedState();
                 return !!latest && JSON.stringify(latest) === JSON.stringify(expectedState);
             };
-            if (restoring && !durable()) throw new Error('Cannot verify saved account');
+            if (restoreBinding && !durable()) throw new Error('Cannot verify saved account');
         }
 
         const bridge = scope && createSettingsBridge({
@@ -203,7 +222,7 @@ class XtreamAuth {
                 && candidate.generation === binding.generation && (bindLegacy ? mayPublish() : scope.isCurrent(binding)),
         });
         const publish = confirmedState => {
-            requireSafeLegacyData(scope, containsCredential);
+            requireSafeLegacyData(scope, containsCredential, migration?.quarantineCurrent);
             if (scope && confirmedState) expectedState = confirmedState;
             if (migration?.upgradeRecord && scope.retention) {
                 const verified = () => current() && durable() && !this.hasPendingLegacyLogout() &&
@@ -240,7 +259,7 @@ class XtreamAuth {
                 };
                 requireHistoryPermission();
                 if (restoring || loadedConnection) {
-                    requireSafeLegacyData(scope, containsCredential);
+                    requireSafeLegacyData(scope, containsCredential, migration?.quarantineCurrent);
                     let confirmed;
                     try { confirmed = Settings.bindVerifiedSession(binding, loadedConnection); }
                     catch { throw new Error('Cannot save verified connection'); }
@@ -255,7 +274,17 @@ class XtreamAuth {
             return authResponse;
         }
 
-        if (restoring) publish();
+        if (retryBound) {
+            try {
+                if (!migration.quarantineCurrent) throw new Error(LEGACY_RECOVERY_REQUIRED);
+                Settings.applyVerifiedConnection(loadedConnection, binding);
+                publish();
+            } catch (error) {
+                bridge.dispose();
+                if (current()) Settings.forgetConnection();
+                throw error;
+            }
+        } else if (restoring) publish();
         else {
             try { await Settings.commitConnection(connection, binding, maySave, publish); }
             catch (error) {
