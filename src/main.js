@@ -454,6 +454,7 @@ export class App {
         if (page !== this._currentPage || !current()) return;
         if (settingsReturn) page.restoreSettingsReturn(settingsReturn);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.HOME);
+        await page.offerProgressRecovery();
     }
 
     _showSettings(homeReturn, skipPush = false) {

@@ -78,9 +78,12 @@ export function seekTarget(seconds, duration, ranges) {
     return nearest;
 }
 
+export const PROGRESS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+export const MIN_RESUME_SECONDS = 10;
+
 export function resumePosition(progress, duration = progress?.duration, ranges) {
     const time = progress?.currentTime;
-    if (!Number.isFinite(time) || time < 10 || progress.percentage >= 95 ||
+    if (!Number.isFinite(time) || time < MIN_RESUME_SECONDS || progress.percentage >= 95 ||
         (Number.isFinite(progress.duration) && time >= progress.duration * 0.95)) return null;
     if (duration === undefined) return time;
     if (time >= duration * 0.95) return null;

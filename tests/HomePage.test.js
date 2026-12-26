@@ -431,3 +431,50 @@ test('synthetic Home benchmark mounts 100 favorites and prepares 15 recent thumb
     t.diagnostic('Synthetic Home open and thumbnail preparation · ' + summarize(opens));
     t.diagnostic('Synthetic Home focus through 100 favorites · ' + summarize(moves));
 });
+
+test('Home asks once before importing legacy positions and refreshes Continue only on confirmation', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { default: progress } = await import('../src/services/PlaybackProgressService.js');
+    const { doc, element, key, pop } = fixture(t);
+    const page = new HomePage();
+    page._container = element();
+    page._rows[0] = [element()];
+    page._setFocus(0, 0);
+    WebOSBackHandler.pushPageState('home');
+    const restore = t.mock.fn(() => true);
+    const refresh = t.mock.method(page, 'refreshRecentItems', () => {});
+    t.mock.method(progress, 'takeLegacyRecovery', () => restore);
+    await page.offerProgressRecovery();
+    assert.equal(doc.activeElement.textContent, 'Later');
+    key('Enter');
+    pop();
+    assert.equal(restore.mock.callCount(), 0);
+    assert.equal(refresh.mock.callCount(), 0);
+    doc.documentElement.lang = 'ar';
+    await page.offerProgressRecovery();
+    assert.equal(doc.activeElement.textContent, 'لاحقًا');
+    key('ArrowDown');
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    pop();
+    assert.equal(restore.mock.callCount(), 1);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(doc.activeElement, page._rows[0][0]);
+});
+
+test('backgrounding before the recovery picker loads cannot push a hidden layer', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: progress } = await import('../src/services/PlaybackProgressService.js');
+    const { element, doc, stack } = fixture(t);
+    const page = new HomePage();
+    page._container = element();
+    t.mock.method(progress, 'takeLegacyRecovery', () => () => assert.fail('no confirmation'));
+    t.mock.method(page, '_applyEpisodeResults', () => {});
+    const opening = page.offerProgressRecovery();
+    doc.hidden = true;
+    page.onBackground();
+    await opening;
+    assert.equal(stack.length, 0);
+    assert.ok(!page._progressPicker);
+});

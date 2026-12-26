@@ -124,6 +124,10 @@ class HomePage {
     }
 
     onBackground() {
+        if (this._progressPicker?.opening) {
+            this._progressPicker.destroy();
+            this._progressPicker = null;
+        } else this._progressPicker?.close();
         this._familyMembershipRequest = null;
         if (this._family) {
             this._familyCategories.clear();
@@ -137,11 +141,13 @@ class HomePage {
     onForeground() {
         this._checkFamilyCategories();
         this._renderNewEpisodes();
+        this.offerProgressRecovery();
     }
 
     destroy() {
         this._isDestroyed = true;
         this._artwork.clear();
+        this._progressPicker?.destroy();
         this._episodeAccess?.abort();
         this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
@@ -251,6 +257,7 @@ class HomePage {
 
     _onKeyDown(e) {
         const action = mapRemoteEvent(e);
+        if (this._progressPicker) return;
         if (this.signOutPicker?.opening || this.signOutPicker?.root) {
             if (this.signOutPicker.opening && action === RemoteActions.BACK && !e.repeat) {
                 e.preventDefault();
@@ -451,7 +458,7 @@ class HomePage {
     }
 
     _openSettings() {
-        if (this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
+        if (this._progressPicker || this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
         this._navigate('settings', this.getSettingsReturn());
     }
 
@@ -910,6 +917,34 @@ class HomePage {
         );
     }
 
+    async offerProgressRecovery() {
+        if (this._playlist || this._isDestroyed || this._progressPicker || this.signOutPicker?.root ||
+            this.signOutPicker?.opening || document.hidden || !this._accountCurrent()) return;
+        const recover = PlaybackProgressService.takeLegacyRecovery();
+        if (!recover) return;
+        const language = document.documentElement.lang || 'en';
+        const text = key => accountText(key, language);
+        const picker = this._progressPicker = new SettingPicker({ translate: text });
+        let restored = false;
+        try {
+            await picker.open(this._container, {
+                title: text('restoreProgress'), detail: text('restoreProgressDetail'),
+                cancelLabel: text('later'), confirmLabel: text('restorePositions'), pendingLabel: text('restoringPositions'),
+                invoker: this._prevFocused, background: this._container.querySelector('.home-page'),
+                direction: language.startsWith('ar') ? 'rtl' : undefined,
+                confirm: () => {
+                    restored = !this._isDestroyed && !document.hidden && this._accountCurrent() && recover();
+                    return restored ? { ok: true } : { ok: false, message: text('restorePositionsFailed') };
+                },
+                onDispose: () => { this._progressPicker = null; },
+                onClose: () => { if (restored) this.refreshRecentItems(); },
+            });
+        } catch {
+            picker.destroy();
+            this._progressPicker = null;
+        }
+    }
+
     _focusLogout() {
         const button = this._els.btnLogout;
         this._setFocus(4, this._rows[4]?.indexOf(button));
@@ -917,7 +952,7 @@ class HomePage {
     }
 
     async _handleLogout() {
-        if (this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
+        if (this._progressPicker || this.signOutPicker?.opening || this.signOutPicker?.root || !this._accountCurrent()) return;
         const language = document.documentElement.lang || 'en';
         const t = key => accountText(key, language);
         const invoker = this._els.btnLogout;

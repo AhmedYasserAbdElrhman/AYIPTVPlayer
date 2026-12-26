@@ -1658,6 +1658,140 @@ test('a settled legacy repair retries favorites after quota denial without alter
     f.preserved();
 });
 
+async function legacyProgressRepair(t) {
+    const f = await pendingLegacyRepair(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const now = Date.now();
+    const entry = (currentTime, updatedAt = now - 60_000) => ({
+        currentTime, duration: 2400, percentage: Math.floor(currentTime / 24), updatedAt,
+    });
+    const positions = {
+        'episode:12:1:108': entry(1140), 'episode:12:2:108': entry(600),
+        'movie:1': entry(620), 'movie:2': entry(800), 'movie:3': entry(9),
+        'movie:4': entry(2280), 'movie:5': entry(200, now - 31 * 86_400_000),
+        'live:6': entry(90), 'series:12': entry(60),
+    };
+    const original = JSON.stringify(positions);
+    f.map.set('iptv_playback_progress', original);
+    f.restart();
+    assert.ok(await f.start());
+    // Reproduce a settled upgrade followed by a brief replay from the beginning.
+    assert.equal(history.add(legacyEpisode(108, 1, 7, now, now)), true);
+    const episode = history.getById('series:12');
+    assert.equal(episode.episodeIdx, 7);
+    const key = episode.getProgressKey();
+    assert.equal(f.progress.saveImmediate(key, 2, 2400), true);
+    assert.equal(f.progress.saveImmediate('movie:2', 150, 2400), true);
+    f.restart();
+    assert.ok(await f.start());
+    return { ...f, key, original, positions, data: () => JSON.parse(f.map.get(f.dataKey)) };
+}
+
+test('confirmed recovery restores the saved minute behind Continue episode 8 and keeps newer playable positions', async t => {
+    const f = await legacyProgressRepair(t);
+    const { resumePosition } = await import('../src/services/PlaybackPolicy.js');
+    const before = f.data();
+    assert.equal(resumePosition(f.progress.get(f.key)), null);
+    assert.equal(f.progress.get('movie:1'), null);
+    const restore = f.progress.takeLegacyRecovery();
+    assert.equal(typeof restore, 'function');
+    assert.equal(f.progress.takeLegacyRecovery(), null);
+    assert.deepEqual(f.data(), before);
+    assert.equal(restore(), true);
+    assert.equal(resumePosition(f.progress.get(f.key)), 1140);
+    assert.equal(resumePosition(f.progress.get('episode:12:2:108')), 600);
+    assert.deepEqual(f.progress.get('movie:1'), f.positions['movie:1']);
+    assert.equal(f.progress.get('movie:2').currentTime, 150);
+    assert.deepEqual(Object.keys(f.data().collections.progress).sort(), [f.key, 'episode:12:2:108', 'movie:1', 'movie:2']);
+    assert.equal(f.data().revision, before.revision + 1);
+    assert.deepEqual(f.data().collections.history, before.collections.history);
+    assert.deepEqual(f.data().collections.notifications, before.collections.notifications);
+    assert.equal(f.map.get('iptv_playback_progress'), f.original);
+    f.progress.clear(f.key);
+    assert.equal(restore(), false);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.progress.takeLegacyRecovery(), null);
+    assert.equal(f.progress.get(f.key), null);
+    assert.equal(f.progress.get('movie:1').currentTime, 620);
+});
+
+test('legacy progress cannot be claimed across a session or a change to the verified original', async t => {
+    const f = await legacyProgressRepair(t);
+    const restore = f.progress.takeLegacyRecovery();
+    const before = f.map.get(f.dataKey);
+    f.map.set('iptv_playback_progress', f.original + ' ');
+    assert.equal(restore(), false);
+    f.map.set('iptv_playback_progress', f.original);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(restore(), false);
+    assert.equal(f.map.get(f.dataKey), before);
+});
+
+test('a denied progress recovery stays retryable and leaves the original account intact', async t => {
+    const f = await legacyProgressRepair(t);
+    const before = f.map.get(f.dataKey);
+    const restore = f.progress.takeLegacyRecovery();
+    const { setItem } = f.storage;
+    f.storage.setItem = (name, value) => {
+        if (name === f.dataKey) throw new DOMException('quota denied', 'QuotaExceededError');
+        setItem(name, value);
+    };
+    assert.equal(restore(), false);
+    assert.equal(f.map.get(f.dataKey), before);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.ok(await f.start());
+    const confirm = f.progress.takeLegacyRecovery();
+    assert.equal(confirm(), true);
+    assert.equal(f.progress.get(f.key).currentTime, 1140);
+    assert.equal(f.map.get('iptv_playback_progress'), f.original);
+});
+
+test('the scoped player asks at the recovered time and OK seeks to that exact point', async t => {
+    const f = await legacyProgressRepair(t);
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { element } = fixture(t);
+    const confirm = f.progress.takeLegacyRecovery();
+    assert.equal(confirm(), true);
+    const page = new PlayerPage({ reader: f.scope().bridge.reader });
+    const video = Object.assign(new EventTarget(), {
+        duration: 2400, readyState: 3, currentTime: 0, seekable: { length: 1, start: () => 0, end: () => 2400 },
+    });
+    page._rootEl = element();
+    page._recordHistory(legacyEpisode(108, 1, 7, Date.now(), Date.now()));
+    Object.assign(page._player, { _isMounted: true, _currentInfo: {}, _isPlaying: true });
+    page._player._els.video = video;
+    page._prepareResume();
+    video.dispatchEvent(new Event('canplay'));
+    await new Promise(resolve => setImmediate(resolve));
+    const alert = page._rootEl.children[0];
+    assert.equal(alert.querySelector('.resume-alert__time').textContent, '19:00');
+    alert.parentNode = alert.parent; // SettingsDom exposes the mounted parent as .parent.
+    assert.equal(page._resumeAlert.handleAction('OK'), true);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(video.currentTime, 1140);
+    assert.equal(page._rootEl.children.length, 0);
+});
+
+test('privacy or a newer progress write prevents an outstanding recovery from replacing saved times', async t => {
+    const f = await legacyProgressRepair(t);
+    const { reader, writer } = f.scope().bridge;
+    const set = values => writer.commit({ scope: 'account', values, expectedRevision: reader.getSnapshot().revisions.account });
+    assert.equal((await set({ 'privacy.hideRecent': true })).ok, true);
+    assert.equal(f.progress.takeLegacyRecovery(), null);
+    assert.equal((await set({ 'privacy.hideRecent': false, 'privacy.record': 'save-neither' })).ok, true);
+    assert.equal(f.progress.takeLegacyRecovery(), null);
+    assert.equal((await set({ 'privacy.record': 'progress-only' })).ok, true);
+    const restore = f.progress.takeLegacyRecovery();
+    assert.equal(f.progress.saveImmediate(f.key, 900, 2400), true);
+    assert.equal(restore(), false);
+    assert.equal(f.progress.get(f.key).currentTime, 900);
+    assert.equal(f.progress.get('movie:1'), null);
+});
+
 test('a settled owner recovers episode follows after favourites, and an unfollow survives restart', async t => {
     const f = await favouriteRepair(t);
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');

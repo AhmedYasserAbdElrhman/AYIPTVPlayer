@@ -1,3 +1,4 @@
+import { MIN_RESUME_SECONDS, PROGRESS_MAX_AGE_MS, resumePosition } from './PlaybackPolicy.js';
 import { capturePlaybackReference, matchesPlaybackReference, isMediaId, isMediaExtension } from './PlaybackReference.js';
 
 const KEYS = Object.freeze({
@@ -297,6 +298,24 @@ function cleanProgress(value) {
             [id, { currentTime, duration, percentage, updatedAt }]));
 }
 
+function recoverableProgress(raw, existing, now) {
+    if (!verifyCollection('progress', existing, cleanProgress(existing))) return null;
+    const saved = parseLegacyJson(raw);
+    if (!safeLegacyProgress(saved)) return null;
+    const additions = {};
+    for (const [id, position] of Object.entries(cleanProgress(saved))) {
+        if (!id.startsWith('episode:') && !id.startsWith('movie:')) continue;
+        if (position.updatedAt > now || now - position.updatedAt > PROGRESS_MAX_AGE_MS ||
+            resumePosition(position) === null) continue;
+        // A brief replay while the old position was hidden can leave just a few
+        // seconds in the new account. Never replace an existing resume point.
+        const prior = existing[id];
+        if (prior && (prior.currentTime >= MIN_RESUME_SECONDS || prior.duration !== position.duration)) continue;
+        additions[id] = position;
+    }
+    return Object.keys(additions).length ? additions : null;
+}
+
 function cleanFavourites(value, containsCredential) {
     if (!Array.isArray(value)) return [];
     return value.filter(f => f && ['live', 'movie', 'series'].includes(f.type)
@@ -411,6 +430,7 @@ export class AccountMigration {
         this._digest = digest;
         this._proveLegacyKey = proveLegacyKey;
         this._guardQuarantine = guardQuarantine;
+        this._progressOffers = new WeakMap();
         this._protect = protect;
         this._unprotect = unprotect;
     }
@@ -471,6 +491,12 @@ export class AccountMigration {
                 ? verifiedQuarantine.originals : null;
             const favourites = recoveredFavourites(originals?.get(KEYS.favourites), data, containsCredential);
             const notifications = recoveredNotifications(originals?.get(KEYS.notifications), data, containsCredential);
+            // The protected snapshot proves which account may be asked. The old
+            // progress records have no owner field, so never import them on login.
+            const rawProgress = originals?.get(KEYS.progress);
+            if (rawProgress != null && data.legacyProgressRecovered === undefined) {
+                this._progressOffers.set(session, { rawProgress, slotsCurrent, token: data.legacyQuarantine });
+            }
             const upgradeRecord = pendingUpgrade || favourites || notifications
                 ? { dataRecord, pendingUpgrade, slotsCurrent, favourites, notifications } : null;
             return { ok: true, quarantined, upgradeRecord, requiresHistoryPermission,
@@ -479,6 +505,38 @@ export class AccountMigration {
             if (error?.message === LEGACY_RECOVERY_REQUIRED) throw error;
             throw new Error('Account migration could not be completed');
         }
+    }
+
+    /** Offer once per authenticated session. Only explicit owner confirmation may commit. */
+    takeProgressRecovery(session, current) {
+        const offer = this._progressOffers.get(session);
+        if (!offer) return null;
+        this._progressOffers.delete(session);
+        const storage = this._storage;
+        const key = accountDataKey(session.ownerId);
+        const eligible = data => data.legacyUpgradeComplete === true && data.legacyProgressRecovered === undefined &&
+            data.legacyQuarantine === offer.token && current() && offer.slotsCurrent();
+        try {
+            const data = readAccountData(storage, session);
+            if (!eligible(data)) return null;
+            const existing = data.collections.progress ?? {};
+            const additions = recoverableProgress(offer.rawProgress, existing, Date.now());
+            if (!additions) return null;
+            return () => {
+                try {
+                    // Episode checks can update other collections while the dialog is open.
+                    const latest = readAccountData(storage, session);
+                    if (!eligible(latest) || latest.revision === Number.MAX_SAFE_INTEGER ||
+                        JSON.stringify(latest.collections.progress ?? {}) !== JSON.stringify(existing)) return false;
+                    const next = JSON.stringify({
+                        ...latest, revision: latest.revision + 1, legacyProgressRecovered: true,
+                        collections: { ...latest.collections, progress: { ...existing, ...additions } },
+                    });
+                    storage.setItem(key, next);
+                    return storage.getItem(key) === next;
+                } catch { return false; }
+            };
+        } catch { return null; }
     }
 
     finishLegacyUpgrade(session, upgradeRecord, current) {

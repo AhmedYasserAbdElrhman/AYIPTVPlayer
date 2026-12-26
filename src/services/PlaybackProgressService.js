@@ -1,4 +1,5 @@
-import { viewingPrivacy } from './ViewingPrivacy.js';
+import { captureViewingWrite, viewingPrivacy } from './ViewingPrivacy.js';
+import { PROGRESS_MAX_AGE_MS } from './PlaybackPolicy.js';
 import { accountScope } from './AccountScope.js';
 import { readCollection, writeCollection } from './ScopedAccountData.js';
 
@@ -16,7 +17,6 @@ import { readCollection, writeCollection } from './ScopedAccountData.js';
 const STORAGE_KEY = 'iptv_playback_progress';
 const MIN_SAVE_INTERVAL = 5000;
 const COMPLETION_THRESHOLD = 95;
-const STALE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 class PlaybackProgressService {
     constructor() {
@@ -27,6 +27,19 @@ class PlaybackProgressService {
     invalidate() {
         this._cache = null;
         this._lastSaveTime = {};
+    }
+
+    takeLegacyRecovery() {
+        const scope = accountScope();
+        const session = scope?.capture();
+        if (!session || !scope.retention) return null;
+        const unchanged = captureViewingWrite('progress');
+        const allowed = () => {
+            const privacy = viewingPrivacy();
+            return scope === accountScope() && scope.isCurrent(session) && unchanged() &&
+                privacy.progress && !privacy.hideRecent;
+        };
+        return allowed() ? scope.migration.takeProgressRecovery(session, allowed) : null;
     }
 
     /**
@@ -77,7 +90,7 @@ class PlaybackProgressService {
         const data = progress[entryId];
         if (!data) return null;
 
-        if (Date.now() - data.updatedAt > STALE_MS) {
+        if (Date.now() - data.updatedAt > PROGRESS_MAX_AGE_MS) {
             // Scoped reads never rewrite a collection as a side effect of rendering.
             if (!accountScope()) {
                 delete progress[entryId];
@@ -119,7 +132,7 @@ class PlaybackProgressService {
         const progress = this._load();
         let best = null;
         let bestKey = null;
-        const staleBefore = accountScope() ? Date.now() - STALE_MS : -Infinity;
+        const staleBefore = accountScope() ? Date.now() - PROGRESS_MAX_AGE_MS : -Infinity;
 
         for (const key of Object.keys(progress)) {
             if (!key.startsWith(prefix)) continue;
