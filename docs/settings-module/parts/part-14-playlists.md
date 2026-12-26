@@ -4,7 +4,7 @@
 
 Author candidate on `codex/settings-part-14-playlists`, based on `a70c1ff7e43f1318d58cb210020458086d632831`. Author `playlist_author`, gpt-6.2-sol medium. Assigned reviewer `playlist_review`, gpt-6.2-sol high. No model escalation. Usage unavailable. The independent T12 review and the post-Family synthetic Xtream regression precede this part.
 
-### PAUSED / CHANGES_REQUESTED
+### Pause checkpoint · changes requested
 
 The owner paused Part 14. Code candidate `386c40925d2a7e8f427944606ba9c1a8ca8d0e3c` remains based on integration `a70c1ff7e43f1318d58cb210020458086d632831`. Independent review was interrupted at the pause. Approval is pending.
 
@@ -13,6 +13,12 @@ The Orchestrator verified 547/547 Node tests and all three isolated Vite builds,
 The preliminary review found that playlist mini-player CH± reaches `_switchChannel` and enters fullscreen without updating page state or History through `_goFullscreen`. See [CH± dispatch](../../../src/pages/livetv/LiveTVPage.js#L1424) and [channel switching](../../../src/pages/livetv/LiveTVPage.js#L1262). The [Back watcher](../../../src/pages/livetv/LiveTVPage.js#L1314) and [paired Back guard](../../../src/pages/livetv/LiveTVPage.js#L1370) depend on `_liveSession`, which playlist playback does not receive.
 
 After the owner resumes work, reproduce CH± and Back, add regression tests, and fix the shared playlist navigation path. Complete the storage and Family review on the exact revised candidate and retest before integration.
+
+### Navigation correction · independent review pending
+
+After the owner resumed work, the author reproduced three failures on the paused candidate. Playlist CH± now keeps the existing mini or fullscreen presentation. The playlist page uses the same Back pairing as scoped Xtream. Fullscreen Back returns to mini, and mini Back closes the search editor or stops playback before leaving Live.
+
+The corrective candidate passed 145/145 focused tests and 550/550 full Node tests with zero failures, cancellations or skips. The simulated cases cover both directions from mini, a channel change while fullscreen, native key-first and pop-first Back, search dismissal and stopping playback before leaving Live. The earlier isolated builds and desktop source-picker checks apply to the prior code candidate only.
 
 ## Scope and outcomes
 
@@ -53,4 +59,4 @@ git --no-optional-locks diff --cached --check
 
 ## Next agent
 
-The author verified the focused and full Node suites and inspected the candidate scope, whitespace and sensitive paths. Independent review should exercise pending preview cancellation, cross-source activation, Family proof and revocation, and the default, scoped-only and playlist-enabled isolated builds.
+The author verified the corrective candidate with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently review the exact corrective candidate, including storage and Family, repeat the three isolated builds and retest before integration.

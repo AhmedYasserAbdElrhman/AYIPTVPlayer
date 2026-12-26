@@ -319,3 +319,100 @@ test('the 14-day deadline purges only the signed-out owner playlist slot', async
     assert.equal(registry.selected().id, savedForOther.id);
     assert.equal(registry.selected().item('a').name, 'A');
 });
+
+async function playlistNavigation(t) {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
+    const { fixture: simulatedDom } = await import('./helpers/SettingsDom.js');
+    const { registry } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const source = registry.selected();
+    let page;
+    const dom = simulatedDom(t, { beforeCleanup: () => page.destroy() });
+    navigation.pushPageState('home');
+    navigation.pushPageState('livetv');
+    const reader = { getSnapshot: () => ({ effective: { 'live.wrap': true }, saved: {} }) };
+    page = new LiveTVPage(undefined, reader, undefined, undefined, undefined, undefined,
+        undefined, undefined, null, source);
+    page._viewStreams = await source.getStreams();
+    page._el = Object.fromEntries(['back', 'playerMount', 'infoStop', 'infoFs', 'catSearch', 'chSearch', 'catList',
+        'chList', 'infoName', 'playerPanel'].map(name => [name, dom.element()]));
+    page._el.chList.querySelectorAll = () => [];
+    let active = false;
+    const loads = t.mock.method(page._player, 'load', () => { active = true; });
+    const fullscreen = t.mock.method(page._player, 'enterFullscreen', () => {});
+    const mini = t.mock.method(page._player, 'enterMini', () => {});
+    const stop = t.mock.method(page._player, 'stop', () => { active = false; });
+    t.mock.method(page._player, 'isActive', () => active);
+    t.mock.method(page, '_focusTo', () => {});
+    dom.doc.addEventListener('webos:back', event => {
+        if (event.detail.state?.page === 'livetv') page.onHistoryBack(event.detail.state);
+    });
+    page._bind();
+    await page._activateChannel(source.item('a'));
+    return { ...dom, page, loads, fullscreen, mini, stop };
+}
+
+test('playlist mini-player CH± changes channels without entering fullscreen or adding History', async t => {
+    const { key, page, loads, fullscreen, stack } = await playlistNavigation(t);
+    for (const [button, channel] of [['ChannelUp', 'b'], ['ChannelDown', 'a']]) {
+        key(button);
+        await Promise.resolve();
+        assert.equal(page.getState().playingId, channel);
+        assert.equal(page.getState().fullscreen, false);
+        assert.equal(loads.mock.calls.at(-1).arguments[0].mode, 'mini');
+        assert.equal(stack.length, 2);
+        assert.equal(fullscreen.mock.callCount(), 0);
+    }
+    assert.equal(loads.mock.callCount(), 3);
+});
+
+test('playlist fullscreen CH± keeps one fullscreen entry and paired Back returns to mini once', async t => {
+    const { key, pop, page, loads, fullscreen, mini, stop, stack, requests } = await playlistNavigation(t);
+    page._el.infoFs.click();
+    assert.equal(history.state.fullscreen, true);
+    page._el.playerMount.dispatchEvent({ type: 'player:channel-down' });
+    await Promise.resolve();
+    assert.equal(page.getState().playingId, 'b');
+    assert.equal(loads.mock.calls.at(-1).arguments[0].mode, 'fullscreen');
+    assert.equal(fullscreen.mock.callCount(), 1);
+    assert.equal(stack.length, 3);
+
+    page._el.playerMount.dispatchEvent({ type: 'player:back', detail: { input: { key: 'GoBack' } } });
+    assert.equal(requests(), 0);
+    pop();
+    assert.equal(page.getState().fullscreen, false);
+    assert.equal(mini.mock.callCount(), 1);
+    assert.equal(stop.mock.callCount(), 0);
+    assert.equal(history.state.page, 'livetv');
+
+    pop();
+    assert.equal(history.state.page, 'livetv');
+    assert.equal(stop.mock.callCount(), 1);
+    assert.equal(key('GoBack').stopped, true);
+    assert.equal(requests(), 0);
+    assert.equal(stop.mock.callCount(), 1);
+});
+
+test('playlist mini paired Back closes the search editor before stopping playback or leaving Live', async t => {
+    const { doc, key, pop, page, stop, requests } = await playlistNavigation(t);
+    page._el.chSearch.focus();
+    assert.equal(page._inputActive, true);
+    key('GoBack');
+    assert.equal(requests(), 0);
+    pop();
+    assert.equal(page._inputActive, false);
+    assert.notEqual(doc.activeElement, page._el.chSearch);
+    assert.equal(history.state.page, 'livetv');
+    assert.equal(stop.mock.callCount(), 0);
+
+    key('GoBack');
+    pop();
+    assert.equal(history.state.page, 'livetv');
+    assert.equal(stop.mock.callCount(), 1);
+
+    key('GoBack');
+    pop();
+    assert.equal(history.state.page, 'home');
+});

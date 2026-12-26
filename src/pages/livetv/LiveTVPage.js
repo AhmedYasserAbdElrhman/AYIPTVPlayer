@@ -1240,12 +1240,16 @@ class LiveTVPage {
         return true;
     }
 
+    _usesScopedLiveControls() {
+        return Boolean(this._liveSession || this._playlist);
+    }
+
     async _switchChannel(direction) {
         const length = this._viewStreams.length;
         if (length < 2 || this._player.isWaitingForLive()) return;
-        const playingIndex = this._liveSession || this._playlist
+        const playingIndex = this._usesScopedLiveControls()
             ? this._viewStreams.findIndex(stream => String(stream.stream_id) === String(this._playingId)) : -1;
-        const wraps = (this._liveSession || this._playlist) && this._reader?.getSnapshot().effective?.['live.wrap'] === true;
+        const wraps = this._usesScopedLiveControls() && this._reader?.getSnapshot().effective?.['live.wrap'] === true;
         const target = (playingIndex >= 0 ? playingIndex : this._chIdx) + direction;
         const newIdx = wraps ? (target + length) % length : target;
         if (newIdx < 0 || newIdx >= length ||
@@ -1258,8 +1262,8 @@ class LiveTVPage {
             if (!await admitFamilyItem(this._family, this._familyTarget(stream), this._familyPrompt, current)) return;
         }
         this._chIdx = newIdx;
-        // Stay in fullscreen — _play loads in mini, then we re-enter fullscreen
-        if (await this._requestTune(stream) && !this._liveSession) this._player.enterFullscreen();
+        // Legacy fullscreen tuning reloads in mini before returning to its existing fullscreen entry.
+        if (await this._requestTune(stream) && !this._usesScopedLiveControls()) this._player.enterFullscreen();
     }
 
     _stop() {
@@ -1312,7 +1316,7 @@ class LiveTVPage {
     }
 
     _watchBack() {
-        if (!this._liveSession) return;
+        if (!this._usesScopedLiveControls()) return;
         this._unwatchBack?.();
         this._unwatchBack = WebOSBackHandler.watchPage(() => {
             this._cancelTune(true);
@@ -1367,13 +1371,13 @@ class LiveTVPage {
 
         const action = mapRemoteEvent(e);
         if (!action) return;
-        if (this._liveSession && action === RemoteActions.BACK) {
+        if (this._usesScopedLiveControls() && action === RemoteActions.BACK) {
             e.preventDefault();
             e.stopPropagation();
             this._goBack(e);
             return;
         }
-        if (this._liveSession && e.repeat && action === RemoteActions.OK) {
+        if (this._usesScopedLiveControls() && e.repeat && action === RemoteActions.OK) {
             e.preventDefault();
             return;
         }
@@ -1422,10 +1426,10 @@ class LiveTVPage {
                 break;
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.CHANNEL_UP:
-                if ((this._liveSession || this._playlist) && this._player.isActive()) this._switchChannel(-1);
+                if (this._usesScopedLiveControls() && this._player.isActive()) this._switchChannel(-1);
                 break;
             case RemoteActions.CHANNEL_DOWN:
-                if ((this._liveSession || this._playlist) && this._player.isActive()) this._switchChannel(1);
+                if (this._usesScopedLiveControls() && this._player.isActive()) this._switchChannel(1);
                 break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
@@ -1680,7 +1684,7 @@ class LiveTVPage {
 
     _goBack(event) {
         this._cancelTune(true);
-        if (this._liveSession) WebOSBackHandler.requestBack(event);
+        if (this._usesScopedLiveControls()) WebOSBackHandler.requestBack(event);
         else window.history.back();
     }
 }
