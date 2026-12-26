@@ -204,6 +204,35 @@ function migrateHistory(input, session, connection, containsCredential) {
     return { complete, entries: Array.from(records.values()) };
 }
 
+function reconcileHistoryEntry(installed, incoming) {
+    const recency = incoming.lastWatchedAt - installed.lastWatchedAt;
+    let order = recency;
+    if (incoming.contentType === 'episode') {
+        const installedSeason = Number(installed.season);
+        const incomingSeason = Number(incoming.season);
+        if (!Number.isSafeInteger(installedSeason) || !Number.isSafeInteger(incomingSeason)) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        const seasonOrder = incomingSeason - installedSeason;
+        const position = entry => entry.episodeIdx ?? (entry.episodeNumber ? entry.episodeNumber - 1 : null);
+        const installedPosition = position(installed);
+        const incomingPosition = position(incoming);
+        const episodeOrder = installedPosition === null || incomingPosition === null ? 0 : incomingPosition - installedPosition;
+        if (!seasonOrder && !episodeOrder && installed.contentId !== incoming.contentId) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
+        order = seasonOrder || episodeOrder || recency;
+    }
+    if (!order && installed.reference.extension !== incoming.reference.extension) {
+        throw new Error(LEGACY_RECOVERY_REQUIRED);
+    }
+    return {
+        ...(order > 0 ? incoming : installed),
+        lastWatchedAt: Math.max(installed.lastWatchedAt, incoming.lastWatchedAt),
+        addedAt: installed.addedAt || incoming.addedAt,
+    };
+}
+
 function cleanProgress(value) {
     if (!isObject(value)) return {};
     return Object.fromEntries(Object.entries(value)
@@ -377,7 +406,8 @@ export class AccountMigration {
         }
         const history = snapshot.collections.history;
         if (history !== undefined && (!Array.isArray(history) || !history.every(entry => entry &&
-            JSON.stringify(readScopedHistoryEntry(entry, session, containsCredential)) === JSON.stringify(entry)))) {
+            JSON.stringify(readScopedHistoryEntry(entry, session, containsCredential)) === JSON.stringify(entry)) ||
+            new Set(history.map(entry => entry.id)).size !== history.length)) {
             throw new Error(LEGACY_RECOVERY_REQUIRED);
         }
         for (const [name, value] of Object.entries(snapshot.collections)) {
@@ -398,9 +428,13 @@ export class AccountMigration {
 
     _mergeHistory(data, additional, revision, history = data.collections.history ?? []) {
         if (!Number.isSafeInteger(revision)) throw new Error();
-        const ids = new Set(history.map(entry => entry.id));
+        const entries = new Map(history.map(entry => [entry.id, entry]));
+        for (const entry of additional) {
+            const prior = entries.get(entry.id);
+            entries.set(entry.id, prior ? reconcileHistoryEntry(prior, entry) : entry);
+        }
         return { ...data, revision, legacyUpgradeRevision: revision, collections: {
-            ...data.collections, history: [...history, ...additional.filter(entry => !ids.has(entry.id))],
+            ...data.collections, history: [...entries.values()].sort((a, b) => b.lastWatchedAt - a.lastWatchedAt),
         } };
     }
 

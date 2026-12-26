@@ -472,7 +472,7 @@ class HomePage {
     }
 
     restoreSettingsReturn({ showFavourites, position }) {
-        this._switchTab(showFavourites);
+        if (typeof showFavourites === 'boolean') this._switchTab(showFavourites);
         const cards = this._rows[2];
         if (showFavourites === this._showFavourites && position && cards.length) {
             const match = cards.findIndex(card => card.dataset.itemId === position.id);

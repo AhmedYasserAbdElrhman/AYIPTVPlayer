@@ -1310,3 +1310,104 @@ test('quarantine credential checks leave unrelated numeric media IDs and timesta
     assert.equal(f.map.get('iptv_favourites'), favorites);
     assert.equal(f.map.get('iptv_playback_progress'), progress);
 });
+
+function legacyEpisode(id, season, episodeIdx, lastWatchedAt, addedAt) {
+    return {
+        id: 'series:12', contentId: String(id), seriesId: '12', season: String(season), episodeIdx,
+        episodeNumber: episodeIdx + 1, contentType: 'episode', name: 'Episode ' + id, seriesName: 'Sample series',
+        url: 'http://provider-a.invalid:80/series/test-account/test-secret/' + id + '.mp4',
+        lastWatchedAt, addedAt,
+    };
+}
+
+test('pending history retirement advances an existing series after a later verified watch', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { removeItem } = f.storage;
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyEpisode(3, 2, 2, 200, 100)]));
+    f.storage.removeItem = key => {
+        if (key === 'iptv_watch_history') throw new Error('retirement denied');
+        removeItem(key);
+    };
+    assert.equal(await f.start(), null);
+    const dataKey = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+    assert.equal(JSON.parse(f.map.get(dataKey)).collections.history[0].contentId, '3');
+
+    const latest = JSON.stringify([legacyEpisode(7, 2, 6, 400, 350)]);
+    f.map.set('iptv_watch_history', latest);
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get('iptv_watch_history'), latest);
+    assert.equal(JSON.parse(f.map.get(dataKey)).collections.history[0].contentId, '7');
+    f.storage.removeItem = removeItem;
+    f.restart();
+    assert.ok(await f.start());
+    const entry = history.getById('series:12');
+    assert.equal(entry.contentId, '7');
+    assert.equal(entry.addedAt, 100);
+    assert.equal(entry.lastWatchedAt, 400);
+    assert.equal(entry.getProgressKey(), 'episode:12:2:7');
+    assert.equal(entry.getPlaybackUrl(), legacyEpisode(7, 2, 6, 400, 350).url);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+});
+
+test('ordinary legacy repair keeps the furthest episode on replay and updates newer movie and Live cards', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { setItem } = f.storage;
+    const live = {
+        id: 'live:2', contentId: '2', contentType: 'live', name: 'Initial channel',
+        url: 'http://provider-a.invalid:80/live/test-account/test-secret/2.m3u8', lastWatchedAt: 300, addedAt: 90,
+    };
+    const movie = { ...legacyMovie(8), name: 'Initial movie', lastWatchedAt: 280, addedAt: 80 };
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyEpisode(7, 2, 0, 200, 100), movie, live]));
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    f.storage.setItem = setItem;
+    f.map.set('iptv_watch_history', JSON.stringify([
+        { ...movie, name: 'Current movie', meta: 'Current detail', url: movie.url.replace('.mp4', '.mkv'), lastWatchedAt: 330, addedAt: 320 },
+        { ...live, name: 'Current channel', url: live.url.replace('.m3u8', '.ts'), lastWatchedAt: 440, addedAt: 410 },
+        legacyEpisode(3, 1, 8, 510, 450),
+    ]));
+    f.restart();
+    assert.ok(await f.start());
+    const entries = history.getRecent();
+    assert.deepEqual(entries.map(entry => [entry.id, entry.name, entry.lastWatchedAt, entry.addedAt]), [
+        ['series:12', 'Episode 7', 510, 100], ['live:2', 'Current channel', 440, 90], ['movie:8', 'Current movie', 330, 80],
+    ]);
+    assert.equal(entries[0].getProgressKey(), 'episode:12:2:7');
+    assert.equal(entries[0].getPlaybackUrl(), legacyEpisode(7, 2, 0, 200, 100).url);
+    assert.equal(entries[1].reference.extension, 'ts');
+    assert.equal(entries[2].meta, 'Current detail');
+    assert.match(entries[2].getPlaybackUrl(), /\.mkv$/);
+    const data = JSON.parse(f.map.get('iptv_account_data.' + f.scope().capture().ownerId));
+    assert.deepEqual(data.collections.history.map(entry => entry.id), ['series:12', 'live:2', 'movie:8']);
+});
+
+test('ambiguous matching series positions leave verified legacy bytes and installed history intact', async t => {
+    const f = await application(t);
+    const { setItem } = f.storage;
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyEpisode(3, 1, 2, 300, 100)]));
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    f.storage.setItem = setItem;
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+    const before = f.map.get(key);
+    const ambiguous = JSON.stringify([legacyEpisode(4, 1, 2, 400, 200)]);
+    f.map.set('iptv_watch_history', ambiguous);
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.get('iptv_watch_history'), ambiguous);
+    assert.equal(f.map.get(key), before);
+});

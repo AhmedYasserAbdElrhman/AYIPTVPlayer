@@ -765,7 +765,7 @@ async function appPlaylistVisibility(t) {
         return visibility();
     };
     const key = 'iptv_playlist_sources.' + binding.ownerId;
-    return { ...first, live, registry, visible, delayHydration, observe: observeWrite(storage),
+    return { ...first, dom, live, registry, visible, delayHydration, observe: observeWrite(storage),
         storedResume: () => JSON.parse(data.get(key)).recovery,
         restart: () => start(sources.reopen(), null),
         retire: () => { session = null; sources.setActive(null); auth.onConnectionChanged(); } };
@@ -821,4 +821,63 @@ test('an older foreground cannot clear a hide marker after a second hide or moun
     secondOpening.resume();
     await returning;
     assert.equal(home.mock.callCount(), 0);
+});
+
+test('Settings Back restores Home Settings focus and discards the previous source tab and card on source changes', async t => {
+    const { app, dom, home, registry, decoder } = await appPlaylistVisibility(t);
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: SettingsPage } = await import('../src/pages/settings/SettingsPage.js');
+    const { element, doc, pop } = dom;
+    home.mock.restore();
+    t.mock.method(SettingsPage.prototype, 'mount', async () => {});
+    t.mock.method(HomePage.prototype, 'mount', async function (container) {
+        this._container = container;
+        this._cacheDom();
+        this._buildFocusGrid();
+        this._setFocus(0, 0);
+        const card = element('button');
+        card.dataset.itemId = this._playlist ? 'playlist-favorite' : 'xtream-favorite';
+        this._favouriteCards = [card];
+    });
+
+    await app._showHome(auth.getSession());
+    const id = registry.selected().id;
+    const afterBack = async () => {
+        pop();
+        await new Promise(resolve => setImmediate(resolve));
+        const page = app._currentPage;
+        assert.equal(page.constructor.PAGE_ID, 'home');
+        assert.equal(doc.activeElement, page._els.btnSettings);
+        assert.equal(page._els.cardLive.classList.contains('focused'), false);
+        return page;
+    };
+    const openSettings = () => {
+        const page = app._currentPage;
+        page._switchTab(true);
+        page._contentPositions[1] = { id: page._favouriteCards[0].dataset.itemId, col: 0 };
+        page._openSettings();
+        assert.equal(history.state.page, 'settings');
+        return app._currentPage;
+    };
+    openSettings();
+    assert.equal(registry.select(id).ok, true);
+    const sameSource = await afterBack();
+    assert.equal(sameSource._showFavourites, true);
+    assert.deepEqual(sameSource._contentPositions[1], { id: 'playlist-favorite', col: 0 });
+
+    for (const change of [
+        () => registry.select(null),
+        () => registry.select(id),
+        () => registry.refresh(id),
+        () => registry.remove(registry.reviewRemoval(id)),
+    ]) {
+        const settings = openSettings();
+        assert.equal((await change()).ok, true);
+        assert.equal(app._currentPage, settings);
+        const returned = await afterBack();
+        assert.equal(returned._showFavourites, false);
+        assert.deepEqual(returned._contentPositions, [null, null]);
+    }
+    assert.equal(decoder.mock.callCount(), 0);
 });

@@ -595,9 +595,11 @@ export class App {
         clearPlayback();
         this._episodes.hide();
         this._notificationDetailsRequest?.abort();
-        this._savedPageId = this._savedPageState = this._homeReturn = null;
-        this._playerFromDetails = false;
+        this._savedPageId = this._savedPageState = null;
         const settingsOpen = this._currentPage?.constructor.PAGE_ID === PAGES.SETTINGS;
+        // Keep the Settings return destination while dropping the old source's tab and card.
+        this._homeReturn = settingsOpen && this._homeReturn ? {} : null;
+        this._playerFromDetails = false;
         if (!settingsOpen) this._destroyCurrent();
         XtreamClient.abortAll();
         LiveService.clearCache();
