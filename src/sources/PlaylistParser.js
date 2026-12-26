@@ -9,11 +9,20 @@ export function playlistError(code) {
 
 export function safePlaylistUrl(value, base) {
     if (typeof value !== 'string' || !value || value.length > 4096 ||
-        /[\x00-\x20\x7f<>"\\]/u.test(value) || value.startsWith('//')) return null;
+        /[\x00-\x20\x7f<>"\\]/u.test(value) || value.includes('#') || value.startsWith('//')) return null;
     try {
         const url = new URL(value, base);
         return url.protocol === 'https:' && !url.username && !url.password && !url.hash ? url : null;
     } catch { return null; }
+}
+
+// Compare equivalent HTTP addresses without rewriting the validated playback URL.
+function streamAddress(url) {
+    const path = url.pathname.replace(/%[0-9a-f]{2}/gi, escape => {
+        const character = String.fromCharCode(Number.parseInt(escape.slice(1), 16));
+        return /^[a-z0-9._~-]$/i.test(character) ? character : escape.toUpperCase();
+    });
+    return url.origin + path + url.search;
 }
 
 function metadata(line) {
@@ -103,19 +112,20 @@ export async function parsePlaylist(body, root, { signal, limits, crypto = globa
         const url = safePlaylistUrl(line, root);
         if (!name || !url) { rejected++; return; }
         const identity = JSON.stringify([tvg, url.origin, url.pathname]);
+        const address = streamAddress(url);
         if (identities.has(identity)) {
             // Conflicting variants cannot borrow one another's lock or viewing identity.
-            if (identities.get(identity) !== url.href) throw playlistError('invalid');
+            if (identities.get(identity) !== address) throw playlistError('invalid');
             rejected++;
             return;
         }
-        if (addresses.has(url.href)) {
+        if (addresses.has(address)) {
             rejected++;
             return;
         }
         if (entries.length >= bound.entries) throw playlistError('limit');
-        identities.set(identity, url.href);
-        addresses.add(url.href);
+        identities.set(identity, address);
+        addresses.add(address);
         if (!groups.has(group)) groups.set(group, await idFor(JSON.stringify(['group', group])));
         entries.push(Object.freeze({ id: await idFor(identity), groupId: groups.get(group), name, group, url: url.href }));
     }

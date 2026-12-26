@@ -17,6 +17,7 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
     let epoch = 0;
     let activeSource;
     const removalTickets = new WeakMap();
+    const uncertainWrites = new WeakMap();
 
     function cancel() {
         request?.controller.abort();
@@ -30,12 +31,37 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         epoch++;
     }
 
+    function readBack(key) {
+        try { return storage.getItem(key); }
+        catch {
+            try { return storage.getItem(key); }
+            catch { return undefined; }
+        }
+    }
+
+    function reconcileWrite(binding) {
+        const pending = uncertainWrites.get(binding);
+        if (!pending) return true;
+        const observed = readBack(pending.key);
+        if (observed === pending.attempted && current(binding)) {
+            // Restore only the bytes we attempted to replace. Leave another document's data alone.
+            try {
+                if (pending.previous === null) storage.removeItem(pending.key);
+                else storage.setItem(pending.key, pending.previous);
+            } catch { /* Verify the outcome before lifting quarantine. */ }
+            if (readBack(pending.key) !== pending.previous) return false;
+        } else if (observed !== pending.previous) return false;
+        uncertainWrites.delete(binding);
+        return true;
+    }
+
     function slot() {
         const binding = capture();
         if (!binding || !current(binding)) {
             if (state) reset();
             return null;
         }
+        if (!reconcileWrite(binding)) return null;
         if (binding !== state?.binding) {
             reset();
             try {
@@ -48,20 +74,27 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
     }
 
     function same(slot) {
-        try { return !!slot && state === slot && current(slot.binding) && storage.getItem(slot.key) === slot.raw; }
+        try { return !!slot && state === slot && current(slot.binding) && !uncertainWrites.has(slot.binding) &&
+            storage.getItem(slot.key) === slot.raw; }
         catch { return false; }
     }
 
     function commit(slot, record) {
         if (!same(slot)) return false;
-        try {
-            const raw = JSON.stringify(record);
-            storage.setItem(slot.key, raw);
-            if (storage.getItem(slot.key) !== raw) return false;
-            slot.record = record;
-            slot.raw = raw;
-            return true;
-        } catch { return false; }
+        const raw = JSON.stringify(record);
+        if (raw === slot.raw) return true;
+        try { storage.setItem(slot.key, raw); }
+        catch { /* A failed call may still have changed storage. Reconcile by reading it. */ }
+        const observed = readBack(slot.key);
+        if (observed === undefined) {
+            uncertainWrites.set(slot.binding, { key: slot.key, previous: slot.raw, attempted: raw });
+            if (slot.record.selected !== null) transition('storage-unavailable');
+            return false;
+        }
+        if (observed !== raw || state !== slot || !current(slot.binding)) return false;
+        slot.record = record;
+        slot.raw = raw;
+        return true;
     }
 
     async function addressIdentity(value) {

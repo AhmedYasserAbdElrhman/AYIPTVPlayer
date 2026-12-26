@@ -74,3 +74,13 @@ test('two labels for the same URL do not make a single presentation an independe
     const body = list([first, first.replace('tvg-id="same"', 'tvg-id="alternate-label"')]);
     await assert.rejects(parser(body), { code: 'manifest' });
 });
+
+test('rejects literal fragments and collapses equivalent stream addresses', async () => {
+    const stream = '#EXTINF:-1 tvg-id="one",One\nhttps://list.invalid/live';
+    for (const alias of ['/live#', '/live#unused', 'https://LIST.invalid:443/folder/../live', '/l%69ve', '/live?']) {
+        await assert.rejects(parser(list([stream, '#EXTINF:-1 tvg-id="two",Two\n' + alias])), { code: 'manifest' });
+    }
+    const { safePlaylistUrl } = await import('../src/sources/PlaylistParser.js');
+    assert.equal(safePlaylistUrl('/live#', root), null);
+    assert.equal(safePlaylistUrl('/live%23', root).pathname, '/live%23');
+});

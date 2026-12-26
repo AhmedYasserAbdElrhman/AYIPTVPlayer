@@ -20,6 +20,17 @@ After the owner resumed work, the author reproduced three failures on the paused
 
 The corrective candidate passed 145/145 focused tests and 550/550 full Node tests with zero failures, cancellations or skips. The simulated cases cover both directions from mini, a channel change while fullscreen, native key-first and pop-first Back, search dismissal and stopping playback before leaving Live. The earlier isolated builds and desktop source-picker checks apply to the prior code candidate only.
 
+### Storage, import and visibility corrections · independent re-review pending
+
+The Orchestrator verified the prior candidate `cf10e2f8d4240797ae45b7d9dd4ccce02c65a15d` with 550/550 Node tests and all three isolated Vite builds. Independent review approved CH± and Back and requested five further fixes.
+
+- Logout verifies the owner and Xtream source envelope, then scrubs sealed addresses and recovery independently of playback and viewing validation. It retains valid favorites and history, drops damaged viewing entries, and preserves the owner-scoped removal and expiry paths.
+- Source writes reconcile a transient readback failure before reporting success or changing the active source. A persistent readback failure blocks that owner activation's playlist access. Once storage can confirm the attempted bytes, the registry restores the previous record. If the observed bytes have changed, the registry leaves them alone. Any unresolved write across process or account activation boundaries remains subject to the existing storage lifecycle and cross-document limitations.
+- The default Live screen handles old numeric favorite IDs. Initial playlist catalogue loads interrupted by hide retry on foreground while the source is eligible, and retain the opening channel intent.
+- The parser rejects literal fragments, including empty fragments. It recognizes aliases with canonical host, port and dot paths, unreserved path escapes and an empty query delimiter. Playback uses the user's validated URL.
+
+Six regressions reproduced the five findings before correction. The corrected candidate passed 190/190 focused tests and 557/557 full Node tests with zero failures, cancellations or skips. The focused sweep included playlist import and source isolation, Settings, account retention and isolation, Family, viewing privacy, Live and VideoPlayer.
+
 ## Scope and outcomes
 
 | Case | Behavior |
@@ -59,4 +70,4 @@ git --no-optional-locks diff --cached --check
 
 ## Next agent
 
-The author verified the corrective candidate with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently review the exact corrective candidate, including storage and Family, repeat the three isolated builds and retest before integration.
+The author verified the storage, import and visibility corrections with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently re-review the exact candidate, repeat all three isolated builds and retest before integration.

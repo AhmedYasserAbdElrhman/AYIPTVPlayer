@@ -29,7 +29,7 @@ async function fixture(options = {}) {
         unprotect: async value => protection.get(value), fetch: (...args) => fetch(...args),
         changed: detail => switched.push(detail), ...options });
     return { registry: { ...registry.management, ...registry }, switched, data, catalog, binding,
-        setFetch: next => { fetch = next; }, setActive: next => { active = next; } };
+        storage, setFetch: next => { fetch = next; }, setActive: next => { active = next; } };
 }
 
 const address = 'https://list.invalid/secret';
@@ -415,4 +415,165 @@ test('playlist mini paired Back closes the search editor before stopping playbac
     key('GoBack');
     pop();
     assert.equal(history.state.page, 'home');
+});
+
+test('corrupt viewing metadata does not obstruct sign-out, matching re-entry or scoped removal', async () => {
+    const { createDataActions, ACCOUNT_DIRECTORY } = await import('../src/integrations/settings/DataActions.js');
+    const { createAccountRetention } = await import('../src/settings/index.js');
+    const { registry, binding, data, storage } = await fixture();
+    const owner = { ...binding, styleId: 'style-00000000000001', generation: 1 };
+    const returning = { ...owner, activationId: 'returning-0000000001', generation: 2 };
+    const { id } = await imported(registry);
+    registry.select(id);
+    registry.selected().toggleFavourite('a');
+    registry.selected().record('a');
+    registry.selected().record('b');
+    const key = 'iptv_playlist_sources.' + owner.ownerId;
+    const damaged = JSON.parse(data.get(key));
+    damaged.lists[0].viewing.history[0].viewedAt = 'invalid';
+    data.set(key, JSON.stringify(damaged));
+    data.set(ACCOUNT_DIRECTORY, JSON.stringify({ version: 1, owners: [{ identity: owner }] }));
+    const port = createDataActions({ storage, removeCredentials: () => true });
+    const retention = createAccountRetention({ port, clock: () => 1000 });
+    assert.equal(retention.begin(owner).ok, true);
+    assert.equal(retention.recover().ok, true);
+    const record = JSON.parse(data.get(key));
+    assert.equal(record.lists[0].sealed, null);
+    assert.deepEqual(record.lists[0].viewing.favourites, ['a']);
+    assert.deepEqual(record.lists[0].viewing.history.map(item => item.id), ['a']);
+    assert.equal(retention.admit(returning).activate(), true);
+    registry.reset();
+    assert.ok(await registry.hydrate());
+    assert.equal(registry.list()[0].reconnect, true);
+    assert.equal(registry.remove(registry.reviewRemoval(id)).ok, true);
+});
+
+function observeWrite(storage) {
+    const { getItem, setItem } = storage;
+    let remaining = 0;
+    let armed = false;
+    let writes = 0;
+    storage.getItem = key => {
+        if (remaining > 0) {
+            remaining--;
+            throw new Error('synthetic readback denial');
+        }
+        return getItem(key);
+    };
+    storage.setItem = (key, value) => {
+        setItem(key, value);
+        if (armed) {
+            remaining = armed;
+            armed = false;
+            writes++;
+        }
+    };
+    return { arm: (times = 1) => { armed = times; }, recover: () => { remaining = 0; }, writes: () => writes };
+}
+
+test('one denied readback reconciles confirmed import, selection, refresh and removal exactly once', async () => {
+    const { registry, catalog, setFetch, storage, switched } = await fixture();
+    const reads = observeWrite(storage);
+    reads.arm();
+    const { ok, id } = await imported(registry);
+    assert.equal(ok, true);
+    reads.arm();
+    assert.equal(registry.select(id).ok, true);
+    const first = registry.selected();
+    assert.equal(first.item('a').name, 'A');
+
+    setFetch(async () => ({ ...catalog, entries: [{ ...catalog.entries[0], name: 'Replacement' }, catalog.entries[1]] }));
+    reads.arm();
+    assert.equal((await registry.refresh(id)).ok, true);
+    assert.equal(first.current(), false);
+    assert.equal(registry.selected().item('a').name, 'Replacement');
+    reads.arm();
+    assert.equal(registry.remove(registry.reviewRemoval(id)).ok, true);
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.equal(reads.writes(), 4);
+    assert.deepEqual(switched.map(event => event.reason), ['select', 'refresh', 'remove']);
+});
+
+test('persistent readback denial closes access and does not adopt an unacknowledged refresh', async () => {
+    const { registry, catalog, setFetch, storage } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const old = registry.selected();
+    setFetch(async () => ({ ...catalog, entries: [{ ...catalog.entries[0], name: 'Replacement' }, catalog.entries[1]] }));
+    const reads = observeWrite(storage);
+    reads.arm(Infinity);
+    assert.equal((await registry.refresh(id)).ok, false);
+    assert.equal(old.current(), false);
+    assert.equal(await registry.hydrate(), false);
+    registry.reset();
+    reads.recover();
+    assert.ok(await registry.hydrate());
+    assert.equal(registry.selected().item('a').name, 'A');
+});
+
+test('default Live keeps legacy numeric favorite IDs', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { default: favorites } = await import('../src/services/FavouritesService.js');
+    const page = new LiveTVPage();
+    const stream = { stream_id: 42 };
+    page._streamById.set('42', stream);
+    t.mock.method(favorites, 'getAll', () => [{ type: 'live', id: 42 }]);
+    page._rebuildFavChannelList();
+    assert.deepEqual(page._favChannelList, [stream]);
+});
+
+test('playlist Live retries a hidden initial catalogue and preserves its opening channel', async t => {
+    const { default: LiveTVPage } = await import('../src/pages/livetv/LiveTVPage.js');
+    const { fixture: simulatedDom } = await import('./helpers/SettingsDom.js');
+    const { registry } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const installed = registry.selected();
+    const stream = installed.item('b');
+    let deliver;
+    const playlist = { ...installed, getStreams: t.mock.fn(() => deliver
+        ? installed.getStreams() : new Promise(resolve => { deliver = resolve; })) };
+    let page;
+    const dom = simulatedDom(t, { beforeCleanup: () => page.destroy() });
+    page = new LiveTVPage(undefined, undefined, undefined, undefined, undefined, undefined,
+        undefined, undefined, null, playlist);
+    t.mock.method(page, '_cache', () => {
+        page._el = { count: {}, playerMount: {} };
+    });
+    for (const name of ['_bind', '_clockStart', '_setupImgObserver', '_pickCat', '_filterCats', '_filterCh', '_focusTo']) {
+        t.mock.method(page, name, () => {});
+    }
+    t.mock.method(page, '_renderCats', () => {
+        page._catEls = page._visCatEls = [{ dataset: { cid: '__all__' } }];
+    });
+    t.mock.method(page._player, 'mount', async () => {});
+    const opening = t.mock.method(page, '_activateChannel', async () => {});
+    const mount = page.mount(dom.app, null, null, undefined, undefined, 'b');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(playlist.getStreams.mock.callCount(), 1);
+    dom.doc.hidden = true;
+    page.onBackground();
+    deliver(await installed.getStreams());
+    await mount;
+    assert.equal(opening.mock.callCount(), 0);
+    dom.doc.hidden = false;
+    await page.onForeground();
+    assert.equal(playlist.getStreams.mock.callCount(), 2);
+    assert.deepEqual(opening.mock.calls.map(call => call.arguments), [[stream, true]]);
+    await page.onForeground();
+    assert.equal(opening.mock.callCount(), 1);
+});
+
+test('logout scrub leaves an envelope with a mismatched owner or source untouched', async () => {
+    const { clearPlaylistSecrets, playlistStorageKey } = await import('../src/integrations/settings/PlaylistStorage.js');
+    const { registry, binding, data, storage } = await fixture();
+    assert.equal((await imported(registry)).ok, true);
+    const key = playlistStorageKey(binding.ownerId);
+    const envelope = JSON.parse(data.get(key));
+    for (const wrongBinding of [{ ownerId: 'other-owner' }, { sourceId: 'other-source' }]) {
+        const foreign = JSON.stringify({ ...envelope, ...wrongBinding });
+        data.set(key, foreign);
+        assert.throws(() => clearPlaylistSecrets(storage, binding), /Playlist owner unavailable/);
+        assert.equal(data.get(key), foreign);
+    }
 });

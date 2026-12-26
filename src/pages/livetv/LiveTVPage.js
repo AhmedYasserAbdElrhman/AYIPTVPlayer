@@ -151,9 +151,27 @@ class LiveTVPage {
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = t('loadingChannels');
-        const loading = this._loadData(unavailable);
-        this._focusTo(0, 0);
-        if (selectedChannel && this._playlist && await loading && this.isAccountCurrent()) {
+        if (this._playlist) {
+            this._playlistOpening = { unavailable, selectedChannel };
+            const loading = this._loadPlaylistOpening();
+            this._focusTo(0, 0);
+            if (selectedChannel) await loading;
+        } else {
+            this._loadData(unavailable);
+            this._focusTo(0, 0);
+        }
+    }
+
+    async _loadPlaylistOpening() {
+        const opening = this._playlistOpening;
+        if (!opening || opening.attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
+        const attempt = opening.attempt = {};
+        try {
+            const loaded = await this._loadData(opening.unavailable);
+            if (opening.attempt !== attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
+            this._playlistOpening = null;
+            if (!loaded || !opening.selectedChannel) return;
+            const { selectedChannel } = opening;
             const intent = typeof selectedChannel === 'object' ? selectedChannel : null;
             const stream = this._streamById.get(String(intent?.id ?? selectedChannel));
             if (stream && !intent) await this._activateChannel(stream, true);
@@ -163,6 +181,8 @@ class LiveTVPage {
                 if (this._waitOnReturn()) this._offerReturnedTune({ reason: 'wait-for-ok' });
                 else await this._resumeReturnedTune();
             }
+        } finally {
+            if (opening.attempt === attempt) opening.attempt = null;
         }
     }
 
@@ -233,6 +253,10 @@ class LiveTVPage {
     }
 
     onBackground() {
+        if (this._playlistOpening) {
+            this._playlistOpening.attempt = null;
+            this._familyLoad = null;
+        }
         if (this._family) {
             this._familyVisibility = {};
             if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
@@ -268,13 +292,16 @@ class LiveTVPage {
 
     async onForeground() {
         const view = this._familyVisibility;
-        if (!view) return this._resumeForeground();
+        if (!view) {
+            if (this._playlistOpening) await this._loadPlaylistOpening();
+            return this._resumeForeground();
+        }
         if (view.checking) return;
         view.checking = true;
         const session = this._liveSession?.();
         const current = () => this._familyVisibility === view && this.isAccountCurrent() &&
             session === this._liveSession?.() && !globalThis.document?.hidden;
-        const browsing = this._familyReturnState;
+        const browsing = !this._playlistOpening && this._familyReturnState;
         if (browsing) this._restoreState = browsing;
         this._familyReturnState = null;
         const playing = this._guidePlaying || this._returnTune?.stream;
@@ -295,6 +322,7 @@ class LiveTVPage {
             if (verified && this._returnTune) this._returnTune.stream = verified;
             if (playing && this._player.isActive()) this._player.setAccessPending(false);
             this._syncGuideChannel();
+            if (this._playlistOpening) await this._loadPlaylistOpening();
             this._resumeForeground();
         } catch {
             if (current()) this._blockFamilyChannel();
@@ -308,6 +336,7 @@ class LiveTVPage {
     }
 
     _resumeForeground() {
+        if (this._playlist && (!this.isAccountCurrent() || globalThis.document?.hidden)) return;
         this._guide?.resume();
         if (!this._player.checkSleep()) return;
         if (this._returnTune) {
@@ -725,7 +754,7 @@ class LiveTVPage {
 
     _rebuildFavChannelList() {
         const ids = this._playlist ? this._playlist.favourites().map(item => item.contentId) :
-            FavouritesService.getAll().filter(item => item.type === 'live').map(item => item.id.replace('live:', ''));
+            FavouritesService.getAll().filter(item => item.type === 'live').map(item => String(item.id).replace('live:', ''));
         this._playlistFavouriteIds = this._playlist ? new Set(ids) : null;
         this._favChannelList = ids.map(id => this._streamById.get(id)).filter(Boolean);
     }
