@@ -84,7 +84,10 @@ export function createPlaylistSource({ id, entries, current, viewing, write, clo
             const { state, ids, kind } = review;
             const next = kind === 'history' ? { ...state, history: state.history.filter(item => !ids.has(item.id)) }
                 : kind === 'favourites' ? { ...state, favourites: state.favourites.filter(id => !ids.has(id)) } : state;
-            if (kind !== 'progress' && !write(next, kind === 'history')) return { ok: false, error: 'remove-failed' };
+            if (kind !== 'progress') {
+                const saved = write(next, kind === 'history');
+                if (!saved.ok) return { ok: false, error: saved.code === 'pending' ? 'pending' : 'remove-failed' };
+            }
             reviews.delete(ticket);
             return { ok: true, count: ticket.count };
         },
@@ -105,7 +108,7 @@ export function createPlaylistSource({ id, entries, current, viewing, write, clo
             const state = viewing();
             const favourites = state.favourites.includes(channel) ? state.favourites.filter(id => id !== channel)
                 : [channel, ...state.favourites].slice(0, 1000);
-            return write({ ...state, favourites });
+            return write({ ...state, favourites }).ok;
         },
         record(channel) {
             channel = String(channel);
@@ -114,7 +117,7 @@ export function createPlaylistSource({ id, entries, current, viewing, write, clo
             const viewedAt = clock();
             if (!Number.isSafeInteger(viewedAt)) return false;
             return write({ ...state, history: [{ id: channel, viewedAt },
-                ...state.history.filter(entry => entry.id !== channel)].slice(0, 100) });
+                ...state.history.filter(entry => entry.id !== channel)].slice(0, 100) }).ok;
         },
     });
 }

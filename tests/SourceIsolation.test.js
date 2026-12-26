@@ -19,16 +19,21 @@ async function fixture(options = {}) {
     let serial = 0;
     const switched = [];
     const protection = new Map();
-    const registry = createSourceRegistry({ storage, crypto: webcrypto, xtream: createXtreamSource(), capture: () => active,
-        current: captured => captured === active, issueId: () => 'playlist-' + String(++serial).padStart(16, '0'),
-        protect: async value => {
-            const ref = 'protected-' + protection.size;
-            protection.set(ref, value);
-            return ref;
-        },
-        unprotect: async value => protection.get(value), fetch: (...args) => fetch(...args),
-        changed: detail => switched.push(detail), ...options });
-    return { registry: { ...registry.management, ...registry }, switched, data, catalog, binding,
+    const reopen = () => {
+        const registry = createSourceRegistry({
+            storage, crypto: webcrypto, xtream: createXtreamSource(), capture: () => active,
+            current: captured => captured === active, issueId: () => 'playlist-' + String(++serial).padStart(16, '0'),
+            protect: async value => {
+                const ref = 'protected-' + protection.size;
+                protection.set(ref, value);
+                return ref;
+            },
+            unprotect: async value => protection.get(value), fetch: (...args) => fetch(...args),
+            changed: detail => switched.push(detail), ...options,
+        });
+        return { ...registry.management, ...registry };
+    };
+    return { registry: reopen(), reopen, switched, data, catalog, binding,
         storage, setFetch: next => { fetch = next; }, setActive: next => { active = next; } };
 }
 
@@ -494,21 +499,26 @@ test('one denied readback reconciles confirmed import, selection, refresh and re
     assert.deepEqual(switched.map(event => event.reason), ['select', 'refresh', 'remove']);
 });
 
-test('persistent readback denial closes access and does not adopt an unacknowledged refresh', async () => {
-    const { registry, catalog, setFetch, storage } = await fixture();
+test('persistent readback denial reports an indeterminate refresh and notifies lifecycle on recovery', async () => {
+    const { registry, catalog, setFetch, storage, switched, reopen } = await fixture();
     const { id } = await imported(registry);
     registry.select(id);
     const old = registry.selected();
     setFetch(async () => ({ ...catalog, entries: [{ ...catalog.entries[0], name: 'Replacement' }, catalog.entries[1]] }));
     const reads = observeWrite(storage);
     reads.arm(Infinity);
-    assert.equal((await registry.refresh(id)).ok, false);
+    assert.deepEqual(await registry.refresh(id), { ok: false, code: 'pending' });
     assert.equal(old.current(), false);
     assert.equal(await registry.hydrate(), false);
-    registry.reset();
     reads.recover();
-    assert.ok(await registry.hydrate());
-    assert.equal(registry.selected().item('a').name, 'A');
+
+    const restarted = reopen();
+    assert.ok(await restarted.hydrate());
+    assert.equal(restarted.selected().item('a').name, 'Replacement');
+    assert.ok(await registry.recoverPending());
+    assert.equal(registry.selected().item('a').name, 'Replacement');
+    assert.equal(old.current(), false);
+    assert.deepEqual(switched.map(event => event.reason), ['select', 'storage-unavailable', 'storage-recovered']);
 });
 
 test('default Live keeps legacy numeric favorite IDs', async t => {
@@ -575,5 +585,103 @@ test('logout scrub leaves an envelope with a mismatched owner or source untouche
         data.set(key, foreign);
         assert.throws(() => clearPlaylistSecrets(storage, binding), /Playlist owner unavailable/);
         assert.equal(data.get(key), foreign);
+    }
+});
+
+test('pending selection, removal and history erasure recover the durable outcome', async () => {
+    const { registry, storage } = await fixture();
+    const reads = observeWrite(storage);
+    reads.arm(Infinity);
+    assert.deepEqual(await imported(registry), { ok: false, code: 'pending' });
+    reads.recover();
+    assert.ok(await registry.hydrate());
+    const [{ id }] = registry.list();
+
+    reads.arm(Infinity);
+    assert.deepEqual(registry.select(id), { ok: false, code: 'pending' });
+    reads.recover();
+    assert.ok(await registry.hydrate());
+    const source = registry.selected();
+    assert.equal(source.id, id);
+
+    source.record('a');
+    const viewing = source.viewingActions;
+    const reviewed = viewing.review('history', { scope: 'all' });
+    reads.arm(Infinity);
+    assert.deepEqual(viewing.remove(reviewed), { ok: false, error: 'pending' });
+    reads.recover();
+    assert.ok(await registry.hydrate());
+    assert.deepEqual(registry.selected().history(), []);
+    assert.equal(source.current(), false);
+
+    reads.arm(Infinity);
+    assert.deepEqual(registry.remove(registry.reviewRemoval(id)), { ok: false, code: 'pending' });
+    reads.recover();
+    assert.ok(await registry.hydrate());
+    assert.equal(registry.selected().kind, 'xtream');
+    assert.deepEqual(registry.list(), []);
+});
+
+test('pending refresh cannot restore a signed-out playlist', async () => {
+    const { clearPlaylistSecrets } = await import('../src/integrations/settings/PlaylistStorage.js');
+    const { registry, storage, binding, setActive, switched, reopen } = await fixture();
+    const { id } = await imported(registry);
+    registry.select(id);
+    const reads = observeWrite(storage);
+    reads.arm(Infinity);
+    const outcome = await registry.refresh(id);
+    reads.recover();
+    setActive(null);
+    assert.equal(clearPlaylistSecrets(storage, binding), true);
+    assert.ok(!await registry.hydrate());
+    assert.equal(outcome.code, 'pending');
+    setActive({ ...binding, activationId: 'returning-0000000001' });
+    const restarted = reopen();
+    assert.ok(await restarted.hydrate());
+    assert.equal(restarted.selected().kind, 'xtream');
+    assert.equal(restarted.list()[0].reconnect, true);
+    assert.equal(switched.some(event => event.reason === 'storage-recovered'), false);
+});
+
+test('refresh keeps viewing and Family identities while a channel changes to an equivalent address', async () => {
+    const { parsePlaylist } = await import('../src/sources/PlaylistParser.js');
+    const { createContentAccess } = await import('../src/services/ContentAccess.js');
+    const { registry, setFetch, storage, binding } = await fixture();
+    const catalog = path => parsePlaylist(new Response(
+        '#EXTM3U\n#EXTINF:-1 tvg-id="one",One\n' + path + '\n#EXTINF:-1 tvg-id="two",Two\n/two'
+    ).body, address, { crypto: webcrypto });
+    const before = await catalog('/l%69ve');
+    const after = await catalog('/live');
+    setFetch(async () => before);
+    const { id } = await imported(registry);
+    registry.select(id);
+    const channel = before.entries[0].id;
+    const original = registry.selected();
+    const access = createContentAccess({ binding, storage, crypto: webcrypto, current: () => true,
+        protect: async value => 'fixture:' + value, unprotect: async value => value.slice(8) });
+    assert.equal((await access.stageActivation('1234')).commit().ok, true);
+    const target = { type: 'live', id: channel, sourceId: id };
+    assert.equal((await access.forSource(id, original.current).setLock(target, true, '1234')).ok, true);
+    original.toggleFavourite(channel);
+    original.record(channel);
+    setFetch(async () => after);
+    assert.equal((await registry.refresh(id)).ok, true);
+    const fresh = registry.selected();
+    assert.equal(fresh.favourites()[0]?.contentId, channel);
+    assert.equal(fresh.history()[0]?.contentId, channel);
+    assert.equal(fresh.resolve(channel).url, 'https://list.invalid/live');
+    const rule = access.forSource(id, fresh.current);
+    assert.equal(rule.isLocked(target), true);
+    assert.equal(fresh.resolve(channel, () => rule.allows(target)), null);
+    assert.equal(before.entries[0].url, 'https://list.invalid/l%69ve');
+});
+
+test('pending write guidance is available in English and Arabic without source details', async () => {
+    const { default: PlaylistControls } = await import('../src/pages/settings/PlaylistControls.js');
+    for (const language of ['en', 'ar']) {
+        const controls = new PlaylistControls({ language, t: () => 'generic' }, {});
+        const { message } = controls.outcome({ ok: false, code: 'pending', url: address });
+        assert.match(message, language === 'en' ? /check Sources or Privacy/ : /المصادر أو الخصوصية/);
+        assert.doesNotMatch(message, /https:|secret|fixture/);
     }
 });

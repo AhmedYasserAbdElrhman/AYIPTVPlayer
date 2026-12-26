@@ -16,13 +16,12 @@ export function safePlaylistUrl(value, base) {
     } catch { return null; }
 }
 
-// Compare equivalent HTTP addresses without rewriting the validated playback URL.
-function streamAddress(url) {
-    const path = url.pathname.replace(/%[0-9a-f]{2}/gi, escape => {
+// Share canonical paths for channel identity and address comparison. Keep the playback URL intact.
+function canonicalPath(url) {
+    return url.pathname.replace(/%[0-9a-f]{2}/gi, escape => {
         const character = String.fromCharCode(Number.parseInt(escape.slice(1), 16));
         return /^[a-z0-9._~-]$/i.test(character) ? character : escape.toUpperCase();
     });
-    return url.origin + path + url.search;
 }
 
 function metadata(line) {
@@ -111,8 +110,9 @@ export async function parsePlaylist(body, root, { signal, limits, crypto = globa
         pending = null;
         const url = safePlaylistUrl(line, root);
         if (!name || !url) { rejected++; return; }
-        const identity = JSON.stringify([tvg, url.origin, url.pathname]);
-        const address = streamAddress(url);
+        const path = canonicalPath(url);
+        const identity = JSON.stringify([tvg, url.origin, path]);
+        const address = url.origin + path + url.search;
         if (identities.has(identity)) {
             // Conflicting variants cannot borrow one another's lock or viewing identity.
             if (identities.get(identity) !== address) throw playlistError('invalid');

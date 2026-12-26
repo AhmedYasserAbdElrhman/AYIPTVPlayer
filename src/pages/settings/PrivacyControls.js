@@ -105,6 +105,7 @@ export default class PrivacyControls {
                     removed = result.count;
                     return result;
                 }
+                if (result.error === 'pending') return { ...result, message: t('sources.pending') };
                 if (result.error === 'conflict') {
                     review = commands.review(kind, target);
                     if (review) return { ...result, reviewDetail: t('privacy.changed') + '\n' + detail() };

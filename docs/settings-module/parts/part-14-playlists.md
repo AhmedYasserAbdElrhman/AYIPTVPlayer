@@ -31,6 +31,16 @@ The Orchestrator verified the prior candidate `cf10e2f8d4240797ae45b7d9dd4ccce02
 
 Six regressions reproduced the five findings before correction. The corrected candidate passed 190/190 focused tests and 557/557 full Node tests with zero failures, cancellations or skips. The focused sweep included playlist import and source isolation, Settings, account retention and isolation, Family, viewing privacy, Live and VideoPlayer.
 
+### Indeterminate storage outcomes and canonical channel identity
+
+The Orchestrator verified `08445ccdfc3b0c42e4e9018e536c23d0e9ab6bcc` with 557/557 Node tests, all three isolated builds, and 15/15 simulated desktop source-picker hits in each of English and Arabic. Re-review accepted the five one-document fixes and requested accurate write outcomes across reopen and stable identity across equivalent paths.
+
+When a confirmed write cannot be read back, Settings reports an indeterminate result and asks the user to check Sources or Privacy before retrying. The current registry restricts playlist access until it reloads the verified owner's durable state. A reopened app reads that same durable state. Same-document recovery publishes the normal source lifecycle update and rearms subscription expiry. Recovery never rewrites previously read bytes, so it cannot undo a persisted removal or restore addresses scrubbed by logout. A normal failure with a known outcome keeps its existing failure state.
+
+The channel-ID hash and address deduplication use the same canonical path. Equivalent encodings keep the same favorites, history and Family target through refresh. The decoder still receives the validated address spelling from the list.
+
+Four regression cases failed before the correction. The corrected candidate passed 194/194 focused and 561/561 full Node tests with zero failures, cancellations or skips. Additional checks cover localized pending guidance, persisted source and viewing removal, sign-out during quarantine, and an actual Family lock across an equivalent URL refresh.
+
 ## Scope and outcomes
 
 | Case | Behavior |
@@ -70,4 +80,4 @@ git --no-optional-locks diff --cached --check
 
 ## Next agent
 
-The author verified the storage, import and visibility corrections with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently re-review the exact candidate, repeat all three isolated builds and retest before integration.
+The author verified the indeterminate-write and canonical-identity corrections with the focused and full Node suites and inspected scope, whitespace and sensitive paths. Next, independently re-review the exact candidate, repeat all three isolated builds and retest before integration.

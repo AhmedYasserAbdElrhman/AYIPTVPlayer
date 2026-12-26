@@ -201,6 +201,7 @@ export class App {
                 if (this._expirePlaylistIfNeeded()) return;
                 clearPlayback();
                 this._scope?.playlists?.clearResume();
+                this._scope?.playlists?.recoverPending();
                 this._currentPage?.onForeground?.();
                 this._episodes.opportunity();
             }
@@ -568,7 +569,7 @@ export class App {
         return true;
     }
 
-    _onPlaylistChanged() {
+    _onPlaylistChanged({ reason } = {}) {
         this._familyPrompt?.cancel({ history: false });
         this._scope?.family?.revoke();
         this._playlistAccess?.access.revoke();
@@ -583,7 +584,8 @@ export class App {
         this._notificationDetailsRequest?.abort();
         this._savedPageId = this._savedPageState = this._homeReturn = null;
         this._playerFromDetails = false;
-        if (this._currentPage?.constructor.PAGE_ID !== PAGES.SETTINGS) this._destroyCurrent();
+        const settingsOpen = this._currentPage?.constructor.PAGE_ID === PAGES.SETTINGS;
+        if (!settingsOpen) this._destroyCurrent();
         XtreamClient.abortAll();
         LiveService.clearCache();
         SeriesService.clearCache();
@@ -591,6 +593,10 @@ export class App {
         EpgService.clearCache();
         ImageCache.clear();
         this._schedulePlaylistExpiry();
+        if (!settingsOpen && (reason === 'storage-unavailable' || reason === 'storage-recovered')) {
+            const session = XtreamAuth.getSession();
+            if (session && !document.hidden) this._showHome(session, true);
+        }
     }
 
     _family() {
@@ -764,7 +770,7 @@ export class App {
             this._destroyCurrent();
             source.reset();
             await source.hydrate();
-            if (this._scope.isCurrent(bound)) {
+            if (this._scope.isCurrent(bound) && !this._currentPage) {
                 this._schedulePlaylistExpiry();
                 this._showHome(XtreamAuth.getSession(), true);
             }
@@ -1071,7 +1077,7 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
     const scope = enabled ? createRetainedAccountScope({
         playlistOptions: playlists ? {
             sessionActive: () => XtreamAuth.isAuthenticated() && !XtreamAuth.isExpired(),
-            changed: () => app._onPlaylistChanged(),
+            changed: change => app._onPlaylistChanged(change),
         } : undefined,
         settingsOptions: { capabilities: {
             ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,

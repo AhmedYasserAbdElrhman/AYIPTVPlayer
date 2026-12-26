@@ -33,6 +33,7 @@ const text = {
     'sources.unreadable': ['Could not read the playlist. The server must allow this app to read it over HTTPS (CORS) without redirects.', 'تعذرت قراءة القائمة. يجب أن يسمح الخادم للتطبيق بقراءتها عبر HTTPS ‏(CORS) دون إعادة توجيه.'],
     'sources.limit': ['The playlist exceeds the current app limit.', 'تتجاوز القائمة الحد الحالي للتطبيق.'],
     'sources.timeout': ['The playlist did not finish loading in time.', 'لم يكتمل تحميل القائمة في الوقت المحدد.'],
+    'sources.pending': ['The app could not confirm the playlist change. Close this message and check Sources or Privacy before trying again. Reopen the app if the data is still unavailable.', 'تعذّر التأكد من تغيير قائمة القنوات. أغلق هذه الرسالة وتحقق من المصادر أو الخصوصية قبل إعادة المحاولة. أعد فتح التطبيق إن ظلت البيانات غير متاحة.'],
     'sources.storage': ['The playlist change could not be saved.', 'تعذر حفظ تغيير القائمة.'],
     'sources.list-limit': ['Remove a saved playlist before adding another.', 'أزل قائمة محفوظة قبل إضافة قائمة أخرى.'],
     'sources.address-changed': ['Enter the original playlist address. Its query parameters may change.', 'أدخل عنوان القائمة الأصلي. يمكن تغيير معاملات الاستعلام فيه.'],
@@ -64,6 +65,8 @@ export default class PlaylistControls {
     }
 
     async authorize(button, proceed) {
+        const recovery = this.registry.recoverPending?.();
+        if (recovery) await recovery;
         if (!this.current) return;
         const access = this.family?.access;
         const status = access?.status();

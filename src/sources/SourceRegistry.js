@@ -17,7 +17,7 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
     let epoch = 0;
     let activeSource;
     const removalTickets = new WeakMap();
-    const uncertainWrites = new WeakMap();
+    const uncertainWrites = new WeakSet();
 
     function cancel() {
         request?.controller.abort();
@@ -39,29 +39,13 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         }
     }
 
-    function reconcileWrite(binding) {
-        const pending = uncertainWrites.get(binding);
-        if (!pending) return true;
-        const observed = readBack(pending.key);
-        if (observed === pending.attempted && current(binding)) {
-            // Restore only the bytes we attempted to replace. Leave another document's data alone.
-            try {
-                if (pending.previous === null) storage.removeItem(pending.key);
-                else storage.setItem(pending.key, pending.previous);
-            } catch { /* Verify the outcome before lifting quarantine. */ }
-            if (readBack(pending.key) !== pending.previous) return false;
-        } else if (observed !== pending.previous) return false;
-        uncertainWrites.delete(binding);
-        return true;
-    }
-
-    function slot() {
+    function slot(allowPending = false) {
         const binding = capture();
         if (!binding || !current(binding)) {
             if (state) reset();
             return null;
         }
-        if (!reconcileWrite(binding)) return null;
+        if (!allowPending && uncertainWrites.has(binding)) return null;
         if (binding !== state?.binding) {
             reset();
             try {
@@ -73,28 +57,28 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         return state;
     }
 
-    function same(slot) {
-        try { return !!slot && state === slot && current(slot.binding) && !uncertainWrites.has(slot.binding) &&
+    function same(slot, allowPending = false) {
+        try { return !!slot && state === slot && current(slot.binding) && (allowPending || !uncertainWrites.has(slot.binding)) &&
             storage.getItem(slot.key) === slot.raw; }
         catch { return false; }
     }
 
     function commit(slot, record) {
-        if (!same(slot)) return false;
+        if (!same(slot)) return result(false, 'storage');
         const raw = JSON.stringify(record);
-        if (raw === slot.raw) return true;
+        if (raw === slot.raw) return result(true);
         try { storage.setItem(slot.key, raw); }
         catch { /* A failed call may still have changed storage. Reconcile by reading it. */ }
         const observed = readBack(slot.key);
         if (observed === undefined) {
-            uncertainWrites.set(slot.binding, { key: slot.key, previous: slot.raw, attempted: raw });
+            uncertainWrites.add(slot.binding);
             if (slot.record.selected !== null) transition('storage-unavailable');
-            return false;
+            return result(false, 'pending');
         }
-        if (observed !== raw || state !== slot || !current(slot.binding)) return false;
+        if (observed !== raw || state !== slot || !current(slot.binding)) return result(false, 'storage');
         slot.record = record;
         slot.raw = raw;
-        return true;
+        return result(true);
     }
 
     async function addressIdentity(value) {
@@ -148,10 +132,12 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
     }
 
     async function hydrate() {
-        const slot = stateForCurrent();
-        if (!same(slot)) return false;
+        const binding = capture();
+        const pending = uncertainWrites.has(binding);
+        const slot = stateForCurrent(pending);
+        if (!same(slot, pending)) return false;
         const raw = slot.raw;
-        const eligible = () => same(slot) && raw === slot.raw;
+        const eligible = () => same(slot, pending) && raw === slot.raw;
         for (const list of slot.record.lists) {
             if (!list.sealed || slot.loaded.has(list.id)) continue;
             let value;
@@ -160,22 +146,30 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
             if (!eligible()) return false;
             if (value) slot.loaded.set(list.id, value);
         }
+        if (!eligible()) return false;
+        // Reload the confirmed durable state. In particular, never roll back a deletion.
+        if (pending && uncertainWrites.delete(binding)) transition('storage-recovered');
         return true;
     }
 
-    function stateForCurrent() {
-        const currentSlot = slot();
-        if (!currentSlot || same(currentSlot)) return currentSlot;
-        // A competing document invalidated this slot. Discard its secrets and handles.
+    function stateForCurrent(allowPending = false) {
+        const currentSlot = slot(allowPending);
+        if (!currentSlot || same(currentSlot, allowPending)) return currentSlot;
+        // A competing document or an uncertain write invalidated this slot.
         reset();
-        return slot();
+        return slot(allowPending);
+    }
+
+    function recoverPending() {
+        if (uncertainWrites.has(capture())) return hydrate();
     }
 
     function select(id, proof) {
         const slot = stateForCurrent();
         if (!same(slot) || !authorize(proof) || id !== null && !slot.loaded.has(id)) return result(false, 'unavailable');
         if (slot.record.selected === id) return result(true);
-        if (!commit(slot, { ...slot.record, selected: id, recovery: null })) return result(false, 'storage');
+        const saved = commit(slot, { ...slot.record, selected: id, recovery: null });
+        if (!saved.ok) return saved;
         transition('select');
         return result(true);
     }
@@ -197,7 +191,7 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         const eligible = () => generation === epoch && same(slot) && slot.record.selected === id;
         const viewing = () => slot.record.lists.find(list => list.id === id).viewing;
         return activeSource = createPlaylistSource({ id, entries: loaded.entries, current: eligible, viewing, clock,
-            write: (viewing, clearRecovery = false) => eligible() && commit(slot, {
+            write: (viewing, clearRecovery = false) => !eligible() ? result(false, 'storage') : commit(slot, {
                 ...slot.record, recovery: clearRecovery ? null : slot.record.recovery,
                 lists: slot.record.lists.map(list => list.id === id ? { ...list, viewing } : list),
             }) });
@@ -245,7 +239,8 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
             if (!sealed || !eligible()) return result(false, 'storage');
             const list = { id, addressId, sealed, viewing: previous ? reconcile(previous.viewing, staged.catalog) : emptyViewing() };
             const lists = previous ? slot.record.lists.map(old => old === previous ? list : old) : [...slot.record.lists, list];
-            if (!commit(slot, { ...slot.record, lists })) return result(false, 'storage');
+            const saved = commit(slot, { ...slot.record, lists });
+            if (!saved.ok) return saved;
             slot.loaded.set(id, { url: staged.url, entries: staged.catalog.entries });
             cancel();
             return { ok: true, id };
@@ -273,7 +268,8 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
             if (!sealed || !eligible()) return result(false, 'unavailable');
             const lists = slot.record.lists.map(list => list.id === id ?
                 { ...list, sealed, viewing: reconcile(list.viewing, staged.catalog) } : list);
-            if (!commit(slot, { ...slot.record, lists, recovery: slot.record.selected === id ? null : slot.record.recovery })) return result(false, 'storage');
+            const saved = commit(slot, { ...slot.record, lists, recovery: slot.record.selected === id ? null : slot.record.recovery });
+            if (!saved.ok) return saved;
             slot.loaded.set(id, { url: staged.url, entries: staged.catalog.entries });
             if (slot.record.selected === id) transition('refresh');
             return result(true);
@@ -301,8 +297,9 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         if (!review || !authorize(proof) || !same(review.slot) || review.raw !== review.slot.raw) return result(false, 'unavailable');
         const { slot, row } = review;
         const active = slot.record.selected === row.id;
-        if (!commit(slot, { ...slot.record, selected: active ? null : slot.record.selected,
-            recovery: active ? null : slot.record.recovery, lists: slot.record.lists.filter(list => list !== row) })) return result(false, 'storage');
+        const saved = commit(slot, { ...slot.record, selected: active ? null : slot.record.selected,
+            recovery: active ? null : slot.record.recovery, lists: slot.record.lists.filter(list => list !== row) });
+        if (!saved.ok) return saved;
         removalTickets.delete(ticket);
         slot.loaded.delete(row.id);
         if (active) transition('remove');
@@ -319,13 +316,13 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         const recovery = { id: String(intent.id), sourceId: source.id, activationId: slot.binding.activationId,
             savedAt: now, fullscreen: intent.fullscreen === true, sleep: intent.sleep &&
                 { value: intent.sleep.value, deadline: intent.sleep.deadline ?? null } };
-        return commit(slot, { ...slot.record, recovery });
+        return commit(slot, { ...slot.record, recovery }).ok;
     }
 
     function clearResume() {
         const slot = stateForCurrent();
         if (!same(slot)) return false;
-        return slot.record.recovery == null || commit(slot, { ...slot.record, recovery: null });
+        return slot.record.recovery == null || commit(slot, { ...slot.record, recovery: null }).ok;
     }
 
     function takeResume() {
@@ -340,7 +337,7 @@ export function createSourceRegistry({ storage, xtream, capture, current, issueI
         return { id: recovery.id, fullscreen: recovery.fullscreen === true, sleep: recovery.sleep, automatic: true };
     }
 
-    const management = Object.freeze({ cancel, select, list, preview, confirmImport, refresh, reviewRemoval, remove,
+    const management = Object.freeze({ cancel, select, list, preview, confirmImport, refresh, reviewRemoval, remove, recoverPending,
         isCurrent: () => same(stateForCurrent()) });
-    return Object.freeze({ saveResume, clearResume, takeResume, hydrate, reset, cancel, selected, management });
+    return Object.freeze({ saveResume, clearResume, takeResume, hydrate, recoverPending, reset, cancel, selected, management });
 }
