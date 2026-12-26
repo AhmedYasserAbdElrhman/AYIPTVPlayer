@@ -1658,6 +1658,100 @@ test('a settled legacy repair retries favorites after quota denial without alter
     f.preserved();
 });
 
+test('a settled owner recovers episode follows after favourites, and an unfollow survives restart', async t => {
+    const f = await favouriteRepair(t);
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    assert.ok(await f.start());
+    // Recreate the installed history + favourites repair before notification recovery shipped.
+    const data = f.data();
+    delete data.legacyNotificationsRecovered;
+    delete data.collections.notifications;
+    const before = JSON.stringify(data);
+    f.map.set(f.dataKey, before);
+    f.restart();
+    const key = 'iptv_episode_notifications';
+    const original = f.map.get(key);
+    f.map.set(key, original + ' ');
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get(f.dataKey), before);
+    f.map.set(key, original);
+
+    const { setItem } = f.storage;
+    f.storage.setItem = (name, value) => {
+        if (name === f.dataKey) throw new DOMException('quota denied', 'QuotaExceededError');
+        setItem(name, value);
+    };
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.map.get(f.dataKey), before);
+    f.storage.setItem = setItem;
+    f.restart();
+    assert.ok(await f.start());
+    const expected = Object.values(JSON.parse(original).subscriptions).map(({ thumbnail, ...sub }) => sub);
+    assert.deepEqual(notifications.listForManagement(), expected);
+    assert.deepEqual(Object.values(f.data().collections.notifications.subscriptions), expected);
+    assert.equal(notifications.lastSuccess(), 100);
+    assert.equal(notifications.unsubscribe('2'), true);
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(notifications.getSubscriptions(), [expected[0], expected[2]]);
+    assert.equal(notifications.removeReviewed(notifications.reviewRemoval()).count, 2);
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(notifications.listForManagement(), []);
+    assert.deepEqual(f.favourites.getAll(), f.expected);
+    f.preserved();
+});
+
+test('episode recovery keeps scoped follows, newer baselines, results and disabled checks', async t => {
+    const f = await favouriteRepair(t, { settled: true });
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    const data = f.data();
+    const subscriptions = Object.fromEntries(['2', '4'].map(seriesId => [seriesId, {
+        seriesId, seriesName: 'New ' + seriesId, subscribedAt: 300, baselineEpisodeIds: ['5', '6'],
+    }]));
+    const results = [{ seriesId: '2', seriesName: 'New 2', episodeId: '7', episodeTitle: 'Seventh',
+        season: '1', episodeNum: 7, episodeIdx: 6, containerExtension: 'mp4' }];
+    data.collections.notifications = { enabled: false, subscriptions, results, lastSuccess: 400 };
+    f.map.set(f.dataKey, JSON.stringify(data));
+    assert.ok(await f.start());
+    assert.deepEqual(notifications.getSubscriptions().map(sub => sub.seriesId), ['1', '2', '3', '4']);
+    assert.deepEqual(f.data().collections.notifications.subscriptions['2'], subscriptions['2']);
+    assert.deepEqual(notifications.getNewEpisodes(), results);
+    assert.equal(notifications.isEnabled(), false);
+    assert.equal(notifications.lastSuccess(), 400);
+    f.preserved();
+});
+
+test('the verified legacy episode Off switch applies on the first restored session', async t => {
+    const f = await pendingLegacyRepair(t);
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    const key = 'iptv_episode_notifications';
+    f.map.set(key, JSON.stringify({ ...JSON.parse(f.map.get(key)), enabled: false }));
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(notifications.isEnabled(), false);
+    assert.equal(f.scope().bridge.reader.getSnapshot().effective['notifications.enabled'], false);
+    assert.equal(notifications.getSubscriptions().length, 3);
+});
+
+test('the first check after migration skips baseline episodes and reports only an actual addition', async t => {
+    const f = await pendingLegacyRepair(t);
+    const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+    const { default: series } = await import('../src/api/SeriesService.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    f.restart();
+    assert.ok(await f.start());
+    t.mock.method(series, 'getEpisodeAccess', async () => new Map([['1', {}], ['2', {}], ['3', {}]]));
+    t.mock.method(client, 'execute', async ({ params }) => ({
+        episodes: { 1: params.series_id === '2' ? [{ id: 5 }, { id: 6 }] : [{ id: 5 }] },
+    }));
+    assert.equal(await task.run({ clock: () => 200 }), 'complete');
+    assert.deepEqual(notifications.getNewEpisodes().map(r => [r.seriesId, r.episodeId]), [['2', '6']]);
+    assert.equal(notifications.lastSuccess(), 200);
+});
+
 test('Splash resumes the proved 84-watch repair and keeps every watch through new watches, replay and restart', async t => {
     const f = await pendingLegacyRepair(t);
     const { default: history } = await import('../src/services/WatchHistoryService.js');
@@ -1675,7 +1769,7 @@ test('Splash resumes the proved 84-watch repair and keeps every watch through ne
     assert.equal(history.getRecent().length, 50);
     assert.deepEqual(favourites.getAll(), []);
     assert.equal(f.progress.get('movie:1'), null);
-    assert.deepEqual(notifications.getSubscriptions(), []);
+    assert.deepEqual(notifications.getSubscriptions().map(sub => sub.seriesId), ['1', '2', '3']);
     assert.equal(takePlayback(), null);
     assert.equal(f.map.has('iptv_watch_history'), false);
     assert.equal(f.map.has(f.journalKey), false);
