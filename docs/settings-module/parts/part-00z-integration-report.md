@@ -20,14 +20,14 @@ Documentation-only. No software, dependency, migration, app activation or source
 
 ## Verification and review
 
-Commands and reviewer evidence will be recorded after central record reconciliation. Do not rebuild an unchanged app. Verify exact case row count, unique case IDs, seven-column structure, refs and branch/status again before commit.
+Documentation checks verified 80 unique case rows with seven columns, existing consumer/test paths, integrated refs and clean whitespace. No app test or build was needed for the documentation-only change. The exact diff is scoped to seven assigned files.
 
 ## Next agent
 
-Initial checkpoint complete. Reconcile the central records, independently review factual accuracy and matrix structure, run documentation-only checks, then stage only the seven owned paths and make an ordinary local documentation commit. Final checkpoint must state last verified SHA, review status, remaining steps and next action.
+Review the exact correction commit read-only. Then report its documentation SHA and review result separately to the owner. Do not create a self-referential central-record commit.
 
 ## Final checkpoint
 
-The assigned report and all six central records are reconciled to the approved integration candidate. The traceability table contains 80 unique cases, seven columns per row, exact 40-character integrated refs and existing consumer/test paths. Case IDs were checked against plan scope. The report records the corrected appearance gates, NAV5 ownership, Family behavior, G04 routing, playlist limits and Xtream regression sequence.
+The assigned report and all six central records are reconciled to the approved integration candidate. The traceability table contains 80 unique cases, seven columns per row, exact 40-character integrated refs and existing consumer/test paths. Case IDs were checked against plan scope. The report records the corrected appearance gates, NAV5 ownership, Family behavior, G04 routing, playlist limits, Xtream regression sequence and case-by-case plan traceability. C01–C07, U05, H02–H05, F02, N02, S03 and NAV1–NAV4 were cross-checked against the primary plan.
 
 Last verified software candidate is `ef1d0101ccacc86c17e8afe748465e6a59146e56`. Remaining step is an independent read-only review of the exact documentation commit. The next action is to provide that stable commit to `report_review`, then report the documentation SHA and review result to the owner. Physical TV, provider and real-account evidence remain outside this documentation part.

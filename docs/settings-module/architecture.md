@@ -2,7 +2,7 @@
 
 ## Boundaries
 
-T1 defines preferences, ports and adapters. T6 binds authenticated identity to owner-scoped data and playback references. T11a supplies lifecycle deadlines, expiry, purge and visual-copy contracts. The default app preserves legacy appearance and account behavior. `VITE_SETTINGS_MODULE=1` activates scoped Settings and retention. `VITE_SETTINGS_PLAYLISTS=1` adds the independent playlist feature when used with the module flag.
+T1 defines preferences, ports and adapters. T6 binds authenticated identity to owner-scoped data and playback references. T11a supplies lifecycle deadlines, expiry, purge and visual-copy contracts. The default app preserves legacy appearance and account behavior. `VITE_SETTINGS_MODULE=1` activates scoped Settings and retention. `VITE_SETTINGS_PLAYLISTS=1` adds the independent playlist feature when used with the module flag. Once a scoped marker exists, the module flag must stay enabled to preserve a compatible reader.
 
 Settings and Quick Settings consume shared definitions and committed values. Current-item playback overrides remain temporary unless an eligible default is explicitly saved. Opening or navigating Settings preserves the existing video node, source, position and pause state in software tests. Live transport preferences do not rewrite movie, episode or catch-up URLs.
 

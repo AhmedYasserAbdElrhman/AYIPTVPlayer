@@ -44,14 +44,14 @@ The following additions and corrections completed the earlier tracking table. Ex
 
 | Part | Author | Branch | Baseline / prerequisite | Final integrated SHA | Result and outstanding evidence |
 |---|---|---|---|---|---|
-| 00h extension records | `report_author` | `codex/settings-part-00h-extension-records` | `20fc8890a61d086e24fcffb84c8b32e9cf015344` | `654a3f0eb5311551560faca5b48a8b2c60cd7e4c` | Documentation checkpoint; tests and build unchanged. |
-| 12 family | family author | `codex/settings-part-12-family` | stable pre-family integration and approved policy | `a70c1ff7e43f1318d58cb210020458086d632831` | 528 full tests; policy-enforced consumer coverage. F01 applies owner-selected manual locks. The app does no adult-content classification. |
-| 14 playlists | playlist author | `codex/settings-part-14-playlists` | stable Xtream, 06, 07a, and approved family/access rules | `ff87a87ba730c7effa4542b81372fc48548b6789` | 564 full tests with a post-T12 Xtream prerequisite of 331; source activation requires both feature flags. |
-| 06a legacy recovery | legacy author | `codex/settings-part-06a-legacy-recovery` | `ff87a87ba730c7effa4542b81372fc48548b6789` | `469eff111f6fae2480ff8874b542fe0dba298e13` | 591 full tests and 358 Xtream checks; ambiguous legacy records stay quarantined. |
-| 06b integration corrections | legacy author | `codex/settings-part-06b-integration-corrections` | `469eff111f6fae2480ff8874b542fe0dba298e13` | `ef1d0101ccacc86c17e8afe748465e6a59146e56` | 599 full tests and 365 Xtream checks; same-ID watch, journal proof and focus regressions fixed. |
+| 00h extension records | `extension_records` | `codex/settings-part-00h-extension-records` | `20fc8890a61d086e24fcffb84c8b32e9cf015344` | `654a3f0eb5311551560faca5b48a8b2c60cd7e4c` | Documentation checkpoint; tests and build unchanged. |
+| 12 family | `family_author` | `codex/settings-part-12-family` | `654a3f0eb5311551560faca5b48a8b2c60cd7e4c` | `a70c1ff7e43f1318d58cb210020458086d632831` | 528 full tests; policy-enforced consumer coverage. F01 applies owner-selected manual locks. The app does no adult-content classification. |
+| 14 playlists | `playlist_author` | `codex/settings-part-14-playlists` | `a70c1ff7e43f1318d58cb210020458086d632831` | `ff87a87ba730c7effa4542b81372fc48548b6789` | 564 full tests after the post-T12 Xtream 331 check; source activation requires both feature flags. |
+| 06a legacy recovery | `legacy_author` | `codex/settings-part-06a-legacy-recovery` | `ff87a87ba730c7effa4542b81372fc48548b6789` | `469eff111f6fae2480ff8874b542fe0dba298e13` | 591 full tests and 358 Xtream checks; ambiguous legacy records stay quarantined. |
+| 06b integration corrections | `legacy_author` | `codex/settings-part-06b-integration-corrections` | `469eff111f6fae2480ff8874b542fe0dba298e13` | `ef1d0101ccacc86c17e8afe748465e6a59146e56` | 599 full tests and 365 Xtream checks; same-ID watch, journal proof and focus regressions fixed. |
 | 00z integration report | `report_author` | `codex/settings-part-00z-integration-report` | `ef1d0101ccacc86c17e8afe748465e6a59146e56` | Final documentation SHA and review reported separately to the owner. | Documentation-only report and central record reconciliation. |
 
-The combined review approved exact candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56`. All final test runs passed 599/599 with zero failures, skips, cancellations or TODOs on Node v20.12.2. Default, Settings-only and combined isolated builds passed. Isolated build sizes and browser/synthetic QA are in [integration report](integration-report.md). No physical TV or real account test is claimed.
+The Xtream regression sequence was post-T12 331/331, post-T14 331/331, post-06a 358/358, then post-06b 365/365. The combined review approved exact candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56`. All final test runs passed 599/599 with zero failures, skips, cancellations or TODOs on Node v20.12.2. Default, Settings-only and combined isolated builds passed. Isolated build sizes and browser/synthetic QA are in [integration report](integration-report.md). No physical TV or real account test is claimed.
 
 ## Remaining gates and next action
 

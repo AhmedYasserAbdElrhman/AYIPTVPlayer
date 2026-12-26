@@ -10,7 +10,7 @@
 
 ## Current scope
 
-The integrated candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56` contains T0–T14, all 74 feature/action IDs, NAV1–NAV6, and corrective integrations 06a and 06b. Family policy and implementation are included. Playlist support is opt-in and keeps Xtream as the default source. All 599 Node tests and the default, Settings-only and combined isolated builds passed. Headless browser and synthetic account, layout, family and source evidence is recorded in the integration report. No live activation or physical LG evidence is claimed. Direct MPEG-TS, real provider and real account behavior remain unverified.
+The integrated candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56` contains T0–T14, all 74 feature/action IDs, NAV1–NAV6, and corrective integrations 06a and 06b. Family policy and implementation are included. The default package preserves legacy appearance and account behavior. Once scoped retention is activated, do not disable the Settings module flag or downgrade the reader. Playlist support is opt-in and keeps Xtream as the default source. All 599 Node tests and the default, Settings-only and combined isolated builds passed. Headless browser and synthetic account, layout, family and source evidence is recorded in the integration report. No live activation or physical LG evidence is claimed. Direct MPEG-TS, real provider and real account behavior remain unverified.
 
 ## Writer and reviewer rules
 
