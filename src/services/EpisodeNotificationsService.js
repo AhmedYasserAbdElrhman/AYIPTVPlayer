@@ -90,7 +90,7 @@ class EpisodeNotificationsService {
         return this._load().lastSuccess;
     }
 
-    setCheckResults(list, current = () => true, successTime) {
+    setCheckResults(list, current = () => true, successTime, verifiedAccess) {
         if (!current()) return false;
         const data = this._load(true);
         if (!data) return false;
@@ -99,7 +99,7 @@ class EpisodeNotificationsService {
         data.results = kept;
         if (Number.isSafeInteger(successTime) && successTime >= 0) data.lastSuccess = successTime;
         if (!current() || !this._save(data)) return false;
-        this._dispatch();
+        this._dispatch({ verifiedAccess });
         return true;
     }
 
@@ -162,8 +162,8 @@ class EpisodeNotificationsService {
         this._dispatch();
     }
 
-    _dispatch() {
-        globalThis.document?.dispatchEvent(new CustomEvent(EVENTS.EPISODES_NEW, {}));
+    _dispatch(detail) {
+        globalThis.document?.dispatchEvent(new CustomEvent(EVENTS.EPISODES_NEW, { detail }));
     }
 }
 

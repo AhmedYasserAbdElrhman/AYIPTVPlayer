@@ -252,7 +252,7 @@ class HomePage {
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
 
-        this._episodesNewHandler = () => this._renderNewEpisodes();
+        this._episodesNewHandler = event => this._renderNewEpisodes(event.detail?.verifiedAccess);
         document.addEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
 
         this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
@@ -793,9 +793,10 @@ class HomePage {
         return caught;
     }
 
-    async _renderNewEpisodes() {
+    async _renderNewEpisodes(verifiedAccess) {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
         this._episodeAccess?.abort();
+        this._episodeAccess = null;
         const policy = viewingPrivacy();
         if (this._playlist || policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) {
             this._applyEpisodeResults([]);
@@ -806,14 +807,17 @@ class HomePage {
             this._applyEpisodeResults([]);
             return;
         }
-        // The old cards are neither visible nor navigable while access is checked.
-        this._els.newEpisodesSection.style.display = 'none';
-        this._rows[3] = [];
+        // A completed episode check publishes its final access verification with the results.
+        // For other updates, hide the old cards until Home verifies access.
+        if (!verifiedAccess) {
+            this._els.newEpisodesSection.style.display = 'none';
+            this._rows[3] = [];
+        }
         const controller = this._episodeAccess = new AbortController();
         const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden &&
             this._episodeAccess === controller && !controller.signal.aborted;
         try {
-            const access = await SeriesService.getEpisodeAccess({ current, signal: controller.signal, seriesIds });
+            const access = verifiedAccess ?? await SeriesService.getEpisodeAccess({ current, signal: controller.signal, seriesIds });
             if (!current()) return;
             const policy = viewingPrivacy();
             if (policy.hideRecent || !EpisodeNotificationsService.isEnabled()) {

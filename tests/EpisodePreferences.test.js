@@ -326,6 +326,66 @@ test('Home revalidates old notification cards and Details does not open a newly 
     assert.equal(home._els.newEpisodesSection.style.display, 'none');
 });
 
+test('a startup check updates visible Home notifications without hiding them or fetching access again', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    let page;
+    const { app, element } = fixture(t, { beforeCleanup: () => page?.destroy() });
+    const notifications = EpisodeNotificationsService;
+    const first = { id: 1 };
+    const second = { id: 2, episode_num: 2 };
+    let next = second;
+    let state = { enabled: true, subscriptions: {}, results: [] };
+    t.mock.method(notifications, '_load', () => state);
+    t.mock.method(notifications, '_save', value => { state = value; return true; });
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(RecentCard, 'create', () => element());
+    const categories = [{ category_id: '1' }];
+    const series = [{ series_id: '3', category_id: '1', name: 'Black Clover' }];
+    let catalogueRequests = 0;
+    let releaseExtraRequest;
+    t.mock.method(client, 'execute', async ({ action }) => {
+        if (action === 'get_series_categories') return categories;
+        if (action === 'get_series') {
+            catalogueRequests++;
+            if (catalogueRequests === 4) await new Promise(resolve => { releaseExtraRequest = resolve; });
+            return series;
+        }
+        return { episodes: { 1: [first, next] } };
+    });
+    t.after(() => releaseExtraRequest?.());
+    notifications.subscribe({ id: 3, name: 'Black Clover' }, [1]);
+    notifications.setCheckResults([{
+        seriesId: '3', seriesName: 'Black Clover', thumbnail: '', season: '1',
+        episodeId: '2', episodeNum: 2, episodeIdx: 1, episodeTitle: '', containerExtension: 'mp4',
+    }]);
+    page = new HomePage();
+    page._container = app;
+    page._cacheDom();
+    page._buildFocusGrid();
+    page._bindEvents();
+    await page._renderNewEpisodes();
+    const section = page._els.newEpisodesSection;
+    const card = page._newEpisodeCards[0];
+    assert.equal(section.style.display, 'flex');
+
+    assert.equal(await task.run(), 'complete');
+    assert.equal(section.style.display, 'flex');
+    assert.equal(page._newEpisodeCards[0], card);
+    assert.equal(catalogueRequests, 3);
+
+    next = { id: 3, episode_num: 3 };
+    catalogueRequests = 0;
+    assert.equal(await task.run(), 'complete');
+    assert.equal(section.style.display, 'flex');
+    assert.equal(page._newEpisodeItems[0].episodeId, '3');
+    assert.equal(catalogueRequests, 2);
+});
+
 test('same-page remote and pointer inputs offer a due foreground daily check', async t => {
     const { register } = await import('node:module');
     const { fixture } = await import('./helpers/SettingsDom.js');

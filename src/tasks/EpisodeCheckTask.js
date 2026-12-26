@@ -160,7 +160,7 @@ class EpisodeCheckTask {
         if (failures === admitted.length) return 'failed';
         const successTime = failures || admitted.length !== subscriptions.length ? undefined : clock();
         const allowedResults = results.filter(result => allowed(result.seriesId));
-        if (!EpisodeNotificationsService.setCheckResults(allowedResults, current, successTime)) return 'failed';
+        if (!EpisodeNotificationsService.setCheckResults(allowedResults, current, successTime, access)) return 'failed';
         return successTime === undefined ? 'partial' : 'complete';
     }
 }
