@@ -2,11 +2,11 @@
 
 ## Phase and gate
 
-The prior base gate through T13a is preserved in the history below. Current integration baseline is `20fc8890a61d086e24fcffb84c8b32e9cf015344`, covering T0–T13b. T12 policy is approved; implementation is pending. The combined full suite passed 492 tests with zero failures or skips; default and scoped isolated builds passed. Synthetic local Xtream verification passed 331/331 focused admission, account, restore and network regressions. Twelve templates passed both builds; default/scoped JS bundle sizes were 502080/502040 bytes. Repeat the focused 331-case regression after T12 and before T14. Physical LG validation and direct MPEG-TS proof remain outstanding.
+The prior base gate through T13a is preserved in the history below. Historical integration checkpoint `20fc8890a61d086e24fcffb84c8b32e9cf015344` covered T0–T13b before T12 and T14. The combined full suite passed 492 tests with zero failures or skips; default and scoped isolated builds passed. Synthetic local Xtream verification passed 331/331 focused admission, account, restore and network regressions. Twelve templates passed both builds; default/scoped JS bundle sizes were 502080/502040 bytes. Physical LG validation and direct MPEG-TS proof remain outstanding.
 
 ## Integrated parts
 
-The historical rows through 13a were recorded at the prior base checkpoint `2cf119994ad04a9d9390f2b2d04de2ea5e0c3d8d`. The appended extension rows record the exact approved candidate refs, sequential baselines and verification at current integration baseline `20fc8890a61d086e24fcffb84c8b32e9cf015344`.
+The historical rows through 13a were recorded at the prior base checkpoint `2cf119994ad04a9d9390f2b2d04de2ea5e0c3d8d`. The appended extension rows record the exact approved candidate refs, sequential baselines and verification at their historical checkpoint `20fc8890a61d086e24fcffb84c8b32e9cf015344`.
 
 | Part | Author | Branch | Baseline SHA | Final integrated SHA | Verification, risk and next step |
 |---|---|---|---|---|---|
@@ -22,7 +22,7 @@ The historical rows through 13a were recorded at the prior base checkpoint `2cf1
 | 07a live output | `live_author` | `codex/settings-part-07a-live-output` | `808b893242aa44088011c78369e25e361e0196b9` | `7cf4a8dc20d392404bb695f52b11a909c4821cbf` | 311 full; actual sustained HLS and direct TS remain unverified. |
 | 08a Quick Settings | `quick_author` | `codex/settings-part-08a-quick-settings` | `7cf4a8dc20d392404bb695f52b11a909c4821cbf` | `e7ab8cc76a18de1dcc0c8b3f97348e497ece374e` | 327 full; browser and device limits remain. |
 | 11b account UI | `account_ui_author` | `codex/settings-part-11b-account-ui` | `e7ab8cc76a18de1dcc0c8b3f97348e497ece374e` | `ae9b493b57ad58b8634ae0992999ecadf0cf508f` | 335 full reruns. Initial Node-parent run stalled; cause unknown. Later full ordinary/concurrency-4 and combined reruns were clean. |
-| 13a account summary | `summary_author` | `codex/settings-part-13a-account-summary` | `ae9b493b57ad58b8634ae0992999ecadf0cf508f` | `2cf119994ad04a9d9390f2b2d04de2ea5e0c3d8d` | 337 full, zero skips; current base gate. |
+| 13a account summary | `summary_author` | `codex/settings-part-13a-account-summary` | `ae9b493b57ad58b8634ae0992999ecadf0cf508f` | `2cf119994ad04a9d9390f2b2d04de2ea5e0c3d8d` | 337 full, zero skips; historical base gate before T12 and T14. |
 | 00g base records | `base_records` | `codex/settings-part-00g-base-records` | `2cf119994ad04a9d9390f2b2d04de2ea5e0c3d8d` | `581762931c4eecd7cef9a841582a115c3f167e8a` | 337 full, zero skips; docs checkpoint integrated. |
 | 03b appearance options | `options_author` | `codex/settings-part-03b-appearance-options` | `581762931c4eecd7cef9a841582a115c3f167e8a` | `59b0582ad5fdd8d03f2aab8c658df949e45464f9` | 341 full, zero skips; integrated. |
 | 04 localization | `locale_author` | `codex/settings-part-04-localization` | `59b0582ad5fdd8d03f2aab8c658df949e45464f9` | `75863b49b2fa96bc0df8ca366e5f9a1fc576b977` | 358 full, zero skips; integrated. |
@@ -32,21 +32,31 @@ The historical rows through 13a were recorded at the prior base checkpoint `2cf1
 | 11c privacy | `privacy_author` | `codex/settings-part-11c-privacy` | `419d26ce1fdafe62d41226572232195da53e9ccb` | `38871a0914ad816d351a4ca725e112118f5c1c38` | 432 full, zero skips; integrated. |
 | 09 library | `library_author` | `codex/settings-part-09-library` | `38871a0914ad816d351a4ca725e112118f5c1c38` | `0e73fa6331bbc94387093a8b66d517bb84c8847c` | 450 full, zero skips; integrated. |
 | 10 guide | `guide_author` | `codex/settings-part-10-guide` | `0e73fa6331bbc94387093a8b66d517bb84c8847c` | `f0e8c5564e1c61ae931758fcbbe1d774e0436824` | 473 full, zero skips; integrated. |
-| 13b diagnostics | `diagnostics_author` | `codex/settings-part-13b-diagnostics` | `f0e8c5564e1c61ae931758fcbbe1d774e0436824` | `20fc8890a61d086e24fcffb84c8b32e9cf015344` | 492 full, zero skips; current baseline. |
+| 13b diagnostics | `diagnostics_author` | `codex/settings-part-13b-diagnostics` | `f0e8c5564e1c61ae931758fcbbe1d774e0436824` | `20fc8890a61d086e24fcffb84c8b32e9cf015344` | 492 full, zero skips; historical pre-T12 and pre-T14 checkpoint. |
 
-All listed candidate refs were verified as ancestors of `20fc8890a61d086e24fcffb84c8b32e9cf015344`; each row’s baseline is the prior integrated checkpoint. The combined full reruns had zero failures/skips; default and scoped isolated builds passed.
+All listed earlier candidate refs were verified as ancestors of historical checkpoint `20fc8890a61d086e24fcffb84c8b32e9cf015344`; each row’s baseline is the prior integrated checkpoint. The combined full reruns had zero failures/skips; default and scoped isolated builds passed.
 
 Each code candidate and the combined gate had an isolated build. Browser evidence used the real SettingsPage and adapter in isolated headless Chrome, memory storage and forced layout: one cold plus ten warm open/navigation/save runs. English cold/median/worst warm ms: open 11.1/0.15/0.4, navigation 2.8/0.05/0.3, save 1.1/0.3/0.5. Arabic at 130% text and high contrast: open 23.3/0.2/0.3, navigation 0.1/0/0.1, save 0.1/0.3/1.7. No sample exceeded 250 ms; 10 DOM nodes remained after each language's first and final teardown. These measurements do not claim paint or device timing.
 
-## Remaining parts
+## Final integrated parts
 
-| Part | State | Dependencies / blocker | Next step |
-|---|---|---|---|
-| 12 family | NOT_STARTED | Approved policy; integrated consumer inventory | Inventory all consumers, then implement F01–F02. |
-| 14 playlists | PLANNED | Stable Xtream, 06, 07a and access rules | Start assigned phase work after T12 and a green post-T12 focused Xtream regression; keep unsupported/direct TS options hidden until verified. |
+The following additions and corrections completed the earlier tracking table. Exact candidate refs were verified in the integration ancestry.
 
-L03, L08, TS, M01–M07 and G04 live activation remain gated wherever required capability or hardware evidence is absent.
+| Part | Author | Branch | Baseline / prerequisite | Final integrated SHA | Result and outstanding evidence |
+|---|---|---|---|---|---|
+| 00h extension records | `report_author` | `codex/settings-part-00h-extension-records` | `20fc8890a61d086e24fcffb84c8b32e9cf015344` | `654a3f0eb5311551560faca5b48a8b2c60cd7e4c` | Documentation checkpoint; tests and build unchanged. |
+| 12 family | family author | `codex/settings-part-12-family` | stable pre-family integration and approved policy | `a70c1ff7e43f1318d58cb210020458086d632831` | 528 full tests; policy-enforced consumer coverage. F01 applies owner-selected manual locks. The app does no adult-content classification. |
+| 14 playlists | playlist author | `codex/settings-part-14-playlists` | stable Xtream, 06, 07a, and approved family/access rules | `ff87a87ba730c7effa4542b81372fc48548b6789` | 564 full tests with a post-T12 Xtream prerequisite of 331; source activation requires both feature flags. |
+| 06a legacy recovery | legacy author | `codex/settings-part-06a-legacy-recovery` | `ff87a87ba730c7effa4542b81372fc48548b6789` | `469eff111f6fae2480ff8874b542fe0dba298e13` | 591 full tests and 358 Xtream checks; ambiguous legacy records stay quarantined. |
+| 06b integration corrections | legacy author | `codex/settings-part-06b-integration-corrections` | `469eff111f6fae2480ff8874b542fe0dba298e13` | `ef1d0101ccacc86c17e8afe748465e6a59146e56` | 599 full tests and 365 Xtream checks; same-ID watch, journal proof and focus regressions fixed. |
+| 00z integration report | `report_author` | `codex/settings-part-00z-integration-report` | `ef1d0101ccacc86c17e8afe748465e6a59146e56` | Final documentation SHA and review reported separately to the owner. | Documentation-only report and central record reconciliation. |
+
+The combined review approved exact candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56`. All final test runs passed 599/599 with zero failures, skips, cancellations or TODOs on Node v20.12.2. Default, Settings-only and combined isolated builds passed. Isolated build sizes and browser/synthetic QA are in [integration report](integration-report.md). No physical TV or real account test is claimed.
+
+## Remaining gates and next action
+
+Software integration is complete and ready for owner review. Physical LG 43UQ80006LD / webOS 7.6.0 validation remains open for D-pad, pointer, wheel, keyboard, Back/focus, playback preservation, lifecycle, actual Live transports, direct TS, L08, M01–M07 and measured device performance. Real provider behavior, cross-document atomicity and power-loss durability also remain unverified. Do not call those cases device-verified or recommend a TV release until evidence is collected. The owner retains `main`, push, install, deployment and release control.
 
 ## Current documentation assignment
 
-Branch `codex/settings-part-00h-extension-records`, baseline `20fc8890a61d086e24fcffb84c8b32e9cf015344`. Owned files: README, architecture, dependencies, decisions, progress and part-00h handoff. Last verified checkpoint is the baseline above; remaining work is T12 consumer inventory and implementation, then T14 after a green focused Xtream recheck. Physical LG and real-provider validation remain pending.
+Part 00z owns this file, `README.md`, `architecture.md`, `dependencies.md`, `decisions.md`, `integration-report.md` and its handoff on `codex/settings-part-00z-integration-report`, based on `ef1d0101ccacc86c17e8afe748465e6a59146e56`. Final documentation SHA and review status are reported separately to the owner. Final merge reference belongs in the owner report and must not be followed by a self-referential commit.

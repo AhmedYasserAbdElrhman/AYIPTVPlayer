@@ -5,11 +5,12 @@
 - [Player Settings plan](../superpowers/plans/2026-12-21-player-settings.md) — product scope, cases and acceptance criteria.
 - [Execution prompt](../superpowers/plans/2026-12-21-player-settings-execution-prompt.md) — authority, dependencies, handoffs and Git safety.
 - [Architecture](architecture.md), [dependencies](dependencies.md), [decisions](decisions.md), and [progress](progress.md) — central records.
-- [Base checkpoint handoff](parts/part-00g-base-records.md) — integration evidence and next step.
+- [Integration report](integration-report.md) — final software evidence and 80-row case traceability.
+- [Integration report handoff](parts/part-00z-integration-report.md) — documentation checkpoint and provenance.
 
 ## Current scope
 
-The integrated checkpoint now covers T0–T13b. T12 policy is approved; consumer inventory and implementation are next. The combined suite has 492 tests with zero failures or skips; default and scoped isolated builds passed. The software gate is verified in local integration, while physical LG behavior and direct MPEG-TS remain unproven. T2 remains opt-in for synthetic local use. T14 is owner-authorized after the stable Xtream prerequisite, assigned phase work and a fresh post-T12 focused regression.
+The integrated candidate `ef1d0101ccacc86c17e8afe748465e6a59146e56` contains T0–T14, all 74 feature/action IDs, NAV1–NAV6, and corrective integrations 06a and 06b. Family policy and implementation are included. Playlist support is opt-in and keeps Xtream as the default source. All 599 Node tests and the default, Settings-only and combined isolated builds passed. Headless browser and synthetic account, layout, family and source evidence is recorded in the integration report. No live activation or physical LG evidence is claimed. Direct MPEG-TS, real provider and real account behavior remain unverified.
 
 ## Writer and reviewer rules
 
