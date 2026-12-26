@@ -9,9 +9,20 @@ import Settings from '../config/settings.js';
 import AuthResponse from '../models/AuthResponse.js';
 import SettingsStorage from '../config/SettingsStorage.js';
 import { accountScope, advanceAccountEpoch, captureAccountGuard, matchesVerifiedLegacyAccount } from '../services/AccountScope.js';
-import { clearLegacyAccountData, hasUnretiredLegacyAccountData, initialEpisodeChecks } from '../services/AccountMigration.js';
+import {
+    clearLegacyAccountData, legacyAccountDataStatus, initialEpisodeChecks, LEGACY_RECOVERY_REQUIRED,
+} from '../services/AccountMigration.js';
+import { createPreferencesStorage } from '../integrations/settings/PreferencesStorage.js';
 import { subscriptionSummary } from '../integrations/settings/Diagnostics.js';
 import { createSettingsBridge } from '../integrations/settings/SettingsBridge.js';
+
+function requireSafeLegacyData(scope) {
+    if (!scope?.retention) return;
+    let status;
+    try { status = legacyAccountDataStatus(scope.storage); }
+    catch { throw new Error('Account migration could not be completed'); }
+    if (status === 'unsafe') throw new Error(LEGACY_RECOVERY_REQUIRED);
+}
 
 /**
  * Handles authentication and connection verification.
@@ -37,6 +48,10 @@ class XtreamAuth {
     async login(host, port, username, password, useSSL = false, signal) {
         if (signal?.aborted) throw new Error('Sign-in superseded');
         if (!this.prepareAccountAccess()) throw new Error('Pending sign-out cleanup');
+        const retention = accountScope()?.retention;
+        if (retention && !retention.canRestore(null) && SettingsStorage.canRestoreSavedSession(session => session == null)) {
+            throw new Error(LEGACY_RECOVERY_REQUIRED);
+        }
         const server = { host: host.replace(/\/+$/, ''), port, useSSL };
         return this._authenticate({ server, credentials: { username, password } }, false, signal);
     }
@@ -96,6 +111,7 @@ class XtreamAuth {
         let admission = null;
         let legacy = null;
         let legacyContext = null;
+        let loadedConnection = null;
         let durable = null;
         let bindLegacy = false;
         let expectedState = initialState;
@@ -104,17 +120,25 @@ class XtreamAuth {
             && (!legacyContext || legacyContext.current())
             && (!scope || (scope.isCandidateEligible(binding) && (!admission || admission.current())));
         const requireEligible = () => { if (!mayPublish()) throw new Error('Account activation unavailable'); };
+        const maySave = () => {
+            if (!mayPublish()) return false;
+            requireSafeLegacyData(scope);
+            return true;
+        };
         if (scope) {
             if (!persisted() || (restoring && !initialState)) throw new Error('Cannot verify saved account');
             const state = initialState;
             const saved = state?.accountSession;
             if (!restoring && state && !saved && scope.retention) {
-                if (!scope.retention.canRestore(null)) throw new Error('Unresolved local account data');
+                if (!scope.retention.canRestore(null)) throw new Error(LEGACY_RECOVERY_REQUIRED);
                 legacyContext = await SettingsStorage.readUnboundLegacyAccount();
                 ensureCurrent();
                 if (!persisted() || !matchesVerifiedLegacyAccount(connection, authResponse.userInfo.username, legacyContext)) {
                     throw new Error('Unresolved local account data');
                 }
+            }
+            if (legacyContext?.matchesPassword(connection.credentials.password)) {
+                loadedConnection = { ...connection, server: legacyContext.server };
             }
             const identity = await scope.resolve(connection, authResponse.userInfo.username, () => current() && persisted());
             ensureCurrent();
@@ -143,14 +167,18 @@ class XtreamAuth {
             }
             bindLegacy = legacyVerified && !!scope.retention;
             if (legacyVerified) legacy = scope.legacyPreferences?.(binding, legacyContext ? legacyContext.ui : Settings.ui);
+            const preferences = scope.retention && createPreferencesStorage(scope.storage, scope.settingsOptions.catalog);
             await scope.migration.run({
-                session: binding, connection, current: mayPublish, legacyVerified,
+                session: binding, connection: loadedConnection ?? connection, current: mayPublish, legacyVerified,
+                mayRecoverHistory: () => {
+                    if (!preferences) return true;
+                    const result = preferences.read({ ...binding, kind: 'account' }, mayPublish);
+                    if (!result.ok) throw new Error('Cannot load account preferences');
+                    return (result.values['privacy.record'] ?? 'history-progress') === 'history-progress';
+                },
             });
             requireEligible();
-            // Ambiguous shared records require separate ownership proof before this mode can activate.
-            if (scope.retention && hasUnretiredLegacyAccountData(scope.storage)) {
-                throw new Error('Unresolved local account data');
-            }
+            requireSafeLegacyData(scope);
             durable = () => {
                 const latest = SettingsStorage.readProtectedState();
                 return !!latest && JSON.stringify(latest) === JSON.stringify(expectedState);
@@ -193,8 +221,10 @@ class XtreamAuth {
                     bindLegacy = false;
                     publish(confirmed);
                 };
-                if (restoring) publishLegacy(Settings.bindVerifiedSession(binding));
-                else await Settings.commitConnection(connection, binding, mayPublish, publishLegacy);
+                if (restoring || loadedConnection) {
+                    requireSafeLegacyData(scope);
+                    publishLegacy(Settings.bindVerifiedSession(binding, loadedConnection));
+                } else await Settings.commitConnection(connection, binding, maySave, publishLegacy);
             } catch (error) {
                 bridge.dispose();
                 if (current() && persisted()) Settings.forgetConnection();
@@ -206,8 +236,11 @@ class XtreamAuth {
 
         if (restoring) publish();
         else {
-            try { await Settings.commitConnection(connection, binding, mayPublish, publish); }
-            catch { throw new Error('Cannot save verified connection'); }
+            try { await Settings.commitConnection(connection, binding, maySave, publish); }
+            catch (error) {
+                if ([LEGACY_RECOVERY_REQUIRED, 'Account migration could not be completed'].includes(error?.message)) throw error;
+                throw new Error('Cannot save verified connection');
+            }
         }
         ensureCurrent();
 
@@ -296,6 +329,7 @@ class XtreamAuth {
 
     _retireSession() {
         ++this._connectionGeneration;
+        this._restoreError = null;
         accountScope()?.dispose();
         this._session = null;
         this._accountSummary = null;
@@ -304,7 +338,9 @@ class XtreamAuth {
 
     mayLoadSavedAccount(session) {
         const retention = accountScope()?.retention;
-        return !retention || retention.canRestore(session);
+        const allowed = !retention || retention.canRestore(session);
+        if (!allowed && session == null) this._restoreError = new Error(LEGACY_RECOVERY_REQUIRED);
+        return allowed;
     }
 
     prepareAccountAccess() {
@@ -322,7 +358,7 @@ class XtreamAuth {
         const session = scope.capture();
         if (!session) return { ok: false };
         try {
-            if (hasUnretiredLegacyAccountData(scope.storage)) return { ok: false };
+            requireSafeLegacyData(scope);
         } catch { return { ok: false }; }
         const started = begin(session);
         if (!started.ok && scope.isCurrent(session)) return { ok: false };
@@ -391,11 +427,15 @@ class XtreamAuth {
         return this._finishLegacyLogout();
     }
 
+    getRestoreError() { return this._restoreError ?? null; }
+
     /**
      * Attempts to restore session from cached credentials.
      * @returns {Promise<AuthResponse|null>} Returns session if successful, null otherwise
      */
     async restoreSession(signal) {
+        this._restoreError = null;
+        const expectedRequest = this._request + 1;
         try {
             // Settings.init() already loaded this account. Re-saving it would
             // start two more encryption jobs while Home is being mounted.
@@ -407,7 +447,13 @@ class XtreamAuth {
             }
             return await this._authenticate(Settings.export(true), true, signal);
         } catch (error) {
-            if (!signal?.aborted) console.warn('[XtreamAuth] Failed to restore session');
+            if (!signal?.aborted && this._request === expectedRequest) {
+                if ([LEGACY_RECOVERY_REQUIRED, 'Account migration could not be completed', 'Cannot load account preferences'].includes(error?.message)) {
+                    this._restoreError = new Error(error.message);
+                    Settings.forgetConnection();
+                }
+                console.warn('[XtreamAuth] Failed to restore session');
+            }
             return null;
         }
     }

@@ -86,9 +86,12 @@ class SettingsStorage {
         const state = this.readProtectedState();
         const current = () => this._loadedAnchor === raw && localStorage.getItem(STORAGE_KEY) === raw;
         if (!state || state.accountSession != null || !current()) throw new Error('Unresolved local account data');
-        const { username } = await this._decrypt(state.anchor);
+        const { username, password } = await this._decrypt(state.anchor);
         if (!current()) throw new Error('Unresolved local account data');
-        return { username, server: state.server, ui: JSON.parse(raw).ui, current };
+        return {
+            username, server: state.server, ui: JSON.parse(raw).ui, current,
+            matchesPassword: candidate => candidate === password,
+        };
     }
 
     static bindVerifiedSession(session) {

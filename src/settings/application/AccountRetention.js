@@ -167,8 +167,8 @@ export function createAccountRetention({ clock, port }) {
             if (retentionDeadline(time) === null) return false;
             const records = port.read();
             if (records.some(record => record.state === 'signing-out')) return false;
-            // An unbound legacy envelope can only enter before retention records exist.
-            if (identity == null) return records.length === 0;
+            // Completion of the last purge does not reopen unbound legacy admission.
+            if (identity == null) return records.length === 0 && port.legacyAdmissionOpen?.() !== false;
             const identifiers = [identity.ownerId, identity.styleId, identity.sourceId, identity.activationId];
             if (!identifiers.every(id => typeof id === 'string' && /^[a-z0-9_-]{16,128}$/i.test(id)) ||
                 !Number.isSafeInteger(identity.generation) || identity.generation < 1) return false;

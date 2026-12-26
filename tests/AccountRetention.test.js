@@ -707,3 +707,261 @@ test('a real Login retry distinguishes an unavailable journal from a verified er
     assert.equal(login._eraseRetry, false);
     assert.equal(f.map.has(dataKey), false);
 });
+
+const savedLegacyAccount = JSON.stringify({
+    _version: 2, server: { host: 'provider-a.invalid', port: '80', useSSL: false },
+    credentials: 'untouched-legacy-ciphertext', ui: { highContrast: true },
+});
+
+const legacyMovie = (id, host = 'provider-a.invalid') => ({
+    id: 'movie:' + id, contentId: String(id), contentType: 'movie', name: 'Sample movie',
+    url: 'http://' + host + ':80/movie/test-account/test-secret/' + id + '.mp4',
+});
+
+test('Splash restores proven legacy history while quarantining shared favorites through logout and expiry', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { default: favourites } = await import('../src/services/FavouritesService.js');
+    const shared = JSON.stringify([
+        { id: 7, type: 'live', name: 'Sample channel', thumbnail: '', meta: '', addedAt: 12 },
+        { id: 'movie:7', type: 'movie', name: 'Sample movie: Part 1',
+            thumbnail: 'https://image.tmdb.org/t/p/w500/abcdefghijklmnopqrstuvw.jpg', addedAt: 15 },
+    ]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    f.map.set('iptv_favourites', shared);
+    assert.ok(await f.start());
+    const a = f.scope().capture();
+    const key = 'iptv_account_data.' + a.ownerId;
+    assert.equal(history.getById('movie:7').reference.ownerId, a.ownerId);
+    assert.equal(JSON.parse(f.map.get('iptv_settings')).credentials, JSON.parse(savedLegacyAccount).credentials);
+    assert.doesNotMatch(f.map.get(key), /test-secret|provider-a/);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    assert.deepEqual(favourites.getAll(), []);
+    const installed = f.map.get(key);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.map.get(key), installed);
+    assert.ok(history.getById('movie:7'));
+
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    assert.equal(f.map.has('iptv_settings'), false);
+    assert.equal(f.map.get('iptv_favourites'), shared);
+    await f.login('provider-a.invalid');
+    assert.equal(f.scope().capture().ownerId, a.ownerId);
+    assert.ok(history.getById('movie:7'));
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+    await f.login('provider-b.invalid');
+    assert.notEqual(f.scope().capture().ownerId, a.ownerId);
+    assert.deepEqual(history.getRecent(), []);
+    assert.deepEqual(favourites.getAll(), []);
+    f.now(1000 + RETENTION_MS);
+    assert.equal(f.auth.prepareAccountAccess(), true);
+    assert.equal(f.map.has(key), false);
+    assert.equal(f.map.get('iptv_favourites'), shared);
+    assert.equal(f.auth.eraseLocal().ok, true);
+    assert.equal(f.map.get('iptv_favourites'), shared);
+});
+
+test('same-owner manual retry merges newer proven legacy history into the interrupted upgrade', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const sharedProgress = JSON.stringify({
+        'movie:7': { currentTime: 7, duration: 100, percentage: 7, updatedAt: 123 },
+    });
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    const set = f.storage.setItem;
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings' && JSON.parse(value).accountSession) throw new Error('binding denied');
+        set(key, value);
+    };
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    const dataKey = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_data.'));
+    assert.equal(JSON.parse(f.map.get(dataKey)).revision, 1);
+    f.storage.setItem = set;
+    f.map.set('iptv_playback_progress', sharedProgress);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(8)]));
+
+    await assert.rejects(f.login('provider-b.invalid'), /unresolved local account data/i);
+    await f.login('PROVIDER-A.invalid');
+    assert.equal(JSON.parse(f.map.get('iptv_settings')).credentials, JSON.parse(savedLegacyAccount).credentials);
+    assert.deepEqual(history.getRecent().map(entry => entry.id).sort(), ['movie:7', 'movie:8']);
+    assert.equal(f.progress.get('movie:7'), null);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    assert.equal(f.map.get('iptv_playback_progress'), sharedProgress);
+
+    f.restart();
+    assert.ok(await f.start());
+    assert.deepEqual(history.getRecent().map(entry => entry.id).sort(), ['movie:7', 'movie:8']);
+});
+
+test('mixed history with unproven URLs stays in place and Splash sends redacted recovery feedback to Login', async t => {
+    const f = await application(t);
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: LoginPage } = await import('../src/pages/login/login.js');
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const mixed = JSON.stringify([legacyMovie(7), { ...legacyMovie(8, 'provider-b.invalid'),
+        url: legacyMovie(8, 'provider-b.invalid').url + '?signature=synthetic-signature' }]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', mixed);
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get('iptv_watch_history'), mixed);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.deepEqual(history.getRecent(), []);
+
+    const login = new LoginPage();
+    const { app } = fixture(t, { beforeCleanup: () => login.destroy() });
+    await login.mount(app);
+    assert.match(login._els.status.textContent, /viewing data needs safe recovery/i);
+    assert.doesNotMatch(login._els.status.textContent, /provider-|test-secret|synthetic-signature|https?:/);
+    assert.equal(login._els.password.value, '');
+    await assert.rejects(f.login('provider-a.invalid'), /requires safe recovery/);
+    assert.equal(f.map.get('iptv_watch_history'), mixed);
+    assert.equal(f.auth.isAuthenticated(), false);
+});
+
+test('a denied legacy read is a storage fault and an unsafe favorite never gets swept by logout or erase', async t => {
+    const f = await application(t);
+    await f.login('provider-a.invalid');
+    const saved = f.map.get('iptv_settings');
+    const journal = f.map.get('iptv_account_retention');
+    const fav = JSON.stringify([{ id: 'movie:7', type: 'movie',
+        thumbnail: 'https://image.tmdb.org/t/p/w500/abcdefghijklmnopqrstuvw.jpg?token=synthetic' }]);
+    f.map.set('iptv_favourites', fav);
+    assert.equal(f.auth.logout({ clearCredentials: true }), false);
+    assert.equal(f.auth.eraseLocal().ok, false);
+    assert.equal(f.map.get('iptv_settings'), saved);
+    assert.equal(f.map.get('iptv_account_retention'), journal);
+    assert.equal(f.map.get('iptv_favourites'), fav);
+    assert.equal(f.auth.isAuthenticated(), true);
+
+    const { getItem } = f.storage;
+    f.storage.getItem = key => {
+        if (key === 'iptv_favourites') throw new Error('synthetic read denial');
+        return getItem(key);
+    };
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError().message, /^Account migration could not be completed$/);
+    assert.equal(f.map.get('iptv_favourites'), fav);
+    f.storage.getItem = getItem;
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.match(f.auth.getRestoreError().message, /^Legacy account data requires safe recovery$/);
+    assert.equal(f.map.get('iptv_settings'), saved);
+});
+
+test('new history recovery can resume after denied retirement and checks proof again before retiring legacy data', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    const { setItem, removeItem } = f.storage;
+    f.storage.setItem = (key, value) => {
+        if (key === 'iptv_settings') throw new Error('binding denied');
+        setItem(key, value);
+    };
+    assert.equal(await f.start(), null);
+    f.storage.setItem = setItem;
+
+    const newHistory = JSON.stringify([legacyMovie(8)]);
+    f.map.set('iptv_watch_history', newHistory);
+    f.storage.removeItem = key => {
+        if (key === 'iptv_watch_history') throw new Error('retirement denied');
+        removeItem(key);
+    };
+    await assert.rejects(f.login('provider-a.invalid'), /migration could not be completed/);
+    const key = Array.from(f.map.keys()).find(key => key.startsWith('iptv_account_upgrade.'));
+    assert.ok(key);
+    const pending = f.map.get(key);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.get('iptv_watch_history'), newHistory);
+
+    f.storage.removeItem = removeItem;
+    f.restart();
+    f.denyLogin(true);
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get(key), pending);
+    assert.equal(f.map.get('iptv_watch_history'), newHistory);
+    f.denyLogin(false);
+    f.restart();
+    assert.ok(await f.start());
+    assert.equal(f.map.has(key), false);
+    assert.equal(f.map.has('iptv_watch_history'), false);
+    assert.deepEqual(history.getRecent().map(entry => entry.id).sort(), ['movie:7', 'movie:8']);
+});
+
+test('legacy re-entry after scoped history deletion or Save neither cannot resurrect shared history', async t => {
+    const f = await application(t);
+    const { default: history } = await import('../src/services/WatchHistoryService.js');
+    const { createScopedViewingActions } = await import('../src/services/ScopedViewingData.js');
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', JSON.stringify([legacyMovie(7)]));
+    assert.ok(await f.start());
+    const owner = f.scope().capture();
+    const dataKey = 'iptv_account_data.' + owner.ownerId;
+    const revisionOne = f.map.get(dataKey);
+    const actions = createScopedViewingActions(f.scope());
+    assert.deepEqual(actions.remove(actions.review('history', { scope: 'all' })), { ok: true, count: 1 });
+    assert.equal((await f.scope().bridge.writer.commit({
+        scope: 'account', expectedRevision: f.scope().bridge.reader.getSnapshot().revisions.account,
+        values: { 'privacy.record': 'save-neither' },
+    })).ok, true);
+    const revisionTwo = f.map.get(dataKey);
+
+    for (const data of [revisionTwo, revisionOne]) {
+        // Model an older reader overwriting the credential envelope and adding history.
+        // The second iteration independently exercises the policy with revision 1.
+        f.map.set(dataKey, data);
+        f.map.set('iptv_settings', savedLegacyAccount);
+        const legacy = JSON.stringify([legacyMovie(7), legacyMovie(8)]);
+        f.map.set('iptv_watch_history', legacy);
+        f.restart();
+        assert.equal(await f.start(), null);
+        assert.equal(f.map.get(dataKey), data);
+        assert.equal(f.map.get('iptv_watch_history'), legacy);
+        assert.deepEqual(history.getRecent(), []);
+    }
+});
+
+test('an unsafe companion record blocks a fresh upgrade before proved legacy history is retired', async t => {
+    const f = await application(t);
+    const history = JSON.stringify([legacyMovie(7)]);
+    const favourites = JSON.stringify([{ id: 'movie:8', type: 'movie', thumbnail: 'https://example.invalid/media?token=sample' }]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', history);
+    f.map.set('iptv_favourites', favourites);
+    assert.equal(await f.start(), null);
+    assert.equal(f.map.get('iptv_watch_history'), history);
+    assert.equal(f.map.get('iptv_favourites'), favourites);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(Array.from(f.map.keys()).some(key => key.startsWith('iptv_account_data.')), false);
+});
+
+test('expiry never revives an obsolete unbound envelope or authenticates its stored credentials', async t => {
+    const f = await application(t);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    assert.ok(await f.start());
+    const owner = f.scope().capture();
+    assert.equal(f.auth.logout({ clearCredentials: true }), true);
+
+    // Simulate an obsolete reader persisting data while this owner was retained.
+    const history = JSON.stringify([legacyMovie(7)]);
+    f.map.set('iptv_settings', savedLegacyAccount);
+    f.map.set('iptv_watch_history', history);
+    f.now(1000 + RETENTION_MS);
+    const activity = [f.decryptions(), f.calls()];
+    f.restart();
+    assert.equal(await f.start(), null);
+    assert.deepEqual([f.decryptions(), f.calls()], activity);
+    assert.equal(f.map.has('iptv_account_data.' + owner.ownerId), false);
+    assert.equal(f.map.get('iptv_settings'), savedLegacyAccount);
+    assert.equal(f.map.get('iptv_watch_history'), history);
+    assert.match(f.auth.getRestoreError().message, /requires safe recovery/);
+    await assert.rejects(f.login('provider-a.invalid'), /requires safe recovery/);
+    assert.deepEqual([f.decryptions(), f.calls()], activity);
+    assert.equal(f.auth.isAuthenticated(), false);
+});

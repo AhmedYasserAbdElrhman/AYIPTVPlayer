@@ -56,7 +56,9 @@ class LoginPage {
         if (pendingErase === true) this.showErasePending();
         else if (pendingErase === null) this.showAccountStorageUnavailable();
         else if (!ready) this.showCleanupPending();
-        else this._loadSavedCredentials();
+        else if (XtreamAuth.getRestoreError()) {
+            this._showStatus(this._getErrorMessage(XtreamAuth.getRestoreError()), 'error');
+        } else this._loadSavedCredentials();
         this._setFocus(this._eraseRetry ? 5 : 0);
     }
 

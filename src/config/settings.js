@@ -61,10 +61,14 @@ class Settings {
         this._notify('connection', this.export());
     }
 
-    bindVerifiedSession(session) {
+    bindVerifiedSession(session, connection) {
         const confirmed = SettingsStorage.bindVerifiedSession(session);
         ++this._saveRevision;
         this.accountSession = session;
+        if (connection) {
+            this.server = { ...connection.server };
+            this.credentials = { ...connection.credentials };
+        }
         return confirmed;
     }
 

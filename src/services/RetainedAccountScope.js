@@ -39,7 +39,7 @@ export function createRetainedAccountScope({
         },
     });
     const retention = createAccountRetention({ clock, port });
-    const migration = new AccountMigration({ storage, proveLegacyKey });
+    const migration = new AccountMigration({ storage, proveLegacyKey, guardQuarantine: true });
     const scope = new AccountScope({
         storage, ...protection, migration, legacyPreferences, retention, clock,
         createFamily: (binding, current) => createContentAccess({

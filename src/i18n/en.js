@@ -104,6 +104,7 @@ export default Object.freeze({
     authInvalid: "Invalid username or password.",
     authNetwork: "Cannot reach server. Check your connection.",
     authUnexpected: "Server returned an unexpected response.",
+    authLegacyRecovery: "Older viewing data needs safe recovery. It remains on this device. Contact support before retrying.",
     authStorage: "Local account data is unavailable. Check device storage and try again.",
     authSave: "Cannot save this connection. Check device storage.",
     authFailed: "Connection failed. Check the server address and credentials.",

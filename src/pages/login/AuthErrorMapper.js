@@ -36,7 +36,11 @@ export function getAuthErrorMessage(error, language) {
         return accountText('cleanupPending', language);
     }
 
-    if (['Unresolved local account data', 'Cannot load account preferences', 'Account activation unavailable',
+    if (msg === 'Legacy account data requires safe recovery') {
+        return translate('authLegacyRecovery', {}, language);
+    }
+
+    if (['Account migration could not be completed', 'Unresolved local account data', 'Cannot load account preferences', 'Account activation unavailable',
         'Cannot verify account ownership'].includes(msg)) {
         return translate('authStorage', {}, language);
     }

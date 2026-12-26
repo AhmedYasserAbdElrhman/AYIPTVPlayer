@@ -98,7 +98,9 @@ export function createDataActions({ storage, removeCredentials }) {
         } catch { return false; }
     }
 
-    return Object.freeze({ read, write, removeCredentials, clearTransient, purge });
+    // The retained journal stays present after the last record is removed.
+    const legacyAdmissionOpen = () => storage.getItem(JOURNAL) === null;
+    return Object.freeze({ read, write, removeCredentials, clearTransient, purge, legacyAdmissionOpen });
 }
 
 /** Startup, foreground and timer callbacks share one bounded maintenance schedule. */
