@@ -153,7 +153,7 @@ test('Arabic uses plural nouns for counts from three through ten and keeps the c
 });
 
 test('a new-episode check stores provider titles and leaves a missing title empty', async t => {
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { checkFollowedSeries } = await import('../src/services/EpisodeChecks.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
@@ -172,7 +172,7 @@ test('a new-episode check stores provider titles and leaves a missing title empt
     t.mock.method(client, 'execute', async (_query, { requestId }) => ({
         episodes: { 1: [{ id: 5, episode_num: 5, ...(requestId === 'epcheck_12' && { title: 'Episode 5' }) }] },
     }));
-    await task.run();
+    await checkFollowedSeries();
     const byId = Object.fromEntries(write.mock.calls[0].arguments[0].map(result => [result.seriesId, result.episodeTitle]));
     assert.deepEqual(byId, { 11: '', 12: 'Episode 5' });
 });

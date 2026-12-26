@@ -256,7 +256,7 @@ test('the Arabic destructive dialog opens with actual Cancel focus, and pointer 
 test('episode checks honor deliberate subscriptions and disregard viewing inference in save-neither mode', async t => {
     const { fixture } = await import('./helpers/SettingsDom.js');
     fixture(t);
-    const { default: EpisodeCheckTask } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { checkFollowedSeries } = await import('../src/services/EpisodeChecks.js');
     const { default: EpisodeNotificationsService } = await import('../src/services/EpisodeNotificationsService.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
@@ -279,7 +279,7 @@ test('episode checks honor deliberate subscriptions and disregard viewing infere
     const reads = t.mock.method(PlaybackProgressService, 'getLatestByPrefix', () => {
         throw new Error('Viewing activity should not be inferred');
     });
-    await EpisodeCheckTask.run();
+    await checkFollowedSeries();
     assert.equal(reads.mock.callCount(), 0);
     assert.equal(EpisodeNotificationsService.getSubscriptions().length, 1);
     assert.equal(EpisodeNotificationsService.getNewEpisodes()[0]?.episodeId, '2');

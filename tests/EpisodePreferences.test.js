@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCatalog } from '../src/settings/index.js';
+import { checkFollowedSeries } from '../src/services/EpisodeChecks.js';
 import EpisodeNotificationsService from '../src/services/EpisodeNotificationsService.js';
 import { advanceAccountEpoch } from '../src/services/AccountScope.js';
 
@@ -69,7 +70,6 @@ test('failed individual checks retain prior results and daily time advances afte
     const { accountDataKey } = await import('../src/services/AccountMigration.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
     fixture(t);
     const binding = { ownerId: 'episodes-fixture', sourceId: 'episode-source', styleId: 'episode-style', generation: 1 };
     const records = new Map();
@@ -91,11 +91,11 @@ test('failed individual checks retain prior results and daily time advances afte
     t.mock.method(series, 'getEpisodeAccess', async () => new Map([['5', {}], ['6', {}]]));
     const execute = t.mock.method(client, 'execute', async ({ params }) => params.series_id === '6' ?
         { failure: true } : { episodes: { 1: [{ id: 1 }, { id: 2 }] } });
-    assert.equal(await task.run({ clock: () => 9 }), 'partial');
+    assert.equal(await checkFollowedSeries({ clock: () => 9 }), 'partial');
     assert.deepEqual(notifications.getNewEpisodes().map(result => result.episodeId), ['2', '4']);
     assert.equal(notifications.lastSuccess(), 8);
     execute.mock.mockImplementation(async () => ({ episodes: { 1: [{ id: 1 }, { id: 3 }] } }));
-    assert.equal(await task.run({ clock: () => 10 }), 'complete');
+    assert.equal(await checkFollowedSeries({ clock: () => 10 }), 'complete');
     assert.equal(JSON.parse(records.get(accountDataKey(binding.ownerId))).collections.notifications.lastSuccess, 10);
     assert.deepEqual(notifications.getNewEpisodes().map(result => result.episodeId), ['3', '3']);
 });
@@ -223,7 +223,6 @@ test('an invalid provider season or container preserves the previous result and 
     const { fixture } = await import('./helpers/SettingsDom.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
     fixture(t);
     const notifications = EpisodeNotificationsService;
     t.mock.method(auth, 'isAuthenticated', () => true);
@@ -235,9 +234,9 @@ test('an invalid provider season or container preserves the previous result and 
     t.mock.method(series, 'getEpisodeAccess', async () => new Map([['3', {}]]));
     let episodes = { invalid: [{ id: 6 }] };
     t.mock.method(client, 'execute', async () => ({ episodes }));
-    assert.equal(await task.run({ clock: () => 5 }), 'failed');
+    assert.equal(await checkFollowedSeries({ clock: () => 5 }), 'failed');
     episodes = { 1: [{ id: 6, container_extension: '.invalid/ext' }] };
-    assert.equal(await task.run({ clock: () => 6 }), 'failed');
+    assert.equal(await checkFollowedSeries({ clock: () => 6 }), 'failed');
     assert.equal(publish.mock.callCount(), 0);
 });
 
@@ -261,7 +260,6 @@ test('episode publishing excludes a series locked during lookup and skips alread
     const { fixture } = await import('./helpers/SettingsDom.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
     fixture(t);
     const service = EpisodeNotificationsService;
     t.mock.method(auth, 'isAuthenticated', () => true);
@@ -282,9 +280,67 @@ test('episode publishing excludes a series locked during lookup and skips alread
         changed = true;
         return { episodes: { 1: [{ id: 6 }] } };
     });
-    await task.run();
+    await checkFollowedSeries();
     assert.deepEqual(visited.sort(), ['3', '4']);
     assert.deepEqual(published.mock.calls[0].arguments[0].map(result => result.seriesId), ['3']);
+});
+
+test('cancelling a shared reader releases it while browsing continues and a later admission checks fresh locks', async t => {
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: series } = await import('../src/api/SeriesService.js');
+    series.clearCache();
+    t.after(() => series.clearCache());
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    let locked = false;
+    t.mock.method(client, 'execute', async ({ action }) => {
+        if (action === 'get_series_categories') return [{ category_id: 1 }];
+        const item = { series_id: 3, category_id: 1, locked };
+        if (!locked) await pending;
+        return [item];
+    });
+    const controller = new AbortController();
+    const current = () => true;
+    const browse = series.getSeries();
+    const initial = series.getEpisodeAccess({ current, signal: controller.signal, sharePending: true });
+    controller.abort();
+    locked = true;
+    const resumed = await series.getEpisodeAccess({ current });
+    assert.equal(resumed.size, 0);
+    const cancelled = await Promise.race([initial, new Promise(resolve => setImmediate(() => resolve(null)))]);
+    release();
+    assert.equal((await browse)[0].locked, false);
+    assert.deepEqual(cancelled, new Map());
+});
+
+test('the final check ignores a browse transfer started before the episode lookup finished', async t => {
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: series } = await import('../src/api/SeriesService.js');
+    series.clearCache();
+    t.after(() => series.clearCache());
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(EpisodeNotificationsService, 'isEnabled', () => true);
+    t.mock.method(EpisodeNotificationsService, 'getSubscriptions', () => [{ seriesId: '3', baselineEpisodeIds: [] }]);
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => []);
+    const publish = t.mock.method(EpisodeNotificationsService, 'setCheckResults', () => true);
+    let locked = false;
+    let browse;
+    t.mock.method(client, 'execute', async ({ action }) => {
+        if (action === 'get_series_categories') return [{ category_id: '1' }];
+        if (action === 'get_series') {
+            const snapshot = [{ series_id: '3', category_id: '1', locked }];
+            await new Promise(resolve => setImmediate(resolve));
+            return snapshot;
+        }
+        browse = series.getSeries();
+        locked = true;
+        return { episodes: { 1: [{ id: 1 }] } };
+    });
+    const status = await checkFollowedSeries();
+    assert.equal((await browse)[0].locked, false);
+    assert.equal(status, 'empty');
+    assert.equal(publish.mock.callCount(), 0);
 });
 
 test('Home revalidates old notification cards and Details does not open a newly locked series', async t => {
@@ -326,15 +382,17 @@ test('Home revalidates old notification cards and Details does not open a newly 
     assert.equal(home._els.newEpisodesSection.style.display, 'none');
 });
 
-test('a startup check updates visible Home notifications without hiding them or fetching access again', async t => {
+test('Home counts and saved cards use one fresh catalogue while a check requests only followed series info', async t => {
     const { fixture } = await import('./helpers/SettingsDom.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
     const { default: HomePage } = await import('../src/pages/home/home.js');
     const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
     let page;
-    const { app, element } = fixture(t, { beforeCleanup: () => page?.destroy() });
+    const { app, element, doc } = fixture(t, { beforeCleanup: () => page?.destroy() });
+    const { default: seriesService } = await import('../src/api/SeriesService.js');
+    seriesService.clearCache();
+    t.after(() => seriesService.clearCache());
     const notifications = EpisodeNotificationsService;
     const first = { id: 1 };
     const second = { id: 2, episode_num: 2 };
@@ -345,45 +403,119 @@ test('a startup check updates visible Home notifications without hiding them or 
     t.mock.method(auth, 'isAuthenticated', () => true);
     t.mock.method(RecentCard, 'create', () => element());
     const categories = [{ category_id: '1' }];
-    const series = [{ series_id: '3', category_id: '1', name: 'Black Clover' }];
-    let catalogueRequests = 0;
-    let releaseExtraRequest;
-    t.mock.method(client, 'execute', async ({ action }) => {
+    const series = [
+        { series_id: '3', category_id: '1', name: 'Black Clover' },
+        { series_id: '4', category_id: '1', name: 'Not followed' },
+    ];
+    const requests = [];
+    const events = [];
+    doc.addEventListener('episodes:new', event => events.push(event.detail));
+    t.mock.method(client, 'execute', async ({ action, params }) => {
+        if (!action.startsWith('get_series')) return [];
+        requests.push([action, params.series_id]);
         if (action === 'get_series_categories') return categories;
-        if (action === 'get_series') {
-            catalogueRequests++;
-            if (catalogueRequests === 4) await new Promise(resolve => { releaseExtraRequest = resolve; });
-            return series;
-        }
+        if (action === 'get_series') return series;
         return { episodes: { 1: [first, next] } };
     });
-    t.after(() => releaseExtraRequest?.());
     notifications.subscribe({ id: 3, name: 'Black Clover' }, [1]);
     notifications.setCheckResults([{
         seriesId: '3', seriesName: 'Black Clover', thumbnail: '', season: '1',
         episodeId: '2', episodeNum: 2, episodeIdx: 1, episodeTitle: '', containerExtension: 'mp4',
     }]);
-    page = new HomePage();
-    page._container = app;
-    page._cacheDom();
-    page._buildFocusGrid();
-    page._bindEvents();
-    await page._renderNewEpisodes();
+    page = new HomePage({ browse: {} });
+    t.mock.method(page, '_startClock', () => {});
+    t.mock.method(page, '_loadRecentItems', () => {});
+    await page.mount(app, {});
+    await new Promise(resolve => setImmediate(resolve));
+    const catalogue = [['get_series_categories', undefined], ['get_series', undefined]];
+    assert.deepEqual(requests, catalogue);
+    assert.equal(page._els.seriesCount.textContent, '2 series');
     const section = page._els.newEpisodesSection;
     const card = page._newEpisodeCards[0];
     assert.equal(section.style.display, 'flex');
+    const displays = [];
+    Object.defineProperty(section.style, 'display', {
+        set: value => displays.push(value), get: () => displays.at(-1) ?? 'flex',
+    });
 
-    assert.equal(await task.run(), 'complete');
+    assert.equal(await checkFollowedSeries(), 'complete');
     assert.equal(section.style.display, 'flex');
     assert.equal(page._newEpisodeCards[0], card);
-    assert.equal(catalogueRequests, 3);
+    assert.deepEqual(requests, [...catalogue, ...catalogue, ['get_series_info', '3'], ...catalogue]);
 
     next = { id: 3, episode_num: 3 };
-    catalogueRequests = 0;
-    assert.equal(await task.run(), 'complete');
+    requests.length = 0;
+    assert.equal(await checkFollowedSeries(), 'complete');
     assert.equal(section.style.display, 'flex');
     assert.equal(page._newEpisodeItems[0].episodeId, '3');
-    assert.equal(catalogueRequests, 2);
+    assert.deepEqual(requests, [...catalogue, ['get_series_info', '3'], ...catalogue]);
+    assert.ok(!displays.includes('none'));
+    assert.ok(events.every(detail => detail == null));
+    series[0].locked = true;
+    assert.equal(await checkFollowedSeries(), 'empty');
+    assert.equal(section.style.display, 'none');
+    assert.equal(page._rows[3].length, 0);
+    series[0].locked = false;
+    await page._renderNewEpisodes();
+    assert.equal(section.style.display, 'flex');
+    assert.equal(notifications.unsubscribe('3'), true);
+    assert.equal(section.style.display, 'none');
+});
+
+test('restored startup shares the Home catalogue during splash dismissal and verifies again after details', async t => {
+    const { register } = await import('node:module');
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: SplashPage } = await import('../src/pages/splash/SplashPage.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: series } = await import('../src/api/SeriesService.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: RecentCard } = await import('../src/components/RecentCard/RecentCard.js');
+    const { element } = fixture(t, { beforeCleanup: () => nav._currentPage?.destroy() });
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
+    const session = {};
+    const nav = new App();
+    const previousHandler = auth.onConnectionChanged;
+    series.clearCache();
+    t.after(() => {
+        auth.onConnectionChanged = previousHandler;
+        series.clearCache();
+    });
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(auth, 'getSession', () => session);
+    t.mock.method(SplashPage.prototype, 'run', async () => session);
+    t.mock.method(SplashPage.prototype, 'mount', async () => {});
+    t.mock.method(RecentCard, 'create', () => element());
+    const subscription = { seriesId: '3', seriesName: 'Black Clover', baselineEpisodeIds: ['1'] };
+    let state = { enabled: true, subscriptions: { 3: subscription },
+        results: [{ seriesId: '3', episodeId: '2', season: '1', episodeNum: 2 }] };
+    t.mock.method(EpisodeNotificationsService, '_load', () => structuredClone(state));
+    t.mock.method(EpisodeNotificationsService, '_save', saved => { state = saved; return true; });
+
+    const actions = [];
+    let allowResponse;
+    const network = new Promise(resolve => { allowResponse = resolve; });
+    t.mock.method(client, 'execute', async ({ action, params }) => {
+        if (!action.startsWith('get_series')) return [];
+        actions.push(action);
+        await network;
+        if (action === 'get_series_categories') return [{ category_id: 1 }];
+        if (action === 'get_series') return [{ series_id: 3, name: 'Black Clover', category_id: 1 }];
+        assert.equal(params.series_id, '3');
+        return { episodes: { 1: [{ id: 1 }, { id: 2, episode_num: 2 }] } };
+    });
+    t.mock.method(HomePage.prototype, '_startClock', () => {});
+    t.mock.method(HomePage.prototype, '_loadRecentItems', () => {});
+    t.mock.method(SplashPage.prototype, 'dismiss', async () => {
+        allowResponse();
+        await new Promise(resolve => setImmediate(resolve));
+    });
+    await nav.init();
+    await nav._episodes.pending?.promise;
+    const pair = ['get_series_categories', 'get_series'];
+    assert.deepEqual(actions, [...pair, 'get_series_info', ...pair]);
+    assert.equal(nav._currentPage._newEpisodeItems[0].seriesName, 'Black Clover');
 });
 
 test('same-page remote and pointer inputs offer a due foreground daily check', async t => {

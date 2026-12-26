@@ -20,7 +20,7 @@ import FavouritesService from '../../services/FavouritesService.js';
 import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
-import EpisodeNotificationsService from '../../services/EpisodeNotificationsService.js';
+import { canShowEpisodes, observeEpisodes, readEpisodes } from '../../services/EpisodeFeed.js';
 import { createHomeArtworkCache, createHomeArtworkWarmup, encodeHomePreview } from '../../integrations/settings/HomeArtworkStorage.js';
 
 function catalogueArtwork(item) {
@@ -128,7 +128,7 @@ class HomePage {
         this._populateExpiration();
         if (this._family && !this._playlist) this._checkFamilyCategories();
         else this._loadRecentItems();
-        this._renderNewEpisodes();
+        this._renderNewEpisodes({ sharePending: true });
         this._loadCounts();
 
         this._setFocus(0, 0);
@@ -164,7 +164,7 @@ class HomePage {
         this.signOutPicker?.destroy();
         document.removeEventListener('keydown', this._keyHandler);
         document.removeEventListener('fav:changed', this._favChangedHandler);
-        document.removeEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
+        this._stopEpisodes?.();
         if (this._scrollFrame !== null) cancelAnimationFrame(this._scrollFrame);
         this._scrollFrame = null;
         if (this._clockTimer) clearInterval(this._clockTimer);
@@ -254,8 +254,17 @@ class HomePage {
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
 
-        this._episodesNewHandler = event => this._renderNewEpisodes(event.detail?.verifiedAccess);
-        document.addEventListener(EVENTS.EPISODES_NEW, this._episodesNewHandler);
+        if (!this._playlist) {
+            this._stopEpisodes = observeEpisodes({
+                family: this._family,
+                refresh: () => this._renderNewEpisodes(),
+                update: cards => {
+                    this._episodeAccess?.abort();
+                    this._episodeAccess = null;
+                    this._applyEpisodeResults(cards);
+                },
+            });
+        }
 
         this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
         this._els.cardMovies.addEventListener('click', () => this._navigate('movies'));
@@ -778,63 +787,21 @@ class HomePage {
 
     // ─── New Episodes ──────────────────────────────────────────
 
-    _hasCaughtUp(result, policy = viewingPrivacy()) {
-        const episodeId = String(result.episodeId);
-        const history = policy.history && WatchHistoryService.getById('series:' + result.seriesId);
-        if (history?.contentId) {
-            const caught = String(history.contentId) === episodeId;
-            return caught;
-        }
-        // History trimmed (MAX_ENTRIES) — fall back to playback progress.
-        const latest = policy.progress && PlaybackProgressService.getLatestByPrefix('episode:' + result.seriesId + ':');
-        if (!latest?.key) {
-            return false;
-        }
-        const contentId = latest.key.split(':')[3];
-        const caught = String(contentId) === episodeId;
-        return caught;
-    }
-
-    async _renderNewEpisodes(verifiedAccess) {
+    async _renderNewEpisodes({ sharePending = false } = {}) {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
         this._episodeAccess?.abort();
-        this._episodeAccess = null;
-        const policy = viewingPrivacy();
-        if (this._playlist || policy.hideRecent || globalThis.document?.hidden || !EpisodeNotificationsService.isEnabled()) {
+        if (this._playlist || !canShowEpisodes()) {
             this._applyEpisodeResults([]);
             return;
         }
-        const seriesIds = EpisodeNotificationsService.getNewEpisodes().map(result => result.seriesId);
-        if (!seriesIds.length) {
-            this._applyEpisodeResults([]);
-            return;
-        }
-        // A completed episode check publishes its final access verification with the results.
-        // For other updates, hide the old cards until Home verifies access.
-        if (!verifiedAccess) {
-            this._els.newEpisodesSection.style.display = 'none';
-            this._rows[3] = [];
-        }
+        this._els.newEpisodesSection.style.display = 'none';
+        this._rows[3] = [];
         const controller = this._episodeAccess = new AbortController();
         const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden &&
             this._episodeAccess === controller && !controller.signal.aborted;
         try {
-            const access = verifiedAccess ?? await SeriesService.getEpisodeAccess({ current, signal: controller.signal, seriesIds });
-            if (!current()) return;
-            const policy = viewingPrivacy();
-            if (policy.hideRecent || !EpisodeNotificationsService.isEnabled()) {
-                this._applyEpisodeResults([]);
-                return;
-            }
-            const results = EpisodeNotificationsService.getNewEpisodes().filter(result =>
-                access.has(String(result.seriesId)) && !this._hasCaughtUp(result, policy));
-            this._applyEpisodeResults(results.map(result => {
-                const series = access.get(String(result.seriesId));
-                if (this._family?.isLocked(familyTarget(this._family, 'series', series))) {
-                    return { seriesId: result.seriesId, familyProtected: true };
-                }
-                return { ...result, seriesName: series.name || '', thumbnail: series.cover || '' };
-            }));
+            const cards = await readEpisodes({ current, signal: controller.signal, family: this._family, sharePending });
+            if (current()) this._applyEpisodeResults(cards);
         } catch {
             if (current()) this._applyEpisodeResults([]);
         } finally {
@@ -897,7 +864,7 @@ class HomePage {
         const item = this._newEpisodeItems.find(
             r => String(r.seriesId) === String(seriesId)
         );
-        if (!item || !this._accountCurrent() || !EpisodeNotificationsService.isEnabled() || viewingPrivacy().hideRecent) return;
+        if (!item || !this._accountCurrent() || !canShowEpisodes()) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.SHOW_DETAILS, {
                 detail: {

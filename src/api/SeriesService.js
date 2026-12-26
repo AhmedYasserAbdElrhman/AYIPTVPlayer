@@ -1,5 +1,6 @@
 import { providerDenied } from './providerAccess.js';
-import { providerItemAllowed, providerOpenCategories, providerUnlocked } from '../services/BrowsePolicy.js';
+import { captureAccountGuard } from '../services/AccountScope.js';
+import { accessibleSeries, providerUnlocked } from '../services/BrowsePolicy.js';
 import { isMediaExtension, isMediaId } from '../services/PlaybackReference.js';
 import client from './XtreamClient.js';
 import loadCatalogue, { refreshCatalogue } from './loadCatalogue.js';
@@ -18,6 +19,16 @@ const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
 class SeriesService {
     constructor() {
         this._cache = new Cache(Settings.api.cacheTTL);
+        this._requestCatalogue = this._requestCatalogue.bind(this);
+    }
+
+    // Browse and access checks validate different fields. Share the live transfer
+    // before validation, never a previous browse snapshot or a caller's lifetime.
+    _requestCatalogue(key, endpoint) {
+        const current = captureAccountGuard();
+        return this._cache.load(key + ':transfer', signal => client.execute(endpoint, {
+            requestId: key, current, signal, bypassHttpCache: true,
+        }), true, undefined, { current, shareRefresh: true, publish: false });
     }
 
     /**
@@ -26,7 +37,7 @@ class SeriesService {
      * @returns {Promise<Array>}
      */
     async getCategories(forceRefresh = false) {
-        return loadCatalogue(this._cache, ...CATEGORIES, { forceRefresh, pair: CATALOGUE });
+        return loadCatalogue(this._cache, ...CATEGORIES, { forceRefresh, pair: CATALOGUE, request: this._requestCatalogue });
     }
 
     /**
@@ -39,31 +50,33 @@ class SeriesService {
         const cacheKey = categoryId ? `series_cat_${categoryId}` : COMPLETE_LIST[0];
         return loadCatalogue(this._cache, cacheKey, Endpoint.series(categoryId), {
             forceRefresh, filtered: !!categoryId, pair: categoryId ? undefined : CATALOGUE,
+            request: categoryId ? undefined : this._requestCatalogue,
         });
     }
 
-    /** Resolve the current source catalogue before revealing or checking followed series. */
-    async getEpisodeAccess({ current, signal, seriesIds }) {
-        const options = { current, signal, bypassHttpCache: true };
-        const [categories, series] = await Promise.all([
-            client.execute(Endpoint.seriesCategories(), options),
-            client.execute(Endpoint.series(), options),
-        ]);
-        if (!current() || signal?.aborted) return new Map();
-        const open = providerOpenCategories(categories);
-        if (!Array.isArray(series)) throw new TypeError('Invalid provider series');
-        const requested = seriesIds && new Set(seriesIds.map(String));
-        const eligible = new Map();
-        const seen = new Set();
-        for (const item of series) {
-            if (!isMediaId(item?.series_id)) continue;
-            const id = String(item.series_id);
-            if (requested && !requested.has(id)) continue;
-            if (seen.has(id)) eligible.delete(id);
-            else if (providerItemAllowed(item, open)) eligible.set(id, item);
-            seen.add(id);
+    async _sharedCatalogue(signal) {
+        const pending = Promise.all(CATALOGUE.map(([key, endpoint]) => this._requestCatalogue(key, endpoint)));
+        if (!signal) return pending;
+        // A closing reader can leave without cancelling the transfer for the other readers.
+        let cancel;
+        const cancelled = new Promise(resolve => { cancel = () => resolve(null); });
+        signal.addEventListener('abort', cancel, { once: true });
+        try {
+            return await Promise.race([pending, cancelled]);
+        } finally {
+            signal.removeEventListener('abort', cancel);
         }
-        return eligible;
+    }
+
+    /** Only initial reads may join an in-flight catalogue. Playback and publication need a new sample. */
+    async getEpisodeAccess({ current, signal, seriesIds, sharePending = false }) {
+        if (!current() || signal?.aborted) return new Map();
+        const options = { current, signal, bypassHttpCache: true };
+        const documents = sharePending ? await this._sharedCatalogue(signal) :
+            await Promise.all(CATALOGUE.map(([, endpoint]) => client.execute(endpoint, options)));
+        if (!documents || !current() || signal?.aborted) return new Map();
+        const [categories, series] = documents;
+        return accessibleSeries(categories, series, seriesIds);
     }
 
     /**
@@ -127,7 +140,7 @@ class SeriesService {
     }
 
     refreshCatalogue(current) {
-        return refreshCatalogue(this._cache, CATALOGUE, current);
+        return refreshCatalogue(this._cache, CATALOGUE, current, this._requestCatalogue);
     }
 
     clearCache() {

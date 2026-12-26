@@ -1,3 +1,4 @@
+import { isMediaId } from './PlaybackReference.js';
 import { createCatalog } from '../settings/index.js';
 
 const ALL = '__all__';
@@ -62,6 +63,24 @@ export function providerOpenCategories(categories) {
 
 export function providerItemAllowed(item, openCategories) {
     return providerId(item?.category_id) && openCategories.has(String(item.category_id)) && providerUnlocked(item);
+}
+
+// An ambiguous provider ID must never select one of several conflicting records.
+export function accessibleSeries(categories, series, seriesIds) {
+    const open = providerOpenCategories(categories);
+    if (!Array.isArray(series)) throw new TypeError('Invalid provider series');
+    const requested = seriesIds && new Set(seriesIds.map(String));
+    const eligible = new Map();
+    const seen = new Set();
+    for (const item of series) {
+        if (!isMediaId(item?.series_id)) continue;
+        const id = String(item.series_id);
+        if (requested && !requested.has(id)) continue;
+        if (seen.has(id)) eligible.delete(id);
+        else if (providerItemAllowed(item, open)) eligible.set(id, item);
+        seen.add(id);
+    }
+    return eligible;
 }
 
 export function eligibleItems(items, type, values, categories = []) {

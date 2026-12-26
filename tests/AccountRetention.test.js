@@ -1950,7 +1950,7 @@ test('the first check after migration skips baseline episodes and reports only a
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
     const { default: series } = await import('../src/api/SeriesService.js');
     const { default: client } = await import('../src/api/XtreamClient.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { checkFollowedSeries } = await import('../src/services/EpisodeChecks.js');
     f.restart();
     assert.ok(await f.start());
     assert.deepEqual(notifications.getSubscriptions(), []);
@@ -1959,7 +1959,7 @@ test('the first check after migration skips baseline episodes and reports only a
     t.mock.method(client, 'execute', async ({ params }) => ({
         episodes: { 1: params.series_id === '2' ? [{ id: 5 }, { id: 6 }] : [{ id: 5 }] },
     }));
-    assert.equal(await task.run({ clock: () => 200 }), 'complete');
+    assert.equal(await checkFollowedSeries({ clock: () => 200 }), 'complete');
     assert.deepEqual(notifications.getNewEpisodes().map(r => [r.seriesId, r.episodeId]), [['2', '6']]);
     assert.equal(notifications.lastSuccess(), 200);
 });
@@ -2277,7 +2277,7 @@ test('colliding favourites and follows from another provider remain isolated dur
     const f = await favouriteRepair(t);
     const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
     const { default: series } = await import('../src/api/SeriesService.js');
-    const { default: task } = await import('../src/tasks/EpisodeCheckTask.js');
+    const { checkFollowedSeries } = await import('../src/services/EpisodeChecks.js');
     const favourites = JSON.stringify([{ id: 'movie:1', type: 'movie', name: 'Other provider title',
         thumbnail: 'https://provider-b.invalid/image.jpg', meta: '', addedAt: 200 }]);
     const follows = JSON.stringify({ enabled: true, subscriptions: { 1: {
@@ -2288,7 +2288,7 @@ test('colliding favourites and follows from another provider remain isolated dur
     f.map.set('iptv_episode_notifications', follows);
     const network = t.mock.method(series, 'getEpisodeAccess', async () => new Map());
     assert.ok(await f.start());
-    const outcome = await task.run();
+    const outcome = await checkFollowedSeries();
     assert.deepEqual({
         favourites: f.favourites.getAll(), follows: notifications.getSubscriptions(),
         network: network.mock.callCount(), outcome,

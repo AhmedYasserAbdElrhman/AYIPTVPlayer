@@ -68,7 +68,7 @@ import FavouritesService from './services/FavouritesService.js';
 import PlaybackProgressService from './services/PlaybackProgressService.js';
 import EpisodeNotificationsService from './services/EpisodeNotificationsService.js';
 import ImageCache from './utils/ImageCache.js';
-import EpisodeCheckTask from './tasks/EpisodeCheckTask.js';
+import { checkFollowedSeries } from './services/EpisodeChecks.js';
 import { EpisodeCheckScheduler } from './tasks/EpisodeCheckScheduler.js';
 
 function saveDefaultFit(bridge) {
@@ -103,7 +103,7 @@ export class App {
         this._createTrackAdapter = createTrackAdapter;
         this._verifyCatchup = verifyCatchup;
         this._episodes = new EpisodeCheckScheduler({
-            run: options => EpisodeCheckTask.run(options),
+            run: checkFollowedSeries,
             settings: () => {
                 const enabled = XtreamAuth.isAuthenticated() && !this._playlist() && EpisodeNotificationsService.isEnabled();
                 const check = accountScope()?.bridge?.reader.getSnapshot().effective?.['notifications.check'] ?? 'startup';
@@ -226,9 +226,10 @@ export class App {
             await this._showLogin();
         }
 
-        await this._splash.dismiss();
-
+        // Start the check while the initial catalogue transfers are still shareable.
+        const dismissed = this._splash.dismiss();
         if (session === XtreamAuth.getSession() && session) this._startEpisodeChecks(session);
+        await dismissed;
     }
 
     _startEpisodeChecks(session) {
@@ -246,7 +247,7 @@ export class App {
             if (enabledChanged || scheduleChanged || privacyChanged) this._episodes.hide();
             if (enabledChanged) EpisodeNotificationsService.notifyEnabledChange();
         });
-        this._episodes.opportunity();
+        this._episodes.opportunity({ startup: true });
     }
 
     _guideContext() {

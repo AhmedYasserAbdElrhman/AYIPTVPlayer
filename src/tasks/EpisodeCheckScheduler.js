@@ -31,15 +31,15 @@ export class EpisodeCheckScheduler {
         this.session = null;
     }
 
-    opportunity() {
-        return this._check(false);
+    opportunity({ startup = false } = {}) {
+        return this._check(false, startup);
     }
 
     checkNow() {
         return this._check(true);
     }
 
-    _check(manual) {
+    _check(manual, startup = false) {
         if (!manual && this.automaticAt !== undefined && this.clock() < this.automaticAt) {
             return Promise.resolve('not-due');
         }
@@ -65,7 +65,7 @@ export class EpisodeCheckScheduler {
         const current = () => this.pending === pending && this.currentAccount() && this.visible() && !controller.signal.aborted;
         const run = async () => {
             try {
-                const result = await this.run({ current, clock: this.clock, signal: controller.signal });
+                const result = await this.run({ current, clock: this.clock, signal: controller.signal, startup });
                 if (check === 'startup' && current() && result !== 'cancelled' && result !== 'unavailable') {
                     this.checkedStartup = true;
                     this.automaticAt = Infinity;

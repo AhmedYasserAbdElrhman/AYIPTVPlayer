@@ -95,6 +95,14 @@ class WatchHistoryService {
         return this._load().history.find(item => item.id === id) || null;
     }
 
+    // Progress can outlive the history entry when the recent list is trimmed.
+    getWatchedEpisodeId(seriesId, policy = viewingPrivacy()) {
+        const history = policy.history && this.getById('series:' + seriesId);
+        if (history?.contentId) return String(history.contentId);
+        const latest = policy.progress && PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
+        return latest?.key?.split(':')[3];
+    }
+
     /**
      * Removes an entry by ID.
      */
