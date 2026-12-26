@@ -20,4 +20,20 @@ For the cold-to-warm LG comparison, open both Home rows and scroll to warm the p
 
 The corrected LG bundle initially had seven stored previews. Scrolling both rows filled all 27. After reloading, the 10 Last Watched and 17 Favourites previews appeared at about 1.76 seconds. The first Live, Series and Movies catalogue responses completed at 2.25, 4.93 and 11.35 seconds from navigation.
 
-The follow-up allows visible images to start first, then fills missing previews from both rows one request at a time. It skips entries already cached, cancels on leaving Home and rechecks ownership, artwork settings and family restrictions before writing. Chrome verified a cold open that cached all 27 previews without opening Favourites or scrolling. On reopening, all 27 decoded before the intentionally delayed catalogue answered. Automatic warm-up still needs a device run.
+The follow-up allows visible images to start first, then fills missing previews from both rows one request at a time. It skips entries already cached, cancels on leaving Home and rechecks ownership, artwork settings and family restrictions before writing. Chrome verified a cold open that cached all 27 previews without opening Favourites or scrolling. On reopening, all 27 decoded before the intentionally delayed catalogue answered.
+
+## LG restart verification
+
+Verified the device bundle matched the local Settings build of `bfdec09`. Closed and relaunched the installed app without reinstalling. Home opened with 10 Last Watched previews and 17 Favourites previews still stored for the original account. The 84 history entries were retained.
+
+To capture the initial render, reloaded the same installed bundle through the inspector with caching enabled and sampled at 20 ms intervals. Times are relative to navigation start.
+
+| Event | Time |
+| --- | ---: |
+| First cached Last Watched image decoded on the active tab | 1.281 s |
+| First cached Favourites image decoded in the background tab | 1.281 s |
+| Live channels catalogue response finished | 1.840 s |
+| Series catalogue response finished | 3.369 s |
+| Movies catalogue response finished | 4.605 s |
+
+The first cached image decoded about 0.56 seconds before the first catalogue response finished. The observer recorded all 27 cached previews during the run. The close-and-relaunch confirms persistence. The timed values come from the instrumented reload and are a single device sample.
