@@ -109,6 +109,12 @@
     border-radius: 4px;
 }
 .cat-item[data-locked="false"] .cat-item__lock::before { margin-inline-start: 12px; border-inline-end: 0; }
+.cat-item[data-locked="true"] .cat-item__name {
+    display: block;
+    white-space: nowrap;
+    font-size: calc(23px * var(--text-scale, 1));
+}
+.cat-item[data-locked="true"] .cat-item__count { display: none; }
 .cat-item[data-locked="true"] .cat-item__lock::after { background: currentColor; }
 .cat-item[data-lock-focus].focused { box-shadow: none; border-inline-start-color: transparent; }
 .cat-item[data-lock-focus] .cat-item__lock, .cat-item__lock:hover {

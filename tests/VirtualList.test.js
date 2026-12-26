@@ -35,6 +35,11 @@ class Element extends EventTarget {
         this.children.push(child);
         child.parentElement = child.parentNode = this;
     }
+    replaceChild(next, previous) {
+        this.children[this.children.indexOf(previous)] = next;
+        previous.parentElement = previous.parentNode = null;
+        next.parentElement = next.parentNode = this;
+    }
     remove() {
         const siblings = this.parentNode.children;
         siblings.splice(siblings.indexOf(this), 1);
@@ -514,3 +519,35 @@ for (const [Page, serviceFile, getItems] of [
         assert.equal(page._prev.dataset.catId, '2');
     });
 }
+
+test('in-place updates preserve a scrolled viewport and refresh only affected visible and buffered cells', t => {
+    const container = new Element();
+    const items = Array.from({ length: 200 }, (_, i) => i);
+    const disposed = [];
+    const list = new VirtualList({
+        container, items, columns: 2, itemHeight: 100, buffer: 2,
+        renderItem: id => Object.assign(new Element(), { id }),
+        disposeRow: node => disposed.push(node),
+    });
+    t.after(() => list.destroy());
+    list.scrollToRow(20);
+    flush(idle);
+    disposed.length = 0;
+    const viewport = container.children[0];
+    const before = [list.getCellElement(18, 0), list.getCellElement(20, 1)];
+    const stable = list.getCellElement(20, 0);
+    list.updateItems(items, id => id === 36 || id === 41);
+    assert.equal(disposed.length, 2);
+    for (const cell of before) assert.ok(disposed.includes(cell));
+    assert.equal(container.children[0], viewport);
+    assert.equal(container.scrollTop, 2000);
+    assert.equal(list.getCellElement(20, 0), stable);
+    assert.notEqual(list.getCellElement(18, 0), before[0]);
+    assert.notEqual(list.getCellElement(20, 1), before[1]);
+    list.updateItems(items.slice(0, 45), () => false);
+    assert.equal(list.getCellElement(22, 1), null);
+    assert.equal(list.getCellElement(22, 0).id, 44);
+    list.updateItems(items, () => false);
+    assert.equal(list.getCellElement(22, 1).id, 45);
+    assert.equal(list.getCellElement(20, 0), stable);
+});

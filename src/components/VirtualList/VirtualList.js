@@ -91,6 +91,39 @@ class VirtualList {
         this._render();
     }
 
+    /** Reconcile mounted cells without detaching the viewport or cancelling unrelated image loads. */
+    updateItems(items, needsRender) {
+        const previous = this._items;
+        this._items = items;
+        const resized = items.length !== previous.length;
+        if (resized) {
+            this._cancelBuffer();
+            this._calcRows();
+        }
+        for (const [index, row] of this._nodeMap) {
+            const columns = this.getColumnsInRow(index);
+            if (row.children.length !== columns) {
+                // Drop obsolete or partial rows. _render fills any gaps in the new window.
+                this._disposeRow?.(row);
+                row.remove();
+                this._nodeMap.delete(index);
+                continue;
+            }
+            for (let col = 0; col < columns; col++) {
+                const offset = index * this._columns + col;
+                const cell = row.children[col];
+                const item = items[offset];
+                if (item === previous[offset] && !needsRender(item, cell)) continue;
+                this._disposeRow?.(cell);
+                row.replaceChild(this._renderItem(item, offset), cell);
+            }
+        }
+        if (resized) {
+            this._visibleStart = -1;
+            this._render();
+        }
+    }
+
     getRowCount() {
         return this._totalRows;
     }

@@ -44,7 +44,7 @@ class SeriesPage {
         this._family = family?.access;
         this._categorySidebar = new CategorySidebar('series', family,
             () => this._region === 2 && !this._isDestroyed && this._accountCurrent() && this._visCatEls[this._sidebarIdx],
-            () => this._refreshFamilyCatalogue());
+            change => this._updateFamilyLock(change));
         this._browse = browse;
         this._metrics = metrics ?? layoutMetrics();
         this._scopedLayout = Boolean(metrics);
@@ -267,16 +267,7 @@ class SeriesPage {
     /* ═══════════════ DATA ═══════════════ */
 
     onBackground() {
-        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
-        this._clearFamilyCatalogue();
-    }
-
-    _refreshFamilyCatalogue() {
-        this._clearFamilyCatalogue();
-        return this._loadData();
-    }
-
-    _clearFamilyCatalogue() {
+        if (!this._family || !this._els.contentGrid) return;
         this._familyLoad = null;
         this._restoreState ??= this.getState();
         this._activeCatId = null;
@@ -288,15 +279,27 @@ class SeriesPage {
         this._els.selection.textContent = '';
     }
 
+    _updateFamilyLock({ id, row, label, locked }) {
+        this._catNameLC[this._catEls.indexOf(row)] = label.toLowerCase();
+        if (locked && this._activeCatId === id) {
+            this._activeCatId = ALL_CATEGORIES_ID;
+            this._catItems = this._allItems;
+            row.classList.remove('cat-item--active');
+            this._catEls[0].classList.add('cat-item--active');
+        }
+        this._filterItems(this._els.contentGrid.scrollTop, true);
+    }
+
     onForeground() {
-        if (!this._family?.hasLocks('series') || !this._els.contentGrid) return;
+        if (!this._family || !this._els.contentGrid) return;
         this.onBackground();
         return this._loadData();
     }
 
     async _loadData(unavailable) {
         const access = this._family;
-        const fresh = access?.hasLocks('series');
+        // Verify once for this visit, including before the first lock is added.
+        const fresh = Boolean(access);
         const request = this._familyLoad = {};
         const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
             this._familyLoad === request && !globalThis.document?.hidden);
@@ -464,7 +467,7 @@ class SeriesPage {
         this._searchTid = setTimeout(() => this._filterItems(), SEARCH_DELAY);
     }
 
-    _filterItems(scrollTop = 0) {
+    _filterItems(scrollTop = 0, lockChanged = false) {
         clearTimeout(this._searchTid);
         this._searchTid = null;
         const q = this._searchQ.trim().toLowerCase();
@@ -478,6 +481,11 @@ class SeriesPage {
                 if (this._nameLC.get(item).includes(q)) out.push(item);
             }
             this._viewItems = out;
+        }
+        if (lockChanged && this._vlist && this._viewItems.length) {
+            this._categorySidebar.updateCards(this._vlist, this._viewItems);
+            this._updateCount();
+            return;
         }
         this._gridRow = 0;
         this._gridCol = 0;

@@ -57,6 +57,14 @@ export function fixture(t, { beforeCleanup } = {}) {
                 return selectors.get(selector);
             },
             appendChild(child) { this.append(child); return child; },
+            replaceChild(next, previous) {
+                assert.equal(previous.parent, this);
+                next.remove();
+                this.children[this.children.indexOf(previous)] = next;
+                previous.parent = null;
+                next.parent = this;
+                return previous;
+            },
             append(...children) {
                 for (const child of children) {
                     child.remove();

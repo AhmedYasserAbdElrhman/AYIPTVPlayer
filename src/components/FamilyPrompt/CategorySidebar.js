@@ -11,6 +11,7 @@ export default class CategorySidebar {
         this.prompt = family?.prompt;
         this.currentRow = currentRow;
         this.changed = changed;
+        this.groups = new WeakMap();
     }
 
     target(id) {
@@ -25,15 +26,13 @@ export default class CategorySidebar {
 
     createRow(id, name, count) {
         const target = this.target(id);
-        const locked = target && this.access.isLocked(target);
         const select = document.createElement('button');
         const row = target ? document.createElement('div') : select;
         row.className = 'cat-item';
         if (target) {
-            row.dataset.locked = String(locked);
+            this.groups.set(row, { name, count });
             const lock = document.createElement('button');
             lock.className = 'cat-item__lock';
-            lock.setAttribute('aria-label', t(locked ? 'unlockCategory' : 'lockCategory'));
             select.className = 'cat-item__select';
             row.appendChild(lock);
             row.appendChild(select);
@@ -41,13 +40,31 @@ export default class CategorySidebar {
         const label = document.createElement('span');
         label.className = 'cat-item__name';
         label.dir = 'auto';
-        label.textContent = locked ? t('protectedGroup') : name;
         const total = document.createElement('span');
         total.className = 'cat-item__count';
-        if (!locked) total.textContent = formatters().number(count);
         select.appendChild(label);
         select.appendChild(total);
+        this.updateRow(row, name, count, target && this.access.isLocked(target));
         return { row, label: label.textContent };
+    }
+
+    updateRow(row, name, count, locked) {
+        let select = row;
+        if (this.groups.has(row)) {
+            row.dataset.locked = String(locked);
+            row.children[0].setAttribute('aria-label', t(locked ? 'unlockCategory' : 'lockCategory'));
+            select = row.children[1];
+        }
+        const [label, total] = select.children;
+        label.textContent = locked ? t('protectedGroup') : name;
+        total.textContent = locked ? '' : formatters().number(count);
+        return label.textContent;
+    }
+
+    updateCards(list, items) {
+        const masked = this.access.captureMask();
+        list.updateItems(items, (item, cell) =>
+            masked(familyTarget(this.access, this.type, item)) !== Boolean(cell.dataset.familyProtected));
     }
 
     focusLock() {
@@ -72,7 +89,14 @@ export default class CategorySidebar {
         const result = await toggleFamilyLock({
             access: this.access, target, prompt: this.prompt, current, invoker: row.children[0],
         });
-        if (result?.ok && current()) await this.changed();
+        if (!result?.ok || !current()) return;
+        const { name, count } = this.groups.get(row);
+        const locked = this.access.isLocked(target);
+        // A wrapped name must not shift neighbouring rows when it is masked.
+        row.style.minHeight = locked ? row.offsetHeight + 'px' : '';
+        const label = this.updateRow(row, name, count, locked);
+        this.clearLockFocus();
+        this.changed({ id, row, label, locked });
     }
 
     async admit(id, select) {

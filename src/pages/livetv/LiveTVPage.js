@@ -71,7 +71,7 @@ class LiveTVPage {
         this._family = family?.access;
         this._categorySidebar = new CategorySidebar('live', family,
             () => this._region === 2 && this.isAccountCurrent() && this._visCatEls[this._catIdx],
-            () => this._refreshFamilyCatalogue());
+            change => this._updateFamilyLock(change));
         this._familyPrompt = family?.prompt;
         this._browse = browse;
         this._guideContext = guideContext;
@@ -268,7 +268,7 @@ class LiveTVPage {
         clearTimeout(this._familyGuideExpiry);
         if (this._family) this._guide?.recheck();
         this._guide?.hide();
-        if (this._family?.hasLocks('live') && this._el.catList) {
+        if (this._family && this._el.catList) {
             this._familyLoad = null;
             this._familyReturnState = { ...this.getState(), playingId: null };
             this._vlist?.destroy();
@@ -541,20 +541,33 @@ class LiveTVPage {
             invoker: this._el.familyLock, current,
         });
         if (!result?.ok || !current()) return;
-        return this._refreshFamilyCatalogue();
+        this._updateFamilyLock();
     }
 
-    async _refreshFamilyCatalogue() {
+    _updateFamilyLock(group) {
         if (this._familyLocked(this._guidePlaying ?? this._returnTune?.stream ?? this._autoCandidate?.stream)) this._stop();
         this._guide?.recheck();
-        this._restoreState = { ...this.getState(), playingId: null };
-        this._vlist?.destroy();
-        this._vlist = null;
-        this._el.catList.textContent = '';
-        this._viewStreams = this._catStreams = [];
-        this._catEls = this._visCatEls = [];
+        if (group) {
+            const { id, row, label, locked } = group;
+            this._catNameLC[this._catEls.indexOf(row)] = label.toLowerCase();
+            if (locked && this._activeCat === id) {
+                this._activeCat = ALL_CAT_ID;
+                this._catStreams = this._allStreams;
+                row.classList.remove('cat-item--active');
+                this._catEls[0].classList.add('cat-item--active');
+            }
+            if (this._catQ.trim()) {
+                const index = this._catIdx;
+                this._filterCats();
+                this._focusTo(2, index);
+            }
+        }
+        this._filterCh(this._el.chList.scrollTop, true);
         this._syncFamilyLock();
-        await this._loadData();
+        // Stopping the active channel can move focus to a card that was just replaced.
+        if (this._region === 4 || (this._region === 10 && this._el.familyLock.hidden)) {
+            this._focusTo(4, this._chIdx);
+        }
     }
 
     _focusInfo() {
@@ -672,7 +685,8 @@ class LiveTVPage {
 
     async _loadData(unavailable) {
         const access = this._family;
-        const fresh = !this._playlist && access?.hasLocks('live');
+        // Verify once for this visit, including before the first lock is added.
+        const fresh = !this._playlist && Boolean(access);
         const request = this._familyLoad = {};
         const current = () => this.isAccountCurrent() && (!fresh && !this._playlist ||
             this._familyLoad === request && !globalThis.document?.hidden);
@@ -989,7 +1003,8 @@ class LiveTVPage {
         this._searchTid = setTimeout(() => this._filterCh(), SEARCH_DELAY);
     }
 
-    _filterCh(scrollTop = 0) {
+    _filterCh(scrollTop = 0, lockChanged = false) {
+        const selected = lockChanged && this._viewStreams[this._chIdx];
         clearTimeout(this._searchTid);
         this._searchTid = null;
         const q = this._chQ.trim().toLowerCase();
@@ -1004,8 +1019,16 @@ class LiveTVPage {
             }
             this._viewStreams = out;
         }
-        this._chIdx = 0;
-        this._renderCh(scrollTop);
+        if (lockChanged && this._vlist && this._viewStreams.length) {
+            const index = this._viewStreams[this._chIdx] === selected ? this._chIdx : this._viewStreams.indexOf(selected);
+            if (index < 0) this._chIdx = Math.min(this._chIdx, this._viewStreams.length - 1);
+            else this._chIdx = index;
+            this._categorySidebar.updateCards(this._vlist, this._viewStreams);
+            this._el.count.textContent = countLabel('channel', this._viewStreams.length);
+        } else {
+            this._chIdx = 0;
+            this._renderCh(scrollTop);
+        }
         this._player.refreshChannelNavigation();
         this._syncGuideChannel();
     }
