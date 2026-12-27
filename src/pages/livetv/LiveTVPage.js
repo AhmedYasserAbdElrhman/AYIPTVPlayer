@@ -764,7 +764,9 @@ class LiveTVPage {
             if (fresh) {
                 this._verifiedLive = false;
                 try {
-                    verified = await familyCatalogue(access, 'live', current, { fresh: true });
+                    verified = await familyCatalogue(access, 'live', current, {
+                        fresh: true, browseFallback: !this._family,
+                    });
                 } catch (error) {
                     // Only ordinary no-PIN browsing may use its existing cache policy after a refresh failure.
                     if (this._family || error?.statusCode === 401 || error?.statusCode === 403) throw error;

@@ -179,3 +179,23 @@ test('only a transient no-PIN timeline failure permits ordinary timed browse, wi
     }
     assert.equal(getStreams.mock.callCount(), 1);
 });
+
+test('a delayed provider denial prevents cached no-PIN browsing after an early stream failure', async t => {
+    const reader = { getSnapshot: () => ({ ready: true, effective: { 'catalogue.refresh': 'session' } }) };
+    configureAccountScope({ bridge: { reader }, capture: () => ({}), isCurrent: () => true, dispose() {} });
+    t.after(() => configureAccountScope(null));
+    let deny;
+    t.mock.method(LiveService, 'getCategories', () => new Promise((_, reject) => { deny = reject; }));
+    t.mock.method(LiveService, 'getStreams', async () => { throw Object.assign(new Error(), { statusCode: 503 }); });
+    const page = pageFor('quick-browse');
+    page._timelineAccess = { hasLocks: () => false };
+    page._liveSession = () => ({});
+    const getCategories = t.mock.fn(async () => []);
+    page._xtreamLive = { getCategories, getPlaybackStreams: async () => [] };
+    const loading = page._loadData(() => false);
+    await new Promise(resolve => setImmediate(resolve));
+    deny(Object.assign(new Error(), { statusCode: 403 }));
+    assert.equal(await loading, false);
+    assert.equal(getCategories.mock.callCount(), 0);
+    assert.equal(page._canShowTimeline(), false);
+});
