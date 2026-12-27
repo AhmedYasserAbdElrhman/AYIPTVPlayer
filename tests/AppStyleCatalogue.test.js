@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import MoviesPage from '../src/pages/movies/MoviesPage.js';
 import SeriesPage from '../src/pages/series/SeriesPage.js';
+import { EVENTS } from '../src/config/AppConstants.js';
+import { REGION } from '../src/pages/catalogue/CatalogueView.js';
 import { layoutMetrics } from '../src/utils/LayoutMetrics.js';
 
 for (const [Page, idKey, type] of [[MoviesPage, 'stream_id', 'movie'], [SeriesPage, 'series_id', 'series']]) {
@@ -236,7 +238,9 @@ test('Movies and Series mount styled controls and restore the selected title acr
         { stream_id: 4, category_id: 1, name: 'Duplicate Two' },
     ]);
     let locked = false;
-    const access = { sourceId: 'synthetic', isLocked: () => locked, captureMask: () => () => locked };
+    let lockedFirst = false;
+    const isLocked = target => locked || (lockedFirst && !target.category && target.id === '1');
+    const access = { sourceId: 'synthetic', isLocked, captureMask: () => isLocked };
     const rtl = new MoviesPage(layoutMetrics(130), { values: { 'browse.artwork': 'none' } }, { access }, 'cinematic');
     try {
         await rtl.mount(element());
@@ -246,6 +250,40 @@ test('Movies and Series mount styled controls and restore the selected title acr
         key('ArrowLeft');
         assert.equal(rtl.getState().focusedId, '2');
         assert.equal(rtl._view.feature.title.textContent, 'Second film');
+
+        const detailRequests = [];
+        rtl._container.addEventListener(EVENTS.SHOW_DETAILS, event => {
+            detailRequests.push({ details: event.detail, state: rtl.getState() });
+        });
+        await t.test('Pointer opening the hero remembers the hero action', () => {
+            rtl._view.featureAction.click();
+            assert.equal(detailRequests[0].state.region, REGION.FEATURE);
+            assert.equal(detailRequests[0].details.item.stream_id, 2);
+        });
+        await t.test('Details return keeps the allowed hero focused when the first card is protected', async () => {
+            rtl._setFocus(REGION.FEATURE);
+            key('Enter');
+            const { details, state } = detailRequests.at(-1);
+            assert.equal(details.item.stream_id, 2);
+            assert.equal(state.focusedId, '2');
+            assert.equal(state.region, REGION.FEATURE);
+            lockedFirst = true;
+            const restored = new MoviesPage(layoutMetrics(130), { values: { 'browse.artwork': 'none' } },
+                { access }, 'cinematic');
+            try {
+                await restored.mount(element(), state);
+                await new Promise(resolve => setImmediate(resolve));
+                assert.equal(restored._vlist.getCellElement(0, 0).dataset.familyProtected, 'true');
+                assert.equal(restored._view.feature.title.textContent, 'Second film');
+                assert.equal(restored.getState().focusedId, '2');
+                assert.equal(restored.getState().region, REGION.FEATURE);
+                assert.ok(restored._view.featureAction.classList.contains('focused'));
+            } finally {
+                restored.destroy();
+                lockedFirst = false;
+            }
+        });
+
         const group = rtl._catEls.find(row => row.dataset.catId === '1');
         rtl._setFocus(2, rtl._visCatEls.indexOf(group));
         key('ArrowRight');

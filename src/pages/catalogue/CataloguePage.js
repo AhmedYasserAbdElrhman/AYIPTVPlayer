@@ -165,7 +165,7 @@ export default class CataloguePage {
         }
         this._searchQ = s.searchQ || '';
         this._els.search.value = this._searchQ;
-        this._filterItems(s.scrollTop);
+        this._filterItems(s.scrollTop, { restoring: true });
 
         const focusedCategory = this._visCatEls.findIndex(el => el.dataset.catId === s.focusedCatId);
         this._sidebarIdx = focusedCategory >= 0 ? focusedCategory : s.sidebarIdx ?? 0;
@@ -181,9 +181,13 @@ export default class CataloguePage {
                 this._setGridIndex(index);
             }
         }
+        if (this._view?.cinematic && this._vlist) {
+            this._gridRow = 0;
+            this._gridCol = Math.max(0, Math.min(this._gridCol, this._viewItems.length - 1));
+        }
         const region = s.region ?? CATEGORY;
-        this._setFocus(region, region === CATEGORY ? this._sidebarIdx : s.controlIndex);
         this._updateFeature();
+        this._setFocus(region, region === CATEGORY ? this._sidebarIdx : s.controlIndex);
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -319,7 +323,7 @@ export default class CataloguePage {
             this._applySort();
             this._filterCategories();
         }
-        this._filterItems(this._els.contentGrid.scrollTop, true);
+        this._filterItems(this._els.contentGrid.scrollTop, { lockChanged: true });
     }
 
     onForeground() {
@@ -625,7 +629,7 @@ export default class CataloguePage {
         this._searchTid = setTimeout(() => this._filterItems(), SEARCH_DELAY);
     }
 
-    _filterItems(scrollTop = 0, lockChanged = false) {
+    _filterItems(scrollTop = 0, { lockChanged = false, restoring = false } = {}) {
         clearTimeout(this._searchTid);
         this._searchTid = null;
         const previous = this._view ? this._vlist?.getItemAtGrid(this._gridRow, this._gridCol) : null;
@@ -650,7 +654,7 @@ export default class CataloguePage {
         const index = previous ? this._viewItems.indexOf(previous) : -1;
         this._setGridIndex(Math.max(0, index));
         this._renderGrid(scrollTop);
-        if (this._view) {
+        if (this._view && !restoring) {
             if (this._region === GRID || this._region === FEATURE || this._region === STRIP) {
                 this._setFocus(this._vlist ? this._region : SEARCH, this._controlIndex);
             }

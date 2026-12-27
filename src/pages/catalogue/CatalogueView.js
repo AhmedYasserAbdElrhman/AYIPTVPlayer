@@ -72,6 +72,7 @@ export default class CatalogueView {
                 this.featureAction = button('catalogue-control catalogue-detail', isRtl() ? (
                     page._adapter.type === 'movie' ? 'تفاصيل الفيلم' : 'المواسم والحلقات'
                 ) : (page._adapter.type === 'movie' ? 'Movie details' : 'Seasons and episodes'), () => {
+                    page._setFocus(FEATURE);
                     page._openSelection();
                 });
                 this.feature.actions.append(this.featureAction);
