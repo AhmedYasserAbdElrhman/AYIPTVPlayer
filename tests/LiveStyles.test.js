@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import LiveTVPage from '../src/pages/livetv/LiveTVPage.js';
+import LiveService from '../src/api/LiveService.js';
+import { configureAccountScope } from '../src/services/AccountScope.js';
 
 function pageFor(style) {
     const page = new LiveTVPage();
@@ -124,4 +126,56 @@ test('inline arrows hand a locked entry to its actual drawer row before checking
     assert.equal(prompted, true);
     assert.equal(page._prev, row);
     assert.equal(page._activeCat, '__all__');
+});
+
+test('no-PIN preview keeps its title and resumes before the optional timeline refresh settles', async t => {
+    const page = pageFor('quick-browse');
+    page._playingId = 1;
+    page._guidePlaying = { stream_id: 1, name: 'Local test' };
+    page._timeline = { suspend() {} };
+    page._verifiedLive = true;
+    page._el.infoName = { textContent: 'Local test' };
+    page._el.catList = {};
+    page._player = {
+        checkSleep: () => true, pause: () => true, resume: t.mock.fn(),
+        closeStreamInformation() {}, closeQuickSettings() {},
+    };
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    t.mock.method(page, '_loadData', () => pending);
+    page.onBackground();
+    const returned = page.onForeground();
+    assert.equal(page._player.resume.mock.callCount(), 1);
+    assert.equal(page._el.infoName.textContent, 'Local test');
+    assert.equal(page._verifiedLive, false);
+    release(true);
+    await returned;
+    assert.equal(page._player.resume.mock.callCount(), 1);
+});
+
+test('only a transient no-PIN timeline failure permits ordinary timed browse, with no viewport grant', async t => {
+    const reader = { getSnapshot: () => ({ ready: true, effective: { 'catalogue.refresh': '6-hours' } }) };
+    configureAccountScope({ bridge: { reader }, capture: () => ({}), isCurrent: () => true, dispose() {} });
+    t.after(() => configureAccountScope(null));
+    let statusCode = 503;
+    t.mock.method(LiveService, 'getCategories', async () => { throw Object.assign(new Error(), { statusCode }); });
+    t.mock.method(LiveService, 'getStreams', async () => []);
+    const cached = [{ stream_id: 21, category_id: 1 }];
+    const getStreams = t.mock.fn(async () => cached);
+    for (const [status, family, allowed] of [[503, false, true], [401, false, false], [403, false, false], [503, true, false]]) {
+        statusCode = status;
+        const page = pageFor('quick-browse');
+        page._timelineAccess = { hasLocks: () => false };
+        if (family) page._family = page._timelineAccess;
+        page._liveSession = () => ({});
+        page._el.count = {};
+        page._xtreamLive = { getCategories: async () => [{ category_id: 1 }], getStreams };
+        for (const method of ['_buildIndex', '_renderCats', '_pickCat', '_filterCats', '_filterCh', '_focusTo']) {
+            t.mock.method(page, method, () => {});
+        }
+        assert.equal(await page._loadData(() => false), allowed);
+        assert.equal(page._canShowTimeline(), false);
+        if (allowed) assert.deepEqual(page._allStreams, cached);
+    }
+    assert.equal(getStreams.mock.callCount(), 1);
 });

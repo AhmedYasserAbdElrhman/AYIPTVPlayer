@@ -286,7 +286,7 @@ class LiveTVPage {
         }
         if (this._family || this._timeline) {
             this._familyVisibility = {};
-            if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
+            if (this._family && this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
         }
         clearTimeout(this._familyGuideExpiry);
         if (this._family) this._guide?.recheck();
@@ -333,7 +333,15 @@ class LiveTVPage {
         const browsing = !this._playlistOpening && this._familyReturnState;
         if (browsing) this._restoreState = browsing;
         this._familyReturnState = null;
-        const playing = this._family && (this._guidePlaying || this._returnTune?.stream);
+        if (!this._family) {
+            // A suspended timeline needs fresh membership, but the existing preview can resume immediately.
+            if (!current()) return;
+            this._familyVisibility = null;
+            this._resumeForeground();
+            if (browsing) await this._loadData();
+            return;
+        }
+        const playing = this._guidePlaying || this._returnTune?.stream;
         try {
             const [, verified] = await Promise.all([
                 browsing ? this._loadData() : null,
@@ -752,8 +760,17 @@ class LiveTVPage {
         const current = () => this.isAccountCurrent() && (!fresh && !this._playlist ||
             this._familyLoad === request && !globalThis.document?.hidden);
         try {
-            const verified = fresh ? await familyCatalogue(access, 'live', current, { fresh: true }) : null;
-            if (fresh && !verified) return false;
+            let verified = null;
+            if (fresh) {
+                this._verifiedLive = false;
+                try {
+                    verified = await familyCatalogue(access, 'live', current, { fresh: true });
+                } catch (error) {
+                    // Only ordinary no-PIN browsing may use its existing cache policy after a refresh failure.
+                    if (this._family || error?.statusCode === 401 || error?.statusCode === 403) throw error;
+                }
+                if (!current() || (this._family && !verified)) return false;
+            }
             const timed = Number.isFinite(catalogueFreshness());
             const [cats, streams] = verified ? [verified.groups, [...verified.entries.values()].map(entry => entry.item)]
                 : await Promise.all([
