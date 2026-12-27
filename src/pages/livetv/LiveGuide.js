@@ -184,7 +184,8 @@ export default class LiveGuide {
     }
 
     _paintSummary() {
-        const selected = !!this.channel;
+        const selected = !!this.channel && this.current() && !document.hidden && this.allowChannel(this.channel) &&
+            (!this.verified || this.allowChannel(this.verified));
         this.summary.hidden = !selected;
         if (this.actions) this.actions.hidden = !selected;
         this.open.hidden = !selected || this.values['guide.mode'] !== 'channel';

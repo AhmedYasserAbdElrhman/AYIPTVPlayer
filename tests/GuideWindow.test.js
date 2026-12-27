@@ -209,3 +209,27 @@ test('a verifier that needs catalogue checks defaults to the single selected gui
     assert.deepEqual(short.mock.calls.map(call => call.arguments.slice(0, 2)), [[1, null]]);
     assert.equal(guide.getVisiblePrograms(1), null);
 });
+
+test('grant expiry removes the selected name from guide controls even without a verifier', t => {
+    let allowed = true;
+    const { guide } = createGuide(t, {
+        allowChannel: () => allowed,
+        remainingChannel: () => allowed ? 120 : 0,
+    });
+    let expire;
+    t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+        if (ms === 120) expire = callback;
+        return 1;
+    });
+    const row = channel(27);
+    guide.select(row);
+    guide.setVisibleChannels([row], () => {});
+    assert.match(guide.open.getAttribute('aria-label'), /Channel 27/);
+    allowed = false;
+    expire();
+    for (const action of [guide.open, guide.refresh]) {
+        assert.doesNotMatch(action.getAttribute('aria-label'), /Channel 27/);
+        assert.ok(action.hidden);
+    }
+    assert.ok(guide.summary.hidden);
+});
