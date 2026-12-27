@@ -1,0 +1,229 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import HomePage from '../src/pages/home/home.js';
+import WatchHistoryEntry from '../src/models/WatchHistoryEntry.js';
+import WatchHistoryService from '../src/services/WatchHistoryService.js';
+import Progress from '../src/services/PlaybackProgressService.js';
+import Favourites from '../src/services/FavouritesService.js';
+import Episodes from '../src/services/EpisodeNotificationsService.js';
+import Live from '../src/api/LiveService.js';
+import Movies from '../src/api/VodService.js';
+import Series from '../src/api/SeriesService.js';
+import ImageCache from '../src/utils/ImageCache.js';
+import { fixture } from './helpers/SettingsDom.js';
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const movie = id => new WatchHistoryEntry({
+    id: 'movie:' + id, contentType: 'movie', contentId: String(id), name: 'Synthetic film ' + id,
+});
+const episode = id => ({ seriesId: String(id), seriesName: 'Series ' + id, season: 1, episodeNum: 2 });
+
+async function mount(t, appStyle, { history = [movie(1), movie(2)], favourites = [], media, ...options } = {}) {
+    let page;
+    const { app, doc, key, listeners } = fixture(t, { beforeCleanup: () => page?.destroy() });
+    const events = [];
+    for (const type of ['home:navigate', 'home:open', 'show:details']) {
+        app.addEventListener(type, e => events.push(e.detail));
+    }
+    const recent = t.mock.method(WatchHistoryService, 'getRecent', n => history.slice(0, n));
+    t.mock.method(Favourites, 'getAll', () => favourites);
+    t.mock.method(Favourites, 'has', id => favourites.some(item => item.id === id));
+    const toggle = t.mock.method(Favourites, 'toggle', () => true);
+    t.mock.method(Progress, 'get', id => ({
+        currentTime: id === 'movie:1' ? 2 : 30, percentage: id === 'movie:1' ? 2 : 30, duration: 100,
+    }));
+    t.mock.method(Episodes, 'isEnabled', () => true);
+    t.mock.method(Episodes, 'getNewEpisodes', () => []);
+    t.mock.method(ImageCache, 'load', () => {});
+    const requests = [];
+    for (const [service, method] of [[Movies, 'getStreams'], [Live, 'getStreams'], [Series, 'getSeries']]) {
+        requests.push(t.mock.method(service, 'getCategories', async () => [{ category_id: 1 }, { category_id: 2 }]));
+        requests.push(t.mock.method(service, method, async () => service === Movies ?
+            media ?? [1, 2, 3].map(stream_id => ({ stream_id, category_id: 1 })) : []));
+    }
+    page = new HomePage({ appStyle, browse: {}, ...options });
+    await page.mount(app, {});
+    await tick();
+    return { app, doc, key, page, events, listeners, recent, requests, toggle };
+}
+
+test('AS-A01 Sidebar prefers a resumable item, keeps favourite intent and mirrors the vertical rail', async t => {
+    const { page, key, events, toggle, doc, requests } = await mount(t, 'sidebar');
+    assert.ok(page._view?.rail);
+    assert.equal(page._view.feature.title.textContent, 'Synthetic film 2');
+    assert.equal(page._prevFocused.textContent, 'Continue');
+    key('Enter', { repeat: true });
+    key('Enter');
+    assert.deepEqual(events, [{ itemId: 'movie:2' }]);
+    key('ArrowRight');
+    key('Enter');
+    assert.equal(toggle.mock.calls[0].arguments[0].id, 'movie:2');
+    key('ArrowLeft');
+    doc.documentElement.lang = 'ar';
+    key('ArrowRight');
+    key('ArrowDown');
+    assert.equal(page._prevFocused, page._els.cardLive);
+    key('ArrowDown');
+    key('Enter');
+    assert.equal(events.at(-1).target, 'movies');
+    key('ArrowLeft');
+    assert.equal(page._prevFocused.textContent, 'Continue');
+    assert.ok(requests.every(request => request.mock.callCount() === 1));
+});
+
+test('AS-B01 Cinematic joins header, feature, tabs and the currently visible episode row', async t => {
+    const { page, key, events } = await mount(t, 'cinematic');
+    assert.ok(page._view?.header);
+    key('ArrowUp');
+    key('ArrowRight');
+    key('Enter');
+    assert.deepEqual(events, [{ target: 'livetv' }]);
+    page._applyEpisodeResults([episode(1), episode(2)]);
+    page._view.tabEpisodes.click();
+    assert.ok(page._els.recentList.classList.contains('home-row__list--hidden'));
+    key('ArrowDown');
+    key('ArrowRight');
+    key('Enter');
+    assert.deepEqual(events.at(-1), { type: 'series', notificationSeriesId: '2' });
+    page._applyEpisodeResults([episode(2), episode(1)]);
+    assert.equal(page._prevFocused.dataset.newSeriesId, '2');
+    page._applyEpisodeResults([]);
+    assert.equal(page._prevFocused, page._els.tabRecent);
+    assert.equal(page._els.recentList.classList.contains('home-row__list--hidden'), false);
+    page._els.btnSettings.click();
+    assert.equal(events.at(-1).target, 'settings');
+    page.restoreSettingsReturn(events.at(-1).homeReturn);
+    assert.equal(page._prevFocused, page._els.btnSettings);
+});
+
+test('AS-C01 Quick Browse preserves direct cards, separate episodes and footer, with stable return IDs', async t => {
+    const { page, app, events, key } = await mount(t, 'quick-browse');
+    assert.equal(app.querySelector('.home-page').dataset.homeStyle, 'quick-browse');
+    assert.ok(!page._view.feature);
+    page._applyEpisodeResults([episode(4)]);
+    key('ArrowRight');
+    key('Enter');
+    assert.equal(events[0].target, 'movies');
+    key('ArrowDown');
+    key('ArrowDown');
+    key('ArrowRight');
+    const state = page.getSettingsReturn({ focus: true });
+    page.setRecentItems([movie(2).toRecentCard(), movie(1).toRecentCard()]);
+    key('ArrowDown');
+    assert.equal(page._prevFocused.dataset.newSeriesId, '4');
+    key('ArrowDown');
+    assert.equal(page._prevFocused, page._els.btnSettings);
+    page.restoreSettingsReturn(state);
+    assert.equal(page._prevFocused.dataset.itemId, 'movie:2');
+    assert.equal(page._focusCol, 0);
+});
+
+test('AS-A01/B01 late, duplicate, provider-denied and family-protected records never supply a feature or favourite', async t => {
+    let complete;
+    const media = new Promise(resolve => { complete = resolve; });
+    const access = { hasLocks: () => true, isLocked: target => target.id === '2' };
+    const { page, key, toggle } = await mount(t, 'sidebar', {
+        media, family: { access }, history: [1, 2, 3, 4].map(movie),
+        browse: { 'browse.hiddenCategories.movies': '2' },
+    });
+    assert.ok(page._view?.feature);
+    assert.ok(page._recentCards.every(card => card.dataset.familyProtected));
+    complete([
+        { stream_id: 1, category_id: 1 }, { stream_id: 1, category_id: 1, locked: true },
+        { stream_id: 2, category_id: 1 }, { stream_id: 3, category_id: 2 },
+        { stream_id: 4, category_id: 1, locked: true },
+    ]);
+    await tick();
+    assert.ok(page._recentCards.every(card => card.dataset.familyProtected));
+    assert.doesNotMatch(page._view.feature.title.textContent, /Synthetic/);
+    key('Red');
+    assert.equal(toggle.mock.callCount(), 0);
+});
+
+test('AS-B01 hidden recent content is never read and background clears feature and pending image', async t => {
+    const { page, recent, listeners } = await mount(t, 'cinematic', {
+        browse: { 'home.recentCount': 0 },
+        favourites: [movie(2).toRecentCard()],
+        media: [{ stream_id: 2, category_id: 1, backdrop_path: ['https://example.invalid/fixture'] }],
+    });
+    assert.equal(recent.mock.callCount(), 0);
+    const feature = page._view?.feature;
+    assert.equal(feature?.title.textContent, 'Synthetic film 2');
+    page.onBackground();
+    assert.equal(feature.title.textContent, '');
+    assert.equal(feature.root.hidden, true);
+    page.destroy();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(ImageCache.load.mock.callCount(), 0);
+    assert.equal(listeners.get('fav:changed').size, 0);
+});
+
+test('AS-A01/B01/C01 memory-only episode return waits for the feed and yields to new remote input', async t => {
+    const { page, key } = await mount(t, 'cinematic');
+    page._applyEpisodeResults([episode(1), episode(2)]);
+    assert.ok(page._view?.tabEpisodes);
+    page._view.tabEpisodes.click();
+    key('ArrowDown');
+    key('ArrowRight');
+    const state = page.getSettingsReturn({ focus: true });
+    page._applyEpisodeResults([]);
+    page.restoreSettingsReturn(state);
+    page._applyEpisodeResults([episode(2), episode(1)]);
+    assert.equal(page._prevFocused.dataset.newSeriesId, '2');
+    page._applyEpisodeResults([]);
+    page.restoreSettingsReturn(state);
+    key('ArrowUp');
+    const current = page._prevFocused;
+    page._applyEpisodeResults([episode(2)]);
+    assert.equal(page._prevFocused, current);
+});
+
+test('AS-B01 playlist Home exposes only Home, Live and Settings in the header', async t => {
+    const playlist = {
+        getCategories: async () => [], getStreams: async () => [], history: () => [], favourites: () => [],
+    };
+    const { page, requests, events } = await mount(t, 'cinematic', { playlist });
+    assert.deepEqual(page._view?.header.buttons.map(button => button.dataset.page), ['home', 'livetv', 'settings']);
+    assert.ok(requests.every(request => request.mock.callCount() === 0));
+    page._view.header.buttons[1].click();
+    assert.deepEqual(events, [{ target: 'livetv' }]);
+});
+
+test('Legacy Home retains the original entry action without a style', async t => {
+    const { page, key, events } = await mount(t, undefined);
+    assert.equal(page._view, undefined);
+    key('Enter');
+    assert.deepEqual(events, [{ target: 'livetv' }]);
+});
+
+for (const style of ['sidebar', 'quick-browse']) {
+    test('AS-X12 ' + style + ' pointer departure anchors the actual section', async t => {
+        const { page, events } = await mount(t, style);
+        page._els.cardMovies.click();
+        assert.equal(events.at(-1).target, 'movies');
+        const saved = page.getSettingsReturn({ focus: true });
+        assert.equal(saved.anchor.page, 'movies');
+        page._els.cardLive.click();
+        page.restoreSettingsReturn(saved);
+        assert.equal(page._prevFocused, page._els.cardMovies);
+    });
+}
+
+test('Home honors start-over when prioritizing and labeling the feature', async t => {
+    const { page } = await mount(t, 'cinematic', { browse: { 'player.resume': 'start-over' } });
+    assert.equal(page._view.feature.title.textContent, 'Synthetic film 1');
+    assert.equal(page._prevFocused.textContent, 'Play');
+});
+
+test('episode refresh brings focus back to the same verified series after reordering', async t => {
+    const { page, key } = await mount(t, 'cinematic');
+    page._applyEpisodeResults([episode(1), episode(2)]);
+    page._view.tabEpisodes.click();
+    key('ArrowDown');
+    key('ArrowRight');
+    Episodes.getNewEpisodes.mock.mockImplementation(() => [episode(2), episode(1)]);
+    t.mock.method(Series, 'getEpisodeAccess', async () => new Map([['2', { name: 'Two' }], ['1', { name: 'One' }]]));
+    t.mock.method(WatchHistoryService, 'getWatchedEpisodeId', () => null);
+    await page._renderNewEpisodes();
+    assert.equal(page._prevFocused.dataset.newSeriesId, '2');
+});
