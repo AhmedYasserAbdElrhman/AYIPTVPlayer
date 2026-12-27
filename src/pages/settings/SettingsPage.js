@@ -18,6 +18,7 @@ import { PAGES } from '../../config/AppConstants.js';
 import { captionStyle, captionStyleIds } from '../../services/CaptionCues.js';
 import { mediaTrackText } from '../../services/MediaTrackText.js';
 import { videoFitText } from '../../services/PlaybackPolicy.js';
+import { createAppStylePreview } from '../../components/AppStylePreview/AppStylePreview.js';
 import SettingPicker, { dismissEditing } from '../../components/SettingPicker/SettingPicker.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -25,6 +26,7 @@ import TemplateEngine from '../../utils/templateEngine.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 
 const CONTRAST = 'appearance.highContrast';
+const APP_STYLE = 'appearance.appStyle';
 const SECTION_ORDER = ['appearance', 'typography', 'accessibility', 'locale', 'player', 'live',
     'media', 'library', 'guide', 'notifications', 'privacy', 'family', 'account', 'sources', 'network', 'about'];
 const TEXT = {
@@ -87,6 +89,21 @@ const TEXT = {
     'settings.player.resumePromptSeconds.value.until-answered': ['Until answered', 'حتى الإجابة'],
     'playback.seconds': ['{value} s', '{value} ث'],
     'playback.seekPair': ['Timeline {precise} · Large {large}', 'الشريط {precise} · الكبيرة {large}'],
+    'settings.appearance.appStyle.name': ['App style', 'نمط التطبيق'],
+    'settings.appearance.appStyle.help': ['Preview a layout for Home, Live TV, Movies and Series. The new style applies the next time you open one of these screens.', 'عاين تخطيط الرئيسية والبث المباشر والأفلام والمسلسلات. يُطبَّق النمط الجديد عند فتح إحدى هذه الشاشات مرة أخرى.'],
+    'settings.appearance.appStyle.value.sidebar': ['Sidebar', 'أقسام جانبية'],
+    'settings.appearance.appStyle.value.cinematic': ['Cinematic', 'سينمائي'],
+    'settings.appearance.appStyle.value.quick-browse': ['Quick Browse', 'تصفّح سريع'],
+    'appStylePreview.home': ['Home', 'الرئيسية'],
+    'appStylePreview.live': ['Live TV', 'البث المباشر'],
+    'appStylePreview.movies': ['Movies', 'الأفلام'],
+    'appStylePreview.series': ['Series', 'المسلسلات'],
+    'appStylePreview.recent': ['Recently watched', 'آخر ما شاهدته'],
+    'appStylePreview.episodes': ['New episodes', 'حلقات جديدة'],
+    'appStylePreview.sidebar': ['Sections at the side, with recent titles below the feature.', 'أقسام جانبية وآخر ما شاهدته أسفل العرض المميّز.'],
+    'appStylePreview.cinematic': ['Navigation at the top, with a larger feature and a horizontal title strip.', 'تنقّل في الأعلى وعرض مميّز أكبر وشريط أفقي للعناوين.'],
+    'appStylePreview.quick-browse': ['Direct section cards, with rows for recent titles and new episodes.', 'بطاقات تفتح الأقسام مباشرة وصفوف لآخر ما شاهدته والحلقات الجديدة.'],
+    'appStylePreview.conflict': ['Settings changed. Saved style: {style}. Review your selection before keeping it.', 'تغيّرت الإعدادات. النمط المحفوظ: {style}. راجع اختيارك قبل الاحتفاظ به.'],
     'settings.appearance.theme.name': ['Background', 'الخلفية'],
     'settings.appearance.theme.help': ['Choose the app background.', 'اختر خلفية التطبيق.'],
     'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
@@ -494,6 +511,7 @@ export default class SettingsPage {
         if (this.backRequested || this.busy || this.picker.root || this.picker.opening) return;
         const snapshot = this.reader.getSnapshot();
         if (!snapshot.ready) return;
+        if (item.id === APP_STYLE) return this._chooseAppStyle(item, button, title, help, snapshot);
         if (item.consumer === 'browse-library') {
             this.libraryControls.backgrounded = false;
             return this.libraryControls.activate(item, button, title, help, snapshot);
@@ -572,6 +590,38 @@ export default class SettingsPage {
                 return result;
             },
         });
+    }
+
+    async _chooseAppStyle(item, button, title, help, snapshot) {
+        const savedStyle = state => {
+            const saved = state.saved[item.id] ?? item.defaultValue;
+            return item.allowed.includes(saved) ? saved : item.defaultValue;
+        };
+        let base = snapshot;
+        const value = savedStyle(base);
+        const { sample, show } = createAppStylePreview(this.t, value);
+        this._rememberRow(button);
+        this.appStyleOpening = true;
+        try {
+            await this.openPicker({
+                title, detail: help, invoker: button,
+                items: item.allowed.map(style => ({ value: style, label: this._value(item, style) })),
+                value, sample, preview: show, noPreviewTimer: true,
+                cancelLabel: this.t('cancel'),
+                closeOnBackground: true,
+                confirm: async selected => {
+                    const result = await this._commit(this._request(item, selected, base));
+                    if (result.error !== 'conflict') return result;
+                    const latest = this.reader.getSnapshot();
+                    if (!latest.ready || latest.revisions[item.owner] === base.revisions[item.owner]) return result;
+                    base = latest;
+                    return { ...result, message: this.t('appStylePreview.conflict')
+                        .replace('{style}', this._value(item, savedStyle(base))) };
+                },
+            });
+        } finally {
+            this.appStyleOpening = false;
+        }
     }
 
     _captionSample(values) {
@@ -712,6 +762,10 @@ export default class SettingsPage {
             if (this.picker.opening) this.picker.destroy();
             else this.picker.close();
             this.accountControls.closeLibrary?.();
+        } else if (this.appStyleOpening && this.picker.opening) {
+            this.picker.destroy();
+        } else if (this.picker?.options?.closeOnBackground) {
+            this.picker.close();
         } else this.picker?.onBackground();
     }
 
