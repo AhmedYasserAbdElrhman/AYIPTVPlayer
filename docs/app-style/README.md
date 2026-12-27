@@ -1,6 +1,6 @@
 # Selectable App Styles
 
-Start with [progress](progress.md), then read [decisions](decisions.md), [architecture](architecture.md), [assignments](dependencies.md) and the relevant [handoff](parts/part-00-baseline.md). [Acceptance cases](acceptance.md) define the release scope. Retain the [Settings decisions](../settings-module/decisions.md) and [TV test plan](../lg-tv-ui-test-plan.md) except where the owner explicitly approved App Styles.
+Start with [progress](progress.md) and the [integration report](integration-report.md), then read [decisions](decisions.md), [architecture](architecture.md), [assignments](dependencies.md) and the relevant [handoff](parts/part-00-baseline.md). [Acceptance cases](acceptance.md) define the release scope. Retain the [Settings decisions](../settings-module/decisions.md) and [TV test plan](../lg-tv-ui-test-plan.md) except where the owner explicitly approved App Styles.
 
 ## Recovery
 
