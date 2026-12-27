@@ -5,6 +5,7 @@ import { familyText } from '../../i18n/FamilyText.js';
 import { admitFamilyItem, toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
 import { catalogueFreshness } from '../../services/NetworkPreferences.js';
 import LiveGuide from './LiveGuide.js';
+import { mountLiveLayout } from './LiveLayout.js';
 import { allowsArtwork, initialCategory, lockedCategory, projectCatalogue, recentlyAdded } from '../../services/BrowsePolicy.js';
 import { countLabel, translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
@@ -23,7 +24,7 @@ import LiveService from '../../api/LiveService.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import ImageCache from '../../utils/ImageCache.js';
 import VirtualList from '../../components/VirtualList/VirtualList.js';
-import { EVENTS } from '../../config/AppConstants.js';
+import { EVENTS, PAGES } from '../../config/AppConstants.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import FavouritesService from '../../services/FavouritesService.js';
@@ -52,6 +53,9 @@ import FavouritesService from '../../services/FavouritesService.js';
  *  7 = Use Auto once
  *  8 = Channel guide
  *  9 = Refresh now and next
+ * 10 = Channel lock
+ * 11 = Inline category selector
+ * 12 = Cinematic navigation
  */
 
 const ALL_CAT_ID = '__all__';
@@ -147,6 +151,15 @@ class LiveTVPage {
         this._container.style.outline = 'none';
 
         this._cache();
+        if (this._appStyle) {
+            this._nav = mountLiveLayout(container, this._appStyle, this._el, {
+                playlist: Boolean(this._playlist),
+                canVisit: target => this.isAccountCurrent() && !this._isFS &&
+                    (target !== PAGES.SETTINGS || !this.isPreviewActive()),
+                open: () => this._openCategories(),
+                step: delta => this._stepCategory(delta),
+            });
+        }
         this._mountGuide();
         this._bind();
         this._clockStart();
@@ -211,6 +224,7 @@ class LiveTVPage {
         this._byCat.clear();
         this._nameLC.clear();
         this._el = {};
+        this._nav = this._labelRow = this._prev = null;
     }
 
     isAccountCurrent() { return !this._destroyed && this._accountCurrent() && (!this._playlist || this._playlist.current()); }
@@ -250,6 +264,7 @@ class LiveTVPage {
             focusedId: this._viewStreams[this._chIdx]?.stream_id,
             focusedCatId: this._visCatEls[this._catIdx]?.dataset.cid,
             region: this._region,
+            ...(this._nav ? { navPage: this._nav[this._navIndex]?.dataset.page } : {}),
             catQ: this._catQ,
             chQ: this._chQ,
             playingId: this._returnTune?.stream.stream_id ?? this._playingId,
@@ -280,6 +295,8 @@ class LiveTVPage {
             this._viewStreams = this._catStreams = [];
             this._syncFamilyLock();
             this._catEls = this._visCatEls = [];
+            this._labelRow = null;
+            this._syncStyleControls();
             this._guide?.select(null);
         }
         if (this._familyLocked(this._guidePlaying ?? this._returnTune?.stream ?? this._autoCandidate?.stream)) {
@@ -414,7 +431,8 @@ class LiveTVPage {
         const focused = this._streamById.get(String(s.focusedId));
         const channelIndex = focused ? this._viewStreams.indexOf(focused) : -1;
         if (channelIndex >= 0) this._chIdx = channelIndex;
-        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : this._catIdx);
+        if (this._nav && s.navPage) this._navIndex = this._nav.findIndex(el => el.dataset.page === s.navPage);
+        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : s.region === 12 ? this._navIndex ?? 1 : this._catIdx);
         if (s.playingId == null) return;
         const reference = this._recoveryReference;
         this._recoveryReference = null;
@@ -517,8 +535,9 @@ class LiveTVPage {
     }
 
     _syncGuideChannel() {
+        this._syncStyleControls();
         if (!this._guide) return;
-        const focused = this._region >= 4;
+        const focused = this._region >= 4 && this._region <= 10;
         const channel = (focused && this._viewStreams[this._chIdx]) || this._guidePlaying || null;
         this._guide.select(channel);
         clearTimeout(this._familyGuideExpiry);
@@ -566,6 +585,7 @@ class LiveTVPage {
             }
         }
         this._filterCh(this._el.chList.scrollTop, true);
+        this._syncStyleControls();
         this._syncFamilyLock();
         // Stopping the active channel can move focus to a card that was just replaced.
         if (this._region === 4 || (this._region === 10 && this._el.familyLock.hidden)) {
@@ -732,7 +752,10 @@ class LiveTVPage {
                 this._filterCats();
                 this._filterCh();
                 const index = this._visCatEls.findIndex(el => el.dataset.cid === this._activeCat);
-                if (!this._inputActive) this._focusTo(2, index);
+                if (!this._inputActive) {
+                    if (this._el.category) this._focusTo(4, 0);
+                    else this._focusTo(2, index);
+                }
             }
             return true;
         } catch (e) {
@@ -833,6 +856,8 @@ class LiveTVPage {
 
         if (this._catEls.length) this._catEls[0].className = 'cat-item cat-item--active';
         this._visCatEls = this._catEls.slice();
+        this._labelRow = null;
+        this._syncStyleControls();
     }
 
     _addCat(id, name, count) {
@@ -921,7 +946,7 @@ class LiveTVPage {
         favDiv.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>';
         el.appendChild(favDiv);
         if (!locked && this._hasFavourite(sid)) el.classList.add('ch-card--fav');
-        if (this._playlist && !locked) {
+        if ((this._playlist || this._appStyle) && !locked) {
             favDiv.setAttribute('title', t('favourites'));
             favDiv.addEventListener('click', event => {
                 event.stopPropagation();
@@ -948,7 +973,48 @@ class LiveTVPage {
         this._applyCategory(catId, render);
     }
 
+    _openCategories() {
+        const index = this._visCatEls.findIndex(el => el.dataset.cid === this._activeCat);
+        this._focusTo(2, Math.max(0, index));
+    }
+
+    _stepCategory(delta) {
+        this._focusTo(11, 0);
+        const rows = this._visCatEls;
+        if (!rows.length) return this._focusTo(1, 0);
+        const index = rows.findIndex(row => row.dataset.cid === this._activeCat);
+        const next = index < 0 ? (delta > 0 ? 0 : rows.length - 1) : (index + delta + rows.length) % rows.length;
+        this._pickCat(rows[next].dataset.cid);
+    }
+
+    _syncStyleControls() {
+        const { category } = this._el;
+        if (!category) return;
+        if (this._labelRow?.dataset.cid !== this._activeCat) {
+            this._labelRow = this._catEls.find(row => row.dataset.cid === this._activeCat);
+        }
+        const name = !this._familyVisibility && this._labelRow?.querySelector('.cat-item__name')?.textContent;
+        const label = name || t('categories');
+        if (this._appStyle === 'quick-browse' && this._playingId == null && this._el.infoName) {
+            const stream = !this._familyVisibility && this._viewStreams[this._chIdx];
+            const title = !stream ? t('noSelectedChannel') : this._familyLocked(stream)
+                ? familyText('protectedItem') : stream.name || t('unknownChannel');
+            if (this._el.infoName.textContent !== title) this._el.infoName.textContent = title;
+        }
+        if (category.textContent !== label) {
+            category.textContent = label;
+            category.setAttribute('aria-label', t('categories') + ' · ' + label);
+        }
+        const settings = this._nav?.find(el => el.dataset.page === PAGES.SETTINGS);
+        if (settings) {
+            settings.hidden = this.isPreviewActive();
+            if (settings.hidden && this._prev === settings) this._focusTo(12, 1);
+        }
+    }
+
     _applyCategory(catId, render) {
+        const leaveDrawer = render && this._el.drawer && this._region === 2;
+        if (leaveDrawer) this._focusTo(11, 0);
         if (render) this._browse?.remember(catId);
         if (this._activeCat === catId) return;
         this._activeCat = catId;
@@ -1071,6 +1137,7 @@ class LiveTVPage {
     }
 
     _setOutputInfo(decision, candidate) {
+        this._syncStyleControls();
         this._outputDecision = decision;
         this._autoCandidate = candidate;
         const { outputStatus, outputAuto } = this._el;
@@ -1272,6 +1339,7 @@ class LiveTVPage {
             }),
         });
 
+        this._syncStyleControls();
         if (document.hidden) this._resumeLive = true;
         if (playlist) {
             if (record || !this._historyCurrent) this._historyCurrent = historyCurrent;
@@ -1377,6 +1445,10 @@ class LiveTVPage {
             if (this._isFS) return false;
             if (this._inputActive) {
                 this._closeInput(this._region === 1);
+                return true;
+            }
+            if (this._el.drawer && !this._el.drawer.hidden) {
+                this._focusTo(11, 0);
                 return true;
             }
             if (this._autoCandidate) {
@@ -1507,6 +1579,13 @@ class LiveTVPage {
     /* ═══════════════ NAVIGATION ═══════════════ */
 
     _up() {
+        if (this._el.category) {
+            if (this._region === 1) return this._focusTo(11, 0);
+            if (this._region === 11) return this._focusTo(0, 0);
+            if (this._region === 3) return this._focusTo(this._nav ? 11 : 0, 0);
+            if (this._region === 4 && this._chIdx === 0 && !this._nav) return this._focusTo(11, 0);
+        }
+        if (this._appStyle && (this._region === 1 || this._region === 3)) return this._focusTo(0, 0);
         switch (this._region) {
             case 0: break;
             case 2:
@@ -1535,6 +1614,11 @@ class LiveTVPage {
     }
 
     _down() {
+        if (this._el.category) {
+            if (this._region === 0 || this._region === 12) return this._focusTo(11, 0);
+            if (this._region === 11) return this._focusTo(this._nav ? 3 : 4, this._chIdx);
+            if (this._region === 3 && !this._nav) return this._focusTo(11, 0);
+        }
         switch (this._region) {
             case 0:
                 this._focusTo(2, this._catIdx);
@@ -1575,6 +1659,10 @@ class LiveTVPage {
 
     _right() {
         if (this._categorySidebar.clearLockFocus()) return;
+        if (this._region === 12) return this._focusTo(12, this._navIndex + 1);
+        if (this._region === 11) return this._stepCategory(1);
+        if (this._el.category && this._region === 0) return this._focusTo(3, 0);
+        if (this._el.drawer && !this._el.drawer.hidden) return this._focusTo(11, 0);
         switch (this._region) {
             case 0: case 1: case 2:
                 if (this._viewStreams.length) this._focusTo(4, this._chIdx);
@@ -1590,6 +1678,10 @@ class LiveTVPage {
     }
 
     _left() {
+        if (this._region === 12) return this._focusTo(12, this._navIndex - 1);
+        if (this._region === 11) return this._stepCategory(-1);
+        if (this._el.category && this._region === 3) return this._focusTo(this._nav ? 11 : 0, 0);
+        if (this._el.category && this._region === 4) return this._focusTo(11, 0);
         if (this._region === 2) return this._categorySidebar.focusLock();
         switch (this._region) {
             case 3: case 4:
@@ -1604,6 +1696,8 @@ class LiveTVPage {
     _enter() {
         switch (this._region) {
             case 0: this._goBack(); break;
+            case 11: return this._openCategories();
+            case 12: return this._nav[this._navIndex].click();
             case 1:
                 this._el.catSearch.focus();
                 this._inputActive = true;
@@ -1658,10 +1752,27 @@ class LiveTVPage {
             (region === 9 && this._el.guideRefresh?.hidden !== false)) { region = 4; index = this._chIdx; }
         if (region === 2 && !this._visCatEls.length) region = 1;
         if (region === 4 && !this._vlist) region = 3;
+        if (region === 10 && this._el.familyLock?.hidden !== false) region = 3;
+        if ((region === 11 && !this._el.category) || (region === 12 && !this._nav)) region = 0;
+        if (region === 0 && this._nav) { region = 12; index = this._navIndex ?? 1; }
+        if (this._el.drawer) {
+            this._el.drawer.hidden = region !== 1 && region !== 2;
+            this._el.category.setAttribute('aria-expanded', String(!this._el.drawer.hidden));
+        }
         this._region = region;
         let target = null;
 
         switch (region) {
+            case 11:
+                target = this._el.category;
+                break;
+            case 12: {
+                const last = this._nav.length - 1;
+                const limit = this._nav[last].dataset.page === PAGES.SETTINGS && this.isPreviewActive() ? last - 1 : last;
+                this._navIndex = Math.max(0, Math.min(limit, index));
+                target = this._nav[this._navIndex];
+                break;
+            }
             case 0:
                 target = this._el.back;
                 break;
