@@ -26,6 +26,8 @@ function defaults() {
         choice('appearance.safeArea', 'appearance', 7, 'existing', ['existing', 'wider'], 'safe-area'),
         { ...choice('browse.density', 'appearance', 8, 6, [6, 5, 4], 'poster-grid', undefined, 'next'),
             section: 'appearance' },
+        choice('appearance.appStyle', 'appearance', 9, 'sidebar',
+            ['sidebar', 'cinematic', 'quick-browse'], 'app-style', undefined, 'next'),
         choice('text.family', 'appearance', 1, 'system', ['system'], 'typography'),
         choice('text.size', 'appearance', 2, 100, [100, 115, 130], 'typography'),
         choice('text.weight', 'appearance', 3, 'default', ['default', 'stronger'], 'typography'),

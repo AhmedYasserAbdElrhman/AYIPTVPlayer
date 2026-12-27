@@ -16,7 +16,7 @@ function libraryFixture() {
         sources: () => eligible ? [donor] : [],
         readSource: () => ({
             ok: true, revision, values: {
-                'appearance.theme': 'light', 'appearance.highContrast': true,
+                'appearance.theme': 'light', 'appearance.highContrast': true, 'appearance.appStyle': 'quick-browse',
                 'appearance.accent': 'url(attacker.invalid)', 'locale.language': 'ar', password: 'synthetic',
             },
         }),
