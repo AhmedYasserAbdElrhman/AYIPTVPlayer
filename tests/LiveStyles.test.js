@@ -88,3 +88,18 @@ test('Quick Browse derives its idle title only from the selected permitted chann
     page._syncStyleControls();
     assert.equal(page._el.infoName.textContent, 'Playing');
 });
+
+test('fresh compact entry waits for a deliberate channel selection before requesting a summary', async t => {
+    const page = pageFor('cinematic');
+    page._el.count = {};
+    page._vlist = { ensureRowVisible() {}, getCellElement: () => ({ className: 'ch-card' }) };
+    page._xtreamLive = { getCategories: async () => [], getStreams: async () => [{ stream_id: 1 }] };
+    page._guide = { select: t.mock.fn() };
+    t.mock.method(page, 'isAccountCurrent', () => true);
+    for (const method of ['_buildIndex', '_renderCats', '_filterCats', '_filterCh']) {
+        t.mock.method(page, method, () => {});
+    }
+    assert.ok(await page._loadData(() => assert.fail('catalogue unavailable')));
+    assert.equal(page._region, 11);
+    assert.equal(page._guide.select.mock.calls.at(-1).arguments[0], null);
+});

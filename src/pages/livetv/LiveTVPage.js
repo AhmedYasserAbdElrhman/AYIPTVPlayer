@@ -753,7 +753,7 @@ class LiveTVPage {
                 this._filterCh();
                 const index = this._visCatEls.findIndex(el => el.dataset.cid === this._activeCat);
                 if (!this._inputActive) {
-                    if (this._el.category) this._focusTo(4, 0);
+                    if (this._el.category) this._focusTo(11, 0);
                     else this._focusTo(2, index);
                 }
             }
