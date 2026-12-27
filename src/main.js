@@ -44,7 +44,7 @@ import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
-import { appearanceCapabilities, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
+import { appearanceCapabilities, appStyleCapability, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance, familyStorageKey } from './integrations/settings/DataActions.js';
 import { createDiagnosticsActions } from './services/DiagnosticsActions.js';
 import { networkCapabilities } from './services/NetworkPreferences.js';
@@ -489,7 +489,7 @@ export class App {
             if (kind === 'progress') PlaybackProgressService.invalidate();
         });
         const viewing = () => this._playlist()?.viewingActions ?? xtreamViewing;
-        this._homeReturn = homeReturn;
+        if (homeReturn != null) this._homeReturn = homeReturn;
         this._destroyCurrent();
         const page = this._currentPage = new SettingsPage({
             reader: bridge?.reader, writer: bridge?.writer, applyAppearance: () => this._applyAppearance(),
@@ -514,7 +514,7 @@ export class App {
     }
 
     async _showLiveTV(skipPush, restoreState, recoveryReference, sleepCheckpoint, unavailable, selectedChannel) {
-        this._destroyCurrent();
+        this._leaveForContent();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'live', XtreamAuth.captureSessionGuard()) : undefined;
         const playlist = this._playlist();
@@ -548,7 +548,7 @@ export class App {
 
     async _showMovies(skipPush, restoreState, unavailable) {
         if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
-        this._destroyCurrent();
+        this._leaveForContent();
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
@@ -559,7 +559,7 @@ export class App {
 
     async _showSeries(skipPush, restoreState, unavailable) {
         if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
-        this._destroyCurrent();
+        this._leaveForContent();
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
@@ -710,7 +710,7 @@ export class App {
                 notificationSeriesId: itemInfo.notificationSeriesId, detailsFocus: details.detailsFocus,
             };
         }
-        this._destroyCurrent();
+        this._leaveForContent();
         this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork'], familyDetails);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
         await this._currentPage.mount(this._container, details);
@@ -754,7 +754,7 @@ export class App {
             familyPlayback = { access: family.access, target: admitted.target };
         }
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
-        this._destroyCurrent();
+        this._leaveForContent();
         const bridge = accountScope()?.bridge;
         this._currentPage = new PlayerPage({
             reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
@@ -1087,6 +1087,14 @@ export class App {
         }
     }
 
+    _leaveForContent() {
+        const page = this._currentPage;
+        if (page?._appStyle && page.constructor.PAGE_ID === PAGES.HOME) {
+            this._homeReturn = page.getSettingsReturn({ focus: true });
+        }
+        this._destroyCurrent();
+    }
+
     _destroyCurrent() {
         this._familyPrompt?.cancel({ history: false });
         this._notificationDetailsRequest?.abort();
@@ -1124,7 +1132,7 @@ export function createApp(mediaTracks, { verifyCatchup } = {}) {
             changed: change => app._onPlaylistChanged(change),
         },
         settingsOptions: { capabilities: {
-            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
+            ...appearanceCapabilities, ...appStyleCapability, ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
             'guide.mode': true, 'guide.zone': true, 'guide.offsetMinutes': true, 'guide.freshness': true,
             'guide.catchup': typeof verifyCatchup === 'function',

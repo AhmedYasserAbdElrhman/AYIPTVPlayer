@@ -50,3 +50,19 @@ test('canceling the final subscriber aborts the fetch and blocks late image deli
     await new Promise(resolve => setImmediate(resolve));
     assert.match(second.src, /^blob:/);
 });
+
+test('a revoked image subscription cannot initiate or paint a queued transfer', async t => {
+    const previous = globalThis.fetch;
+    const pending = [];
+    globalThis.fetch = t.mock.fn(() => new Promise(resolve => pending.push(resolve)));
+    t.after(() => { ImageCache.clear(); globalThis.fetch = previous; });
+    const cards = Array.from({ length: 5 }, () => ({ isConnected: true, classList: { add() {} } }));
+    let allowed = true;
+    cards.forEach((img, i) => ImageCache.load('https://example.invalid/' + i, img, () => allowed));
+    assert.equal(pending.length, 4);
+    allowed = false;
+    for (const resolve of pending.slice()) resolve({ ok: true, blob: async () => new Blob(['test']) });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pending.length, 4);
+    assert.ok(cards.every(card => !card.src));
+});

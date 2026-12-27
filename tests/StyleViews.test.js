@@ -48,3 +48,19 @@ test('feature text is immediate, superseded art never loads, invalid URLs and ma
     assert.equal(fire, undefined);
     assert.equal(load.mock.callCount(), 1);
 });
+
+test('a delayed feature rechecks the active projection before requesting any art', async t => {
+    const { element } = fixture(t);
+    const { featuredContent } = await views();
+    let fire;
+    t.mock.method(globalThis, 'setTimeout', callback => { fire = callback; return 1; });
+    const load = t.mock.method(ImageCache, 'load', () => {});
+    const feature = featuredContent();
+    element().append(feature.root);
+    let allowed = true;
+    feature.show({ title: 'Ready', cover: 'https://example.invalid/cover', current: () => allowed });
+    allowed = false;
+    fire();
+    assert.equal(load.mock.callCount(), 0);
+    feature.destroy();
+});

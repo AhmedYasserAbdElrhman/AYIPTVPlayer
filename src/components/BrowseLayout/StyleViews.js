@@ -74,7 +74,9 @@ export function featuredContent() {
         if (!visible || (item.artwork && item.artwork !== 'normal')) return;
         const background = Array.isArray(item.backdrop) ? item.backdrop[0] : item.backdrop;
         const url = artUrl(background) || artUrl(item.cover);
-        if (url) timer = setTimeout(() => ImageCache.load(url, image), 180);
+        if (url) timer = setTimeout(() => {
+            if (!item.current || item.current()) ImageCache.load(url, image, item.current);
+        }, 180);
     }
     return { root, title, actions, show, destroy: clear };
 }

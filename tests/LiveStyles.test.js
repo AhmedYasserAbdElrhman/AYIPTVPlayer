@@ -103,3 +103,25 @@ test('fresh compact entry waits for a deliberate channel selection before reques
     assert.equal(page._region, 11);
     assert.equal(page._guide.select.mock.calls.at(-1).arguments[0], null);
 });
+
+test('inline arrows hand a locked entry to its actual drawer row before checking the PIN', async t => {
+    const page = pageFor('quick-browse');
+    const row = page._catEls[1];
+    row.children = [{}, {}];
+    let prompted = false;
+    page.isAccountCurrent = () => true;
+    page._categorySidebar.access = {
+        sourceId: 'synthetic', isLocked: () => true, lockReason: () => 'category',
+    };
+    page._categorySidebar.prompt = {
+        open: async ({ invoker }) => { prompted = true; assert.equal(invoker, row.children[1]); return null; },
+    };
+    const old = globalThis.document;
+    globalThis.document = { hidden: false };
+    t.after(() => { globalThis.document = old; });
+    page._stepCategory(1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(prompted, true);
+    assert.equal(page._prev, row);
+    assert.equal(page._activeCat, '__all__');
+});

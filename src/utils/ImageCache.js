@@ -11,10 +11,10 @@ class ImageCache {
         this._activeCount = 0;
     }
 
-    load(url, img) {
+    load(url, img, current) {
         if (!url || !img) return;
         this.cancel(img);
-        const request = { url, img };
+        const request = { url, img, current };
         this._requests.set(img, request);
         const shared = this._inflight.get(url);
         if (shared) this._join(shared, request);
@@ -72,7 +72,10 @@ class ImageCache {
     }
 
     _current(request) {
-        return request.img.isConnected && this._requests.get(request.img) === request;
+        if (!request.img.isConnected || this._requests.get(request.img) !== request) return false;
+        if (!request.current) return true;
+        try { return !!request.current(); }
+        catch { return false; }
     }
 
     _apply(request, objectUrl) {

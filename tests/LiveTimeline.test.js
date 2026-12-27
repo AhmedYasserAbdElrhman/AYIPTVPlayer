@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './helpers/SettingsDom.js';
+import { configureAccountScope } from '../src/services/AccountScope.js';
 import LiveTVPage from '../src/pages/livetv/LiveTVPage.js';
 import { visibleRows, programWindow, LiveTimeline } from '../src/pages/livetv/LiveTimeline.js';
 
@@ -121,4 +122,28 @@ test('a partially visible program remains actionable when focusing its row reset
     assert.equal(page._guide.show.mock.callCount(), 1);
     card.dispatchEvent({ type: 'click', target: { closest: () => true } });
     assert.equal(page._guide.show.mock.callCount(), 1);
+});
+
+test('scoped Channel mode can verify a viewport before the owner configures a Family PIN', t => {
+    const { element } = fixture(t);
+    const access = { sourceId: 'synthetic', status: () => ({ enabled: false }), hasLocks: () => false };
+    configureAccountScope({ family: access, capture: () => ({}), isCurrent: () => true, dispose() {} });
+    t.after(() => configureAccountScope(null));
+    const page = new LiveTVPage();
+    page._appStyle = 'quick-browse';
+    page._reader = { getSnapshot: () => ({ effective: { 'guide.mode': 'channel' } }) };
+    page._guideContext = { providerZone: () => 'UTC' };
+    page._container = element();
+    page._el = { guideOpen: element(), guideRefresh: element(), chList: element() };
+    page._el.chList.parentElement = element();
+    page._mountGuide();
+    assert.ok(page._timeline);
+    assert.equal(page._canShowTimeline(), false);
+    page._verifiedLive = true;
+    assert.equal(page._canShowTimeline(), true);
+    assert.equal(page._family, undefined);
+    access.hasLocks = () => true;
+    assert.equal(page._canShowTimeline(), false);
+    page._timeline.destroy();
+    page._guide.destroy();
 });

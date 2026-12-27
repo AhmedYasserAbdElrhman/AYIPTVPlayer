@@ -14,7 +14,7 @@ import auth from '../src/api/XtreamAuth.js';
 import navigation from '../src/utils/WebOSBackHandler.js';
 
 register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
-const { App } = await import('../src/main.js');
+const { App, createApp } = await import('../src/main.js');
 const id = 'appearance.appStyle';
 
 async function setup(t) {
@@ -95,4 +95,34 @@ test('damaged scoped records fall back to Sidebar while disabled and legacy buil
     configureAccountScope(null);
     await app._showHome({}, true);
     assert.equal(app._currentPage._appStyle, undefined);
+});
+
+test('scoped composition registers the full picker in both supported builds and keeps legacy opt-out', t => {
+    fixture(t);
+    const values = new Map();
+    const original = globalThis.localStorage;
+    globalThis.localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+    t.after(() => { globalThis.localStorage = original; });
+    assert.equal(createApp(null, { enabled: false })._scope, null);
+    for (const playlists of [false, true]) {
+        const app = createApp(null, { enabled: true, playlists });
+        assert.equal(app._scope.settingsOptions.capabilities[id], true);
+    }
+});
+
+test('a styled Home departure captures one account-local focus anchor without modifying History', async t => {
+    const { app, f } = await setup(t);
+    app._bindGlobalEvents();
+    navigation.pushPageState(PAGES.HOME);
+    await app._showHome({}, true);
+    const anchor = { row: 0, page: 'movies', col: 2 };
+    const capture = t.mock.method(app._currentPage, 'getSettingsReturn', ({ focus }) => {
+        assert.equal(focus, true);
+        return { anchor };
+    });
+    f.app.dispatchEvent(new CustomEvent(EVENTS.HOME_NAVIGATE, { detail: { target: PAGES.MOVIES } }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(capture.mock.callCount(), 1);
+    assert.deepEqual(app._homeReturn, { anchor });
+    assert.equal(JSON.stringify(f.stack).includes('anchor'), false);
 });

@@ -284,14 +284,14 @@ class LiveTVPage {
             this._playlistOpening.attempt = null;
             this._familyLoad = null;
         }
-        if (this._family) {
+        if (this._family || this._timeline) {
             this._familyVisibility = {};
             if (this._el.infoName) this._el.infoName.textContent = t('noSelectedChannel');
         }
         clearTimeout(this._familyGuideExpiry);
         if (this._family) this._guide?.recheck();
         this._guide?.hide();
-        if (this._family && this._el.catList) {
+        if ((this._family || this._timeline) && this._el.catList) {
             this._familyLoad = null;
             this._familyReturnState = { ...this.getState(), playingId: null };
             this._vlist?.destroy();
@@ -333,7 +333,7 @@ class LiveTVPage {
         const browsing = !this._playlistOpening && this._familyReturnState;
         if (browsing) this._restoreState = browsing;
         this._familyReturnState = null;
-        const playing = this._guidePlaying || this._returnTune?.stream;
+        const playing = this._family && (this._guidePlaying || this._returnTune?.stream);
         try {
             const [, verified] = await Promise.all([
                 browsing ? this._loadData() : null,
@@ -519,7 +519,10 @@ class LiveTVPage {
                 if (!this._el.guideOpen.hidden) this._el.guideOpen.focus();
             },
         });
-        if (this._appStyle === 'quick-browse' && values['guide.mode'] === 'channel' && !this._playlist && this._family) {
+        // A scoped source can verify catalogue membership even when PIN controls are disabled.
+        if (this._appStyle === 'quick-browse' && values['guide.mode'] === 'channel' && !this._playlist) {
+            this._timelineAccess = this._family ?? accountScope()?.family;
+            if (!this._timelineAccess) return;
             const zone = values['guide.zone'] === 'provider' ? this._guideContext.providerZone() : undefined;
             const clock = formatters(undefined, zone);
             this._timeline = new LiveTimeline(this._el.chList, this._guide, this._metrics.liveRow,
@@ -528,9 +531,10 @@ class LiveTVPage {
     }
 
     _canShowTimeline() {
+        const access = this._family ?? this._timelineAccess;
         return this._appStyle === 'quick-browse' && this._verifiedLive === true && !this._playlist &&
             !this._familyVisibility && !this._isFS && !this._tuneRequest && !this._destroyed &&
-            !globalThis.document?.hidden && this.isAccountCurrent() && !!this._family && !this._family.hasLocks('live');
+            !globalThis.document?.hidden && this.isAccountCurrent() && !!access && !access.hasLocks('live');
     }
 
     _syncTimeline(scrolled = false) {
@@ -560,7 +564,8 @@ class LiveTVPage {
 
     _guideChannelAllowed(channel) {
         const session = this._liveSession?.();
-        const permitted = !this._family || this._family.allows(this._familyTarget(channel));
+        const access = this._family ?? this._timelineAccess;
+        const permitted = !access || access.allows(familyTarget(access, 'live', channel));
         return !this._familyVisibility && permitted && this.isAccountCurrent() && !!session && !session.userInfo?.isExpired?.() && !lockedCategory(channel) &&
             /^\d{1,24}$/.test(String(channel.stream_id)) && Number(channel.stream_id) > 0 &&
             !this._lockedGuideGroups?.has(String(channel.category_id));
@@ -740,7 +745,7 @@ class LiveTVPage {
     /* ═══════════════ DATA ═══════════════ */
 
     async _loadData(unavailable) {
-        const access = this._family;
+        const access = this._family ?? this._timelineAccess;
         // Verify once for this visit, including before the first lock is added.
         const fresh = !this._playlist && Boolean(access);
         const request = this._familyLoad = {};
@@ -1030,7 +1035,10 @@ class LiveTVPage {
         if (!rows.length) return this._focusTo(1, 0);
         const index = rows.findIndex(row => row.dataset.cid === this._activeCat);
         const next = index < 0 ? (delta > 0 ? 0 : rows.length - 1) : (index + delta + rows.length) % rows.length;
-        this._pickCat(rows[next].dataset.cid);
+        const id = rows[next].dataset.cid;
+        // The PIN prompt must be anchored to the current, still-present category row.
+        if (this._categorySidebar.locked(id)) this._focusTo(2, next);
+        return this._pickCat(id);
     }
 
     _syncStyleControls() {
