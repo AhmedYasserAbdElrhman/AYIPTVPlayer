@@ -88,7 +88,13 @@ export class LiveTimeline {
     selectedPrograms() {
         const channel = this.items?.[this.focused];
         if (!channel || !this.rows.includes(channel)) return [];
-        return this.guide.getVisiblePrograms(channel.stream_id)?.programs.filter(p => p.end > currentWindow()) || [];
+        const programs = this.guide.getVisiblePrograms(channel.stream_id)?.programs || [];
+        let edge = currentWindow();
+        return programs.filter(program => {
+            if (program.end <= edge) return false;
+            edge = program.end;
+            return true;
+        });
     }
 
     move(direction) {
@@ -99,7 +105,8 @@ export class LiveTimeline {
         if (next < 0) this.resetCursor();
         else {
             const program = slots[next];
-            this.cursor = Math.max(currentWindow(), program.start);
+            // Align with the first visible instant after clipping a preceding overlap.
+            this.cursor = Math.max(currentWindow(), program.start, slots[next - 1]?.end ?? 0);
             if (this.cursor < this.start || this.cursor >= this.start + WINDOW) {
                 this.start = Math.floor(this.cursor / STEP) * STEP;
             }

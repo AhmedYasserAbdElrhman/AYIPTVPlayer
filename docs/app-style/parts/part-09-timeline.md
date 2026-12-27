@@ -11,3 +11,7 @@ Logical forward from a channel enters a program. Further steps move by program a
 ## Evidence
 
 AUTOMATED. Missing module failed first, then visible intersection, time clipping, permission and cursor cases passed. First full run 731/731. BROWSER. Synthetic Chromium with 1,800 channels and partial listings found wheel focus detached after 7,000 px. Reproduced as failing fifth test and fixed viewport reconciliation. Focused Live and Guide tests passed 68/68. Repeat English 100% and Arabic 130% showed in-frame focus before and after scrolling, one idle video, 10–13 English and 8–11 Arabic mounted rows, 0 program cells after background. Guide Off and Now and next had no timeline. No hardware or real provider evidence. Parent model, no escalation, usage unknown. Next check exact scoped archive and request independent review before combining.
+
+### Independent review corrections
+
+live_review, gpt-6.2-sol high, no escalation, usage unknown. CHANGES_REQUESTED at 1b1f56a. Overlapping intervals could trap right-arrow movement and a partially clipped pointer row could lose short data on focus. Two red tests now pass. Skip fully covered intervals and align the cursor with the uncovered start. Validate program presence and current row before moving focus, then use the explicitly requested full guide with its own admission. Live and Guide checks passed 70/70. Next run exact archive and independent review.

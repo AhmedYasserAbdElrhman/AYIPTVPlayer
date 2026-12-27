@@ -995,8 +995,10 @@ class LiveTVPage {
         this._timeline?.attach(el, index);
         el.addEventListener('click', event => {
             if (this._timeline && event.target.closest('.live-program')) {
+                if (this._viewStreams[index] !== stream || !this._guide.getVisiblePrograms(sid)) return;
+                // Focusing a clipped last row can scroll and replace the short guide window.
                 this._focusTo(4, index);
-                if (this._guide.getVisiblePrograms(sid)) this._guide.show();
+                this._guide.show();
                 return;
             }
             this._chIdx = index;

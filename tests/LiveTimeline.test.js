@@ -84,3 +84,41 @@ test('scroll transfers an offscreen channel focus without tuning or leaving the 
     assert.deepEqual(focus.mock.calls.map(call => call.arguments), [[4, 12]]);
     assert.equal(tune.mock.callCount(), 0);
 });
+
+test('overlapping programs advance to the uncovered part of the next interval', t => {
+    const { element } = fixture(t);
+    t.mock.method(Date, 'now', () => 500);
+    const programs = [{ title: 'First', start: 0, end: 2 * halfHour },
+        { title: 'Covered', start: 0, end: halfHour },
+        { title: 'Second', start: halfHour, end: 3 * halfHour }];
+    const guide = { setVisibleChannels: () => true, getVisiblePrograms: () => ({ programs }) };
+    const box = element();
+    box.parentElement = element();
+    box.clientHeight = 84;
+    box.scrollTop = 0;
+    const timeline = new LiveTimeline(box, guide, 84, String);
+    const lane = timeline.attach(element(), 0);
+    timeline.update(channels, 0);
+    timeline.move(1);
+    timeline.move(1);
+    assert.equal(lane.children[1].textContent, 'Second');
+    assert.ok(lane.children[1].classList.contains('is-current'));
+    assert.equal(timeline.move(1), false);
+    timeline.destroy();
+});
+
+test('a partially visible program remains actionable when focusing its row resets the viewport', t => {
+    fixture(t);
+    const page = new LiveTVPage();
+    let visible = true;
+    page._guide = { getVisiblePrograms: () => visible ? { programs: [{}] } : null, show: t.mock.fn() };
+    page._timeline = { attach() {} };
+    page._viewStreams = channels;
+    t.mock.method(page, '_focusTo', () => { visible = false; });
+    t.mock.method(page, '_hasFavourite', () => false);
+    const card = page._createChCard(channels[5], 5);
+    card.dispatchEvent({ type: 'click', target: { closest: () => true } });
+    assert.equal(page._guide.show.mock.callCount(), 1);
+    card.dispatchEvent({ type: 'click', target: { closest: () => true } });
+    assert.equal(page._guide.show.mock.callCount(), 1);
+});
