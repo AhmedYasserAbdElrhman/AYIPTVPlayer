@@ -1,0 +1,166 @@
+.media-page[data-catalogue-style] [hidden] {
+    display: none;
+}
+
+.catalogue-tools,
+.catalogue-strip-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.media-page[data-catalogue-style] .catalogue-tools .media-search,
+.media-page[data-catalogue-style] .catalogue-category-search {
+    margin-bottom: 0;
+}
+
+.catalogue-tools .media-search {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.catalogue-control {
+    flex-shrink: 0;
+    min-height: 48px;
+    padding: 6px 16px;
+    border: var(--focus-width, 3px) solid transparent;
+    border-radius: 10px;
+    font: inherit;
+    font-size: calc(20px * var(--text-scale, 1));
+    color: inherit;
+    background: var(--appearance-input, #0e0e16);
+    cursor: pointer;
+}
+
+.catalogue-control.focused {
+    border-color: var(--border-focus);
+}
+
+.catalogue-control[aria-disabled="true"] {
+    color: var(--text-secondary);
+}
+
+.catalogue-badge {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-start: 12px;
+    max-width: calc(100% - 24px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: var(--appearance-label, #e8e8f0);
+    background: var(--appearance-surface, #0b0b12);
+    font-size: calc(16px * var(--text-scale, 1));
+}
+
+.media-page[data-catalogue-style] .mcard {
+    position: relative;
+}
+
+.media-page[data-catalogue-style="sidebar"] .catalogue-tools {
+    margin-bottom: 8px;
+}
+
+.media-page[data-catalogue-style="sidebar"] .catalogue-category-search {
+    margin: 0 12px 8px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .media-layout {
+    gap: 16px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .media-topbar {
+    margin-bottom: 0;
+}
+
+.media-page[data-catalogue-style="cinematic"] .style-feature {
+    flex: 0 1 340px;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.media-page[data-catalogue-style="cinematic"] .style-feature__copy {
+    padding-block: 16px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .style-feature__description {
+    -webkit-line-clamp: 2;
+}
+
+.media-page[data-catalogue-style="cinematic"] .catalogue-tools,
+.media-page[data-catalogue-style="quick-browse"] .catalogue-tools {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-inline: 20px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .media-body,
+.media-page[data-catalogue-style="quick-browse"] .media-body {
+    flex-direction: column;
+    gap: 16px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .livetv-sidebar,
+.media-page[data-catalogue-style="quick-browse"] .livetv-sidebar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 0 0 auto;
+    width: auto;
+    gap: 10px;
+    background: transparent;
+}
+
+.media-page[data-catalogue-style="cinematic"] .livetv-sidebar__header,
+.media-page[data-catalogue-style="quick-browse"] .livetv-sidebar__header {
+    display: none;
+}
+
+.media-page[data-catalogue-style="cinematic"] .catalogue-category-search,
+.media-page[data-catalogue-style="quick-browse"] .catalogue-category-search {
+    flex: 0 0 270px;
+}
+
+.media-page[data-catalogue-style="cinematic"] .livetv-sidebar__list,
+.media-page[data-catalogue-style="quick-browse"] .livetv-sidebar__list {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+    min-width: 0;
+    padding: 5px;
+    overflow: auto hidden;
+}
+
+.media-page[data-catalogue-style="cinematic"] .cat-item,
+.media-page[data-catalogue-style="quick-browse"] .cat-item {
+    flex: 0 0 auto;
+    width: auto;
+    max-width: 400px;
+    margin-bottom: 0;
+}
+
+.media-page[data-catalogue-style="cinematic"] .catalogue-strip {
+    --card-gap: 16px;
+    display: flex;
+    gap: var(--card-gap);
+    height: min(100%, calc(var(--grid-poster-height, 300px) + 120px));
+    padding-bottom: 12px;
+    overflow: hidden;
+}
+
+.media-page[data-catalogue-style="cinematic"] .media-grid {
+    overflow: hidden;
+}
+
+.media-page[data-catalogue-style="quick-browse"] .mcard__info {
+    padding: 6px 10px;
+}
+
+.media-page[data-catalogue-style="quick-browse"] .mcard__name,
+.media-page[data-catalogue-style="quick-browse"] .mcard.focused .mcard__name {
+    display: -webkit-box;
+    font-size: calc(21px * var(--text-scale, 1));
+    max-height: 2.44em;
+}
