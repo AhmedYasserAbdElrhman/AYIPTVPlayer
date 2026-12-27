@@ -100,9 +100,9 @@ function legacySettings(current) {
 function appStyle(bridge) {
     const id = 'appearance.appStyle';
     const reader = bridge?.reader;
-    if (!reader?.listSections?.().some(section =>
-        section.id === 'appearance' && section.items.some(item => item.id === id))) return undefined;
+    if (!bridge?.appStyleEnabled) return undefined;
     const snapshot = reader.getSnapshot();
+    if (!snapshot.ready || snapshot.errors?.appearance) return 'sidebar';
     if (snapshot.pending?.includes(id)) bridge.activatePending(id);
     const { effective, ready } = reader.getSnapshot();
     return ready ? effective[id] : undefined;
@@ -849,7 +849,7 @@ export class App {
             if (target === source || (sibling && (history.state?.layerId || history.state?.fullscreen))) return;
             if (target === PAGES.SETTINGS) {
                 if (source === PAGES.HOME) this._showSettings(homeReturn);
-                else if (sibling && !current.isPreviewActive?.()) {
+                else if (sibling && !this._playlist() && !current.isPreviewActive?.()) {
                     this._savedPageId = source;
                     this._savedPageState = current.getState();
                     this._showSettings(null);

@@ -85,6 +85,8 @@ export function createSettingsBridge({
     }
     return Object.freeze({
         initialize: core.initialize, reader, writer, runAction, appearanceLibrary, account, refreshNotificationDefault,
+        // A damaged scope hides its rows, but a registered layout still needs its safe default.
+        appStyleEnabled: supports({ id: 'appearance.appStyle' }, 'sidebar'),
         activatePending: core.activatePending,
         dispose() {
             appearanceLibrary?.dispose();

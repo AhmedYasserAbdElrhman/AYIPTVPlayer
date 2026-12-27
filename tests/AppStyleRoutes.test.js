@@ -77,3 +77,22 @@ test('Cinematic replaces sibling sections, returns Home in one step and never na
     go(PAGES.HOME);
     assert.equal(f.requests(), 1);
 });
+
+test('damaged scoped records fall back to Sidebar while disabled and legacy builds keep existing layouts', async t => {
+    const { app } = await setup(t);
+    for (const capabilities of [appStyleCapability, {}]) {
+        for (const raw of ['{', '{"version":2}']) {
+            const bridge = createSettingsBridge({
+                session: { ownerId: 'A', styleId: 'a', generation: 1 }, isCurrent: () => true,
+                storage: { getItem: () => raw, setItem: () => assert.fail('unexpected write') }, capabilities,
+            });
+            await bridge.initialize();
+            configureAccountScope({ bridge, capture: () => ({}), isCurrent: () => true, dispose: bridge.dispose });
+            await app._showHome({}, true);
+            assert.equal(app._currentPage._appStyle, capabilities[id] ? 'sidebar' : undefined);
+        }
+    }
+    configureAccountScope(null);
+    await app._showHome({}, true);
+    assert.equal(app._currentPage._appStyle, undefined);
+});
