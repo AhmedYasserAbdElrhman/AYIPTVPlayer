@@ -12,7 +12,9 @@ import { accountScope, captureAccountGuard } from '../../services/AccountScope.j
 import TemplateEngine from '../../utils/templateEngine.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
-import { EVENTS } from '../../config/AppConstants.js';
+import { createHomeView, homeMove } from './HomeStyles.js';
+import { resumePosition } from '../../services/PlaybackPolicy.js';
+import { EVENTS, PAGES } from '../../config/AppConstants.js';
 import RecentCard from '../../components/RecentCard/RecentCard.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
@@ -66,6 +68,7 @@ class HomePage {
         this._family = family?.access;
         this._familyCategories = new Map();
         this._artwork = new Map();
+        this._resume = new Map();
         this._signOut = signOut;
         this._onLegacyFollowsRestored = onLegacyFollowsRestored;
         this._scopedBrowse = Boolean(browse);
@@ -124,6 +127,17 @@ class HomePage {
         }
         this._els.btnLogout.querySelector('.action-btn__text').textContent =
             accountText('signOut', document.documentElement.lang || 'en');
+        if (this._appStyle) {
+            this._view = createHomeView(this._appStyle, container, this._els, {
+                playlist: this._playlist,
+                navigate: target => this._section(target),
+                open: () => this._activateFeature(false),
+                toggle: () => this._activateFeature(true),
+                rotate: delta => this._refreshFeature(delta),
+                episodes: () => this._selectEpisodes(),
+                step: (row, delta) => this._stepRow(row ?? (this._showEpisodes ? 3 : 2), delta),
+            });
+        }
         this._buildFocusGrid();
         this._bindEvents();
         this._startClock();
@@ -133,16 +147,24 @@ class HomePage {
         this._renderNewEpisodes({ sharePending: true });
         this._loadCounts();
 
-        this._setFocus(0, 0);
+        this._setFocus(this._view?.feature ? 5 : 0, 0);
     }
 
     onBackground() {
+        if (this._view) {
+            this._background = true;
+            this._loadGeneration = null;
+            this._view.present?.(null, false);
+            this._previewWarmup?.stop();
+            this._familyCategories.clear();
+            this._artwork.clear();
+        }
         if (this._progressPicker?.opening) {
             this._progressPicker.destroy();
             this._progressPicker = null;
         } else this._progressPicker?.close();
         this._familyMembershipRequest = null;
-        if (this._family) {
+        if (this._family || this._view) {
             this._familyCategories.clear();
             this._loadRecentItems();
         }
@@ -152,6 +174,12 @@ class HomePage {
     }
 
     onForeground() {
+        if (this._view) {
+            this._background = false;
+            if (this._previewCache) this._previewWarmup = createHomeArtworkWarmup();
+            if (!this._family || this._playlist) this._loadRecentItems();
+            this._loadCounts();
+        }
         this._checkFamilyCategories();
         this._renderNewEpisodes();
         this.offerProgressRecovery();
@@ -159,6 +187,9 @@ class HomePage {
 
     destroy() {
         this._isDestroyed = true;
+        this._view?.feature?.destroy();
+        this._view = null;
+        this._familyCategories.clear();
         this._previewWarmup?.stop();
         this._artwork.clear();
         this._progressPicker?.destroy();
@@ -222,6 +253,51 @@ class HomePage {
             [], // Row 3: new episodes (hidden when empty)
             [this._els.btnSettings, this._els.btnLogout],
         ];
+        if (this._view?.rail) this._rows[0].unshift(this._view.home);
+        if (this._view?.header) this._rows[0] = this._view.header.buttons.slice(0, -1);
+        if (this._view?.feature) this._rows[5] = [];
+        this._syncTabs();
+    }
+
+    _activeTab() {
+        if (this._showEpisodes) return this._view.tabEpisodes;
+        return this._showFavourites ? this._els.tabFavourites : this._els.tabRecent;
+    }
+
+    _syncTabs() {
+        if (!this._view) return;
+        const episodes = !!this._newEpisodeCards.length;
+        if (!episodes) this._showEpisodes = false;
+        const { tabEpisodes, showTab, controls, episodeControls } = this._view;
+        if (tabEpisodes) {
+            showTab(this._activeTab(), episodes);
+            this._rows[1] = [this._els.tabRecent, this._els.tabFavourites, tabEpisodes].filter(tab => !tab.hidden);
+        }
+        controls.hidden = this._rows[this._showEpisodes ? 3 : 2].length < 2;
+        if (episodeControls) episodeControls.hidden = this._rows[3].length < 2;
+    }
+
+    _selectEpisodes() {
+        if (!this._rows[3]?.length) return;
+        this._showEpisodes = true;
+        this._syncTabs();
+        this._setFocus(1, this._rows[1].indexOf(this._view.tabEpisodes));
+    }
+
+    _stepRow(row, delta) {
+        const cards = this._rows[row];
+        if (!cards?.length) return;
+        const col = this._focusRow === row ? this._focusCol : 0;
+        this._setFocus(row, Math.max(0, Math.min(cards.length - 1, col + delta)));
+    }
+
+    _section(target) {
+        if (this._isDestroyed || this._background || !this._accountCurrent()) return;
+        if (target === PAGES.HOME) return this._setFocus(5, 0);
+        if (target === PAGES.SETTINGS) return this._openSettings();
+        const col = this._rows[0].findIndex(button => button.dataset.page === target);
+        if (col >= 0) this._setFocus(0, col);
+        this._navigate(target);
     }
 
     _rebuildContentRow() {
@@ -230,6 +306,7 @@ class HomePage {
         } else {
             this._rows[2] = this._recentCards || [];
         }
+        this._syncTabs();
         if (this._focusRow !== 2) return;
         const cards = this._rows[2];
         if (!cards.length) {
@@ -246,13 +323,14 @@ class HomePage {
     _bindEvents() {
         document.addEventListener('keydown', this._keyHandler);
         this._favChangedHandler = (e) => {
-            if (this._playlist) return;
+            if (this._playlist || this._background || !this._accountCurrent()) return;
             this._favouriteItems = e.detail.list;
             this._prunePreviews();
             this._recentCards.forEach(card => {
                 card.classList.toggle('recent-card--fav', !card.dataset.familyProtected && FavouritesService.has(card.dataset.itemId));
             });
             this._renderFavourites();
+            this._refreshFeature();
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
 
@@ -273,7 +351,16 @@ class HomePage {
         this._els.cardSeries.addEventListener('click', () => this._navigate('series'));
         this._els.tabRecent.addEventListener('click', () => this._selectTab(false));
         this._els.tabFavourites.addEventListener('click', () => this._selectTab(true));
-        this._els.btnSettings.addEventListener('click', () => this._openSettings());
+        if (!this._view?.header) this._els.btnSettings.addEventListener('click', () => this._openSettings());
+        if (this._view) {
+            for (const list of [this._els.recentList, this._els.favouritesList, this._els.newEpisodesList]) {
+                list.addEventListener('wheel', event => {
+                    if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+                    event.preventDefault();
+                    this._stepRow(list === this._els.newEpisodesList ? 3 : 2, Math.sign(event.deltaY));
+                }, { passive: false });
+            }
+        }
         this._els.btnLogout.addEventListener('click', () => this._handleLogout());
     }
 
@@ -289,6 +376,19 @@ class HomePage {
                 this._focusLogout();
             }
             return;
+        }
+        if (this._view) {
+            if (this._background || !this._accountCurrent()) return;
+            this._pendingEpisode = null;
+            if ([RemoteActions.DOWN, RemoteActions.UP, RemoteActions.LEFT, RemoteActions.RIGHT].includes(action)) {
+                e.preventDefault();
+                e.stopPropagation();
+                const pos = this._contentPositions[Number(this._showFavourites)];
+                const next = homeMove(this._view, this._rows, this._focusRow, this._focusCol, action,
+                    this._activeTab(), this._showEpisodes ? 0 : pos?.col ?? 0);
+                if (next) this._setFocus(...next);
+                return;
+            }
         }
         let nr, nc;
 
@@ -348,6 +448,7 @@ class HomePage {
         if (action === RemoteActions.RED) {
             e.preventDefault();
             e.stopPropagation();
+            if (this._focusRow === 5) return this._activateFeature(true);
             const focusedEl = this._rows[this._focusRow]?.[this._focusCol];
             if (focusedEl?.dataset.itemId && !focusedEl.dataset.familyProtected) {
                 const allItems = this._showFavourites ? this._favouriteItems : this._recentItems;
@@ -377,6 +478,7 @@ class HomePage {
         }
 
         target.classList.add('focused');
+        if (this._view) target.focus({ preventScroll: true });
         this._prevFocused = target;
 
         const prevRow = this._focusRow;
@@ -427,6 +529,7 @@ class HomePage {
     _handleEnter() {
         const focused = this._rows[this._focusRow]?.[this._focusCol];
         if (!focused) return;
+        if (this._view) return focused.click();
 
         if (focused === this._els.cardLive) return this._navigate('livetv');
         if (focused === this._els.cardMovies) return this._navigate('movies');
@@ -466,7 +569,8 @@ class HomePage {
 
     _switchTab(showFavourites) {
         if (!showFavourites && this._recentHidden()) return;
-        if (this._showFavourites === showFavourites) return;
+        if (this._showFavourites === showFavourites && !this._showEpisodes) return;
+        this._showEpisodes = false;
         this._showFavourites = showFavourites;
 
         // Update tab active state
@@ -486,7 +590,7 @@ class HomePage {
         this._navigate('settings', this.getSettingsReturn());
     }
 
-    getSettingsReturn() {
+    getSettingsReturn({ focus = false } = {}) {
         const cards = this._rows[2];
         const list = cards?.[0]?.parentElement;
         let position = this._contentPositions[Number(this._showFavourites)];
@@ -511,10 +615,34 @@ class HomePage {
                 };
             }
         }
-        return { showFavourites: this._showFavourites, position };
+        const state = { showFavourites: this._showFavourites, position };
+        if (focus && this._view) {
+            const target = this._prevFocused?.dataset;
+            state.anchor = { row: this._focusRow, col: this._focusCol, page: target?.page,
+                id: target?.itemId || target?.newSeriesId, feature: this._featured?.id };
+        }
+        return state;
     }
 
-    restoreSettingsReturn({ showFavourites, position }) {
+    _restoreHomeFocus(anchor) {
+        const { row, col, id, page } = anchor;
+        if (row === 3 && !this._rows[3].length) {
+            this._pendingEpisode = anchor;
+            return this._setFocus(1, this._rows[1].indexOf(this._activeTab()));
+        }
+        if (row === 3 && this._view.tabEpisodes) this._selectEpisodes();
+        if (row === 5 && anchor.feature && this._view.feature) {
+            this._preferredFeature = anchor.feature;
+            this._refreshFeature();
+        }
+        const choices = this._rows[row];
+        if (!choices?.length) return this._setFocus(0, 0);
+        const match = choices.findIndex(el => (id && id === (el.dataset.itemId || el.dataset.newSeriesId)) ||
+            (page && page === el.dataset.page));
+        this._setFocus(row, match >= 0 ? match : Math.min(col, choices.length - 1));
+    }
+
+    restoreSettingsReturn({ showFavourites, position, anchor }) {
         if (typeof showFavourites === 'boolean') this._switchTab(showFavourites);
         const cards = this._rows[2];
         if (showFavourites === this._showFavourites && position && cards.length) {
@@ -530,6 +658,7 @@ class HomePage {
                 list.scrollLeft += card.getBoundingClientRect()[side] - list.getBoundingClientRect()[side] - target;
             } else if (list) this._scrollCard(card, col);
         }
+        if (anchor && this._view) return this._restoreHomeFocus(anchor);
         this._setFocus(4, 0);
         this._els.btnSettings.focus({ preventScroll: true });
     }
@@ -583,6 +712,7 @@ class HomePage {
     // ─── Counts ────────────────────────────────────────────────
 
     _loadCounts() {
+        if (this._view) this._loadGeneration = {};
         if (this._playlist) {
             return this._loadCount('liveCount', this._playlist, () => this._playlist.getStreams(), 'channel', 'live',
                 this._playlist.getCategories());
@@ -596,28 +726,124 @@ class HomePage {
 
     async _loadCount(key, service, load, label, type, categories) {
         const target = this._els[key];
+        const generation = this._loadGeneration;
+        const current = () => this._accountCurrent() && target === this._els[key] && generation === this._loadGeneration;
         try {
             let length = this._scopedBrowse ? null : service.getCachedCount();
             if (length === null) {
                 target.textContent = t('loading');
                 if (this._scopedBrowse) {
                     const [items, groups] = await Promise.all([load(), categories]);
-                    if (!this._accountCurrent() || target !== this._els[key]) return;
+                    if (!current()) return;
                     const visible = eligibleItems(items, type, this._browse, groups ?? []);
+                    const kind = type === 'movies' ? 'movie' : type;
                     length = visible.length;
-                    if (groups) this._attachCatalogueArt(type === 'movies' ? 'movie' : type, visible, groups);
+                    if (this._view && !this._playlist && !this._family?.hasLocks(kind)) {
+                        this._verifySaved(kind, items, groups);
+                    }
+                    if (groups) this._attachCatalogueArt(kind, visible, groups);
                 } else {
                     ({ length } = await load());
                 }
             }
-            if (!this._accountCurrent() || target !== this._els[key]) return;
+            if (!current()) return;
             target.textContent = countLabel(label, length);
         } catch {
-            if (this._accountCurrent() && target === this._els[key]) target.textContent = t('unavailable');
+            if (current()) target.textContent = t('unavailable');
         }
     }
 
     // ─── Recent / Favourites ───────────────────────────────────
+
+    // Index only the saved IDs. Check duplicates before filtering, including denied rows.
+    _verifySaved(type, items, groups) {
+        const wanted = new Set([...this._recentItems, ...this._favouriteItems]
+            .filter(item => item.type === type).map(item => item.id.split(':')[1]));
+        if (!wanted.size) return;
+        const open = providerOpenCategories(groups);
+        const entries = new Map();
+        for (const item of items) {
+            const id = String(type === 'series' ? item.series_id : item.stream_id);
+            if (!wanted.has(id)) continue;
+            entries.set(id, !entries.has(id) && providerItemAllowed(item, open) ?
+                { item, target: familyTarget(this._family ?? {}, type, item) } : null);
+        }
+        this._acceptMembership(type, entries);
+    }
+
+    _acceptMembership(type, entries) {
+        this._familyCategories.set(type, entries);
+        for (const [items, cards, list] of [
+            [this._recentItems, this._recentCards, this._els.recentList],
+            [this._favouriteItems, this._favouriteCards, this._els.favouritesList],
+        ]) {
+            items.forEach((item, index) => {
+                if (item.type !== type || !this._savedMedia(item)) return;
+                const previous = cards[index];
+                const card = this._createRecentCard(item, { resizeThumbnail: items === this._recentItems });
+                RecentCard.release(previous);
+                list.replaceChild(card, previous);
+                cards[index] = card;
+                if (previous === this._prevFocused) this._setFocus(2, index);
+            });
+        }
+        this._decodePreviews();
+        this._refreshFeature();
+    }
+
+    _savedMedia(item) {
+        if (!item || this._background || this._isDestroyed) return null;
+        if (this._playlist) {
+            const channel = this._playlist.item(item.contentId);
+            const access = this._playlistAccess;
+            return channel && !(access && access.isLocked(familyTarget(access, 'live', channel))) ? channel : null;
+        }
+        const entry = this._familyCategories.get(item.type)?.get(item.id.split(':')[1]);
+        if (!entry || this._family?.isLocked(entry.target)) return null;
+        const section = item.type === 'movie' ? 'movies' : item.type;
+        return hiddenCategoryIds(this._browse, section).has(entry.target.categoryId) ? null : entry.item;
+    }
+
+    _refreshFeature(delta = 0) {
+        if (!this._view?.feature || this._background || !this._accountCurrent()) return;
+        const recent = this._recentHidden() ? [] : this._recentItems;
+        const candidates = recent.filter(item => this._resume.has(item.id))
+            .concat(recent.filter(item => !this._resume.has(item.id)));
+        const seen = new Set(recent.map(item => item.id));
+        candidates.push(...this._favouriteItems.filter(item => !seen.has(item.id)));
+        const available = candidates.filter(item => this._savedMedia(item));
+        const selected = available.findIndex(item => item.id === (this._preferredFeature || this._featured?.id));
+        const index = delta && available.length ? (Math.max(0, selected) + delta + available.length) % available.length :
+            this._preferredFeature && selected >= 0 ? selected : 0;
+        const item = this._featured = available[index];
+        if (delta) this._preferredFeature = item?.id;
+        let feature = { title: t('home'), eyebrow: 'AY IPTV' };
+        if (item) {
+            const media = this._savedMedia(item);
+            const kind = t(item.type === 'series' ? 'seriesTitle' : item.type);
+            const seconds = this._resume.get(item.id);
+            feature = {
+                id: item.id, title: item.name || kind,
+                current: () => this._accountCurrent() && this._featured === item && !!this._savedMedia(item),
+                eyebrow: t(seen.has(item.id) ? 'lastWatched' : 'favourites'),
+                meta: [kind, this._displayMeta(item)].filter(Boolean).join(' · '),
+                seconds, progress: item.progress, favourite: this._hasFavourite(item.id),
+                backdrop: media.backdrop_path, cover: catalogueArtwork(media), artwork: this._browse['browse.artwork'],
+            };
+        }
+        this._rows[5] = this._view.present(feature, available.length > 1);
+        if (this._focusRow === 5 && !this._rows[5].includes(this._prevFocused)) this._setFocus(5, 0);
+    }
+
+    _activateFeature(toggle) {
+        if (this._isDestroyed || this._background || !this._accountCurrent()) return;
+        const item = this._featured;
+        if (!item) return toggle ? undefined : this._navigate(PAGES.LIVETV);
+        if (!this._savedMedia(item)) return this._refreshFeature();
+        this._setFocus(5, toggle ? 1 : 0);
+        if (toggle) this._toggleFavourite(item);
+        else this._openRecentItem(item.id, true);
+    }
 
     _allowsPreview(id, category) {
         const [type] = id.split(':');
@@ -643,7 +869,9 @@ class HomePage {
         if (this._playlist || !allowsArtwork(artwork, type) || this._family?.hasLocks(type)) return;
         const wanted = new Set();
         for (const item of [...this._recentItems, ...this._favouriteItems]) {
-            if (item.type === type && !item.thumbnail) wanted.add(item.id.slice(type.length + 1));
+            if (item.type === type && !item.thumbnail && (!this._view || this._savedMedia(item))) {
+                wanted.add(item.id.slice(type.length + 1));
+            }
         }
         if (!wanted.size) return;
         let open;
@@ -697,8 +925,11 @@ class HomePage {
             if (!access.hasLocks(type)) continue;
             familyCatalogue(access, type, current, { fresh: true }).then(catalogue => {
                 if (!catalogue || !current()) return;
-                this._familyCategories.set(type, catalogue.entries);
-                this._loadRecentItems();
+                if (this._view) this._acceptMembership(type, catalogue.entries);
+                else {
+                    this._familyCategories.set(type, catalogue.entries);
+                    this._loadRecentItems();
+                }
             }).catch(() => { /* Keep unverified membership masked. */ });
         }
     }
@@ -711,10 +942,16 @@ class HomePage {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.tabRecent) return;
         const hidden = this._recentHidden();
         if (hidden) this._els.tabRecent.hidden = true;
-        if (hidden || this._browse['home.tab'] === 'favorites') this._switchTab(true);
+        if (hidden || (!this._loaded && this._browse['home.tab'] === 'favorites')) this._switchTab(true);
+        if (this._view) this._loaded = true;
+        this._resume.clear();
         const entries = hidden || this._playlist ? [] : WatchHistoryService.getRecent(this._recentCount);
         this._recentItems = this._playlist && !hidden ? this._playlist.history().slice(0, this._recentCount) : entries.map(entry => {
             const progress = PlaybackProgressService.get(entry.getProgressKey());
+            if (this._view?.feature && entry.contentType !== 'live' && this._browse['player.resume'] !== 'never') {
+                const seconds = resumePosition(progress);
+                if (seconds != null) this._resume.set(entry.id, seconds);
+            }
             return entry.toRecentCard(progress);
         });
 
@@ -725,6 +962,11 @@ class HomePage {
         this._renderFavourites();
         this._renderRecentItems();
 
+        this._refreshFeature();
+        this._decodePreviews();
+    }
+
+    _decodePreviews() {
         // Start decoding local previews before webOS composites the first visible row.
         if (!this._previewCache) return;
         const active = this._showFavourites ? this._favouriteCards : this._recentCards;
@@ -794,8 +1036,11 @@ class HomePage {
             this._applyEpisodeResults([]);
             return;
         }
-        this._els.newEpisodesSection.style.display = 'none';
-        this._rows[3] = [];
+        if (this._view) this._applyEpisodeResults([]);
+        else {
+            this._els.newEpisodesSection.style.display = 'none';
+            this._rows[3] = [];
+        }
         const controller = this._episodeAccess = new AbortController();
         const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden &&
             this._episodeAccess === controller && !controller.signal.aborted;
@@ -848,6 +1093,20 @@ class HomePage {
 
         section.style.display = results.length ? 'flex' : 'none';
         this._rows[3] = this._newEpisodeCards;
+        if (this._view) {
+            this._syncTabs();
+            if (this._pendingEpisode && results.length) {
+                const anchor = this._pendingEpisode;
+                this._pendingEpisode = null;
+                return this._restoreHomeFocus(anchor);
+            }
+            if (this._focusRow === 1 && !this._rows[1].includes(this._prevFocused)) {
+                this._setFocus(1, this._rows[1].indexOf(this._activeTab()));
+            }
+            if (this._view.tabEpisodes && this._focusRow === 3 && !results.length) {
+                return this._setFocus(1, this._rows[1].indexOf(this._activeTab()));
+            }
+        }
         if (this._focusRow !== 3) return;
         if (!results.length) {
             if (this._rows[2].length) this._setFocus(2, Math.min(this._focusCol, this._rows[2].length - 1));
@@ -860,11 +1119,12 @@ class HomePage {
     }
 
     _openNewSeries(seriesId) {
-        if (!this._rows[3]?.length) return;
+        if (!this._rows[3]?.length || this._background) return;
         const item = this._newEpisodeItems.find(
             r => String(r.seriesId) === String(seriesId)
         );
         if (!item || !this._accountCurrent() || !canShowEpisodes()) return;
+        if (this._view) this._setFocus(3, this._newEpisodeItems.indexOf(item));
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.SHOW_DETAILS, {
                 detail: {
@@ -884,6 +1144,9 @@ class HomePage {
 
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
         const access = this._playlist ? this._playlistAccess : this._family;
+        if (this._view && !this._savedMedia(item)) {
+            return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
+        }
         let thumbnail = item.thumbnail || this._artwork.get(item.id);
         if (access && this._playlist) {
             const channel = this._playlist.item(item.contentId);
@@ -898,18 +1161,12 @@ class HomePage {
                 return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
             }
             // Locked catalogues are refreshed independently on foreground.
-            if (verified && allowsArtwork(this._browse['browse.artwork'], item.type)) {
+            if (verified && (!this._view || access.hasLocks(item.type)) && allowsArtwork(this._browse['browse.artwork'], item.type)) {
                 const hidden = hiddenCategoryIds(this._browse, item.type === 'movie' ? 'movies' : item.type);
                 if (!hidden.has(verified.target.categoryId)) thumbnail = catalogueArtwork(verified.item);
             }
         }
-        const locale = formatters();
-        const episode = item.type === 'series' && /^S(\d+) · E(\d+)$/.exec(item.meta);
-        const year = item.type === 'movie' && /^\d{4}$/.test(item.meta);
-        const meta = episode
-            ? t('seasonShort', { number: locale.digits(episode[1]) }) + ' · ' +
-                t('episodeShort', { number: locale.digits(episode[2]) })
-            : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
+        const meta = this._displayMeta(item);
         const cached = !thumbnail && this._previewCache?.get(item.id);
         if (cached && this._allowsPreview(item.id, cached.category)) thumbnail = cached.preview;
         return RecentCard.create(
@@ -923,12 +1180,22 @@ class HomePage {
         );
     }
 
+    _displayMeta(item) {
+        const locale = formatters();
+        const episode = item.type === 'series' && /^S(\d+) · E(\d+)$/.exec(item.meta);
+        const year = item.type === 'movie' && /^\d{4}$/.test(item.meta);
+        return episode
+            ? t('seasonShort', { number: locale.digits(episode[1]) }) + ' · ' +
+                t('episodeShort', { number: locale.digits(episode[2]) })
+            : item.type === 'live' && item.meta === 'Live' ? t('liveBadge') : isolate(year ? locale.digits(item.meta) : item.meta || '');
+    }
+
     _hasFavourite(id) {
         return this._playlist ? this._playlist.favourites().some(item => item.id === id) : FavouritesService.has(id);
     }
 
     _toggleFavourite(item) {
-        if (!this._accountCurrent()) return;
+        if (!this._accountCurrent() || this._isDestroyed || (this._view && !this._savedMedia(item))) return;
         if (!this._playlist) FavouritesService.toggle(item);
         else {
             const channel = this._playlist.item(item.contentId);
@@ -1042,7 +1309,13 @@ class HomePage {
         this._focusLogout();
     }
 
-    _openRecentItem(itemId) {
+    _openRecentItem(itemId, featured = false) {
+        if (this._background || this._isDestroyed) return;
+        if (this._view && !featured) {
+            const index = this._rows[2].findIndex(card => card.dataset.itemId === itemId);
+            if (index < 0) return;
+            this._setFocus(2, index);
+        }
         if (!this._accountCurrent() || !itemId || (viewingPrivacy().hideRecent && !this._hasFavourite(itemId))) return;
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.HOME_OPEN_ITEM, {
