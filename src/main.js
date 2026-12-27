@@ -96,6 +96,18 @@ function legacySettings(current) {
     };
 }
 
+// Activate only this appearance field. Media defaults keep their next-load timing.
+function appStyle(bridge) {
+    const id = 'appearance.appStyle';
+    const reader = bridge?.reader;
+    if (!reader?.listSections?.().some(section =>
+        section.id === 'appearance' && section.items.some(item => item.id === id))) return undefined;
+    const snapshot = reader.getSnapshot();
+    if (snapshot.pending?.includes(id)) bridge.activatePending(id);
+    const { effective, ready } = reader.getSnapshot();
+    return ready ? effective[id] : undefined;
+}
+
 export class App {
     constructor(scope = null, createTrackAdapter, verifyCatchup) {
         this._scope = scope;
@@ -444,6 +456,7 @@ export class App {
         this._destroyCurrent();
         const reader = accountScope()?.bridge?.reader;
         const page = this._currentPage = new HomePage({
+            appStyle: appStyle(accountScope()?.bridge),
             family: this._family(),
             playlist: this._playlist(),
             playlistAccess: this._familyForPlaylist()?.access,
@@ -508,7 +521,7 @@ export class App {
             bridge && !playlist ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
             this._createTrackAdapter, playlist ? undefined : visit, playlist ? undefined : this._guideContext(),
             playlist ? this._familyForPlaylist(playlist) : this._family(), playlist,
-            this._scope?.playlists?.selected().live);
+            this._scope?.playlists?.selected().live, appStyle(bridge));
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._mountCatalogue(page, callback => page.mount(this._container, playlist ? null : restoreState,
             playlist ? null : recoveryReference, sleepCheckpoint, callback, selectedChannel), unavailable);
@@ -538,7 +551,7 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
-        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit, this._family());
+        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit, this._family(), appStyle(bridge));
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
@@ -549,7 +562,7 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
-        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit, this._family());
+        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit, this._family(), appStyle(bridge));
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
@@ -829,19 +842,28 @@ export class App {
             if (!XtreamAuth.isAuthenticated()) return;
             this._episodes.opportunity();
             const { target, homeReturn } = e.detail;
+            const current = this._currentPage;
+            const source = current?.constructor.PAGE_ID;
+            const sections = [PAGES.LIVETV, PAGES.MOVIES, PAGES.SERIES];
+            const sibling = current?._appStyle === 'cinematic' && sections.includes(source);
+            if (target === source || (sibling && (history.state?.layerId || history.state?.fullscreen))) return;
             if (target === PAGES.SETTINGS) {
-                if (this._currentPage?.constructor.PAGE_ID === PAGES.HOME) this._showSettings(homeReturn);
+                if (source === PAGES.HOME) this._showSettings(homeReturn);
+                else if (sibling && !current.isPreviewActive?.()) {
+                    this._savedPageId = source;
+                    this._savedPageState = current.getState();
+                    this._showSettings(null);
+                }
                 return;
             }
+            if (sibling && target === PAGES.HOME) return WebOSBackHandler.requestBack();
+            if (!sections.includes(target) || (this._playlist() && target !== PAGES.LIVETV)) return;
             this._savedPageState = null;
             this._savedPageId = null;
-            if (target === PAGES.LIVETV) {
-                this._showLiveTV();
-            } else if (target === PAGES.MOVIES) {
-                this._showMovies();
-            } else if (target === PAGES.SERIES) {
-                this._showSeries();
-            }
+            if (sibling) WebOSBackHandler.replacePageState(target);
+            if (target === PAGES.LIVETV) this._showLiveTV(sibling);
+            else if (target === PAGES.MOVIES) this._showMovies(sibling);
+            else this._showSeries(sibling);
         });
 
         this._container.addEventListener(EVENTS.HOME_OPEN_ITEM, (e) => {

@@ -61,6 +61,13 @@ class WebOSBackHandler {
         this._pushState(state);
     }
 
+    /** Switch a peer tab without growing the route stack or retaining item references. */
+    replacePageState(page) {
+        const state = { page, navigationId: this._navigationId };
+        history.replaceState(state, '', window.location.href);
+        this._currentState = state;
+    }
+
     /** Register a transient layer over the current page or fullscreen state. */
     pushLayer(onClose, dismissEditing) {
         const parent = history.state;

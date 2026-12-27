@@ -65,7 +65,8 @@ const CH_BUFFER = 3;    // extra rows above/below viewport
 class LiveTVPage {
     static PAGE_ID = 'livetv';
 
-    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse, guideContext, family, playlist, xtreamLive = LiveService) {
+    constructor(metrics = layoutMetrics(), reader, liveSession, activatePending, saveFit, createTrackAdapter, browse, guideContext, family, playlist, xtreamLive = LiveService, appStyle) {
+        this._appStyle = appStyle;
         this._playlist = playlist;
         this._xtreamLive = xtreamLive;
         this._family = family?.access;
@@ -234,6 +235,8 @@ class LiveTVPage {
         return { id: stream.stream_id, sourceId: this._playlist.id, fullscreen: this._returnTune?.fullscreen ?? this._isFS,
             sleep: this.getSleepCheckpoint() };
     }
+
+    isPreviewActive() { return this._player.isActive() || Boolean(this._tuneRequest || this._returnTune); }
 
     getRecoveryReference() { return this._returnTune?.reference ?? this._recoveryReference; }
 

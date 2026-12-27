@@ -59,7 +59,8 @@ function catalogueArtwork(item) {
 class HomePage {
     static PAGE_ID = 'home';
 
-    constructor({ signOut, browse, family, playlist, playlistAccess, onLegacyFollowsRestored } = {}) {
+    constructor({ signOut, browse, family, playlist, playlistAccess, onLegacyFollowsRestored, appStyle } = {}) {
+        this._appStyle = appStyle;
         this._playlist = playlist;
         this._playlistAccess = playlistAccess;
         this._family = family?.access;

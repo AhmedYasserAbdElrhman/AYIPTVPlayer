@@ -40,7 +40,8 @@ const SEARCH_DELAY = 200;
 class SeriesPage {
     static PAGE_ID = 'series';
 
-    constructor(metrics, browse, family) {
+    constructor(metrics, browse, family, appStyle) {
+        this._appStyle = appStyle;
         this._family = family?.access;
         this._categorySidebar = new CategorySidebar('series', family,
             () => this._region === 2 && !this._isDestroyed && this._accountCurrent() && this._visCatEls[this._sidebarIdx],
