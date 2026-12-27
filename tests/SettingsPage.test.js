@@ -776,7 +776,7 @@ test('app style previews the three local layouts with mirrored arrows, pointer a
     const f = await mountAppStyle(t, { language: 'ar' });
     const before = f.bridge.reader.getSnapshot();
     assert.equal(f.doc.activeElement.dataset.setting, 'appearance.highContrast');
-    assert.equal(f.row().children[0].children[0].textContent, 'نمط التطبيق');
+    assert.equal(f.row().children[0].children[0].textContent, 'تصميم التطبيق');
     const picker = await f.open();
     const { sample } = picker.options;
     assert.equal(picker.root.dir, 'rtl');
@@ -816,6 +816,7 @@ test('app style Keep saves once and the next preview starts at the pending selec
     const memory = new Map();
     const put = t.mock.fn((key, value) => memory.set(key, value));
     const f = await mountAppStyle(t, { storage: { getItem: key => memory.get(key) ?? null, setItem: put } });
+    assert.equal(f.row().children[0].children[0].textContent, 'App Style');
     const picker = await f.open();
     assert.deepEqual(picker.choices.map(choice => choice.label), ['Sidebar', 'Cinematic', 'Quick Browse']);
     assert.equal(picker.options.sample.dataset.appStyle, 'sidebar');

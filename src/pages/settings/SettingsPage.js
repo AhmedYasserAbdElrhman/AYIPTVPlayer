@@ -89,7 +89,7 @@ const TEXT = {
     'settings.player.resumePromptSeconds.value.until-answered': ['Until answered', 'حتى الإجابة'],
     'playback.seconds': ['{value} s', '{value} ث'],
     'playback.seekPair': ['Timeline {precise} · Large {large}', 'الشريط {precise} · الكبيرة {large}'],
-    'settings.appearance.appStyle.name': ['App style', 'نمط التطبيق'],
+    'settings.appearance.appStyle.name': ['App Style', 'تصميم التطبيق'],
     'settings.appearance.appStyle.help': ['Preview a layout for Home, Live TV, Movies and Series. The new style applies the next time you open one of these screens.', 'عاين تخطيط الرئيسية والبث المباشر والأفلام والمسلسلات. يُطبَّق النمط الجديد عند فتح إحدى هذه الشاشات مرة أخرى.'],
     'settings.appearance.appStyle.value.sidebar': ['Sidebar', 'أقسام جانبية'],
     'settings.appearance.appStyle.value.cinematic': ['Cinematic', 'سينمائي'],
