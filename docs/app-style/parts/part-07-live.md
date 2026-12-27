@@ -11,3 +11,7 @@ For 09, keep .livetv-channels, .live-selector, #channel-list and the same Virtua
 ## Evidence
 
 AUTOMATED. Five red cases in tests/LiveStyles.test.js before their respective fixes. First run found a bad Sidebar fixture which supplied a compact selector. Corrected that fixture and verified 18/18 with LiveTVRecovery. Full suite passed 713/713 with zero skips. No device or browser claim. Remaining AS-C02 programs and media lifecycle checks belong to 09 and 10. Against the exact candidate, run the scoped archive gate, independent review then combine with 08. Parent model and usage unknown.
+
+### Review correction
+
+CHANGES_REQUESTED at 061137f by review, high. The active preview inherited a width-based padding and overran the available height. BROWSER headless Chromium with the native video element idle and the active class simulated reproduced overflow in Cinematic English and Arabic and Quick Browse English. The Arabic Cinematic action bar reached y=1187 inside a panel ending at y=1028. Raised the specificity of the scoped preview and header rules and used the button palette for fullscreen text. All six 1920×1080 cases passed the geometry check, English 100% and Arabic 130% high contrast with wider margins. The Arabic Cinematic bar ends at y=1028 and the Quick Browse preview now stays inside the panel at 282px high. Synthetic layout checks only. Player transport and physical TV are unverified. Await independent review on this correction.
