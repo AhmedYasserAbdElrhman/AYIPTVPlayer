@@ -195,3 +195,35 @@ test('Legacy Home retains the original entry action without a style', async t =>
     key('Enter');
     assert.deepEqual(events, [{ target: 'livetv' }]);
 });
+
+for (const style of ['sidebar', 'quick-browse']) {
+    test('AS-X12 ' + style + ' pointer departure anchors the actual section', async t => {
+        const { page, events } = await mount(t, style);
+        page._els.cardMovies.click();
+        assert.equal(events.at(-1).target, 'movies');
+        const saved = page.getSettingsReturn({ focus: true });
+        assert.equal(saved.anchor.page, 'movies');
+        page._els.cardLive.click();
+        page.restoreSettingsReturn(saved);
+        assert.equal(page._prevFocused, page._els.cardMovies);
+    });
+}
+
+test('Home honors start-over when prioritizing and labeling the feature', async t => {
+    const { page } = await mount(t, 'cinematic', { browse: { 'player.resume': 'start-over' } });
+    assert.equal(page._view.feature.title.textContent, 'Synthetic film 1');
+    assert.equal(page._prevFocused.textContent, 'Play');
+});
+
+test('episode refresh brings focus back to the same verified series after reordering', async t => {
+    const { page, key } = await mount(t, 'cinematic');
+    page._applyEpisodeResults([episode(1), episode(2)]);
+    page._view.tabEpisodes.click();
+    key('ArrowDown');
+    key('ArrowRight');
+    Episodes.getNewEpisodes.mock.mockImplementation(() => [episode(2), episode(1)]);
+    t.mock.method(Series, 'getEpisodeAccess', async () => new Map([['2', { name: 'Two' }], ['1', { name: 'One' }]]));
+    t.mock.method(WatchHistoryService, 'getWatchedEpisodeId', () => null);
+    await page._renderNewEpisodes();
+    assert.equal(page._prevFocused.dataset.newSeriesId, '2');
+});

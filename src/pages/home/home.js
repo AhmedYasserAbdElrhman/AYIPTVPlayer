@@ -187,6 +187,7 @@ class HomePage {
 
     destroy() {
         this._isDestroyed = true;
+        if (this._cancelEpisodeReturn) this._container?.removeEventListener('click', this._cancelEpisodeReturn, true);
         this._view?.feature?.destroy();
         this._view = null;
         this._familyCategories.clear();
@@ -346,17 +347,22 @@ class HomePage {
             });
         }
 
-        this._els.cardLive.addEventListener('click', () => this._navigate('livetv'));
-        this._els.cardMovies.addEventListener('click', () => this._navigate('movies'));
-        this._els.cardSeries.addEventListener('click', () => this._navigate('series'));
+        for (const [button, target] of [[this._els.cardLive, 'livetv'], [this._els.cardMovies, 'movies'],
+            [this._els.cardSeries, 'series']]) {
+            if (this._view) button.dataset.page = target;
+            button.addEventListener('click', () => this._view ? this._section(target) : this._navigate(target));
+        }
         this._els.tabRecent.addEventListener('click', () => this._selectTab(false));
         this._els.tabFavourites.addEventListener('click', () => this._selectTab(true));
         if (!this._view?.header) this._els.btnSettings.addEventListener('click', () => this._openSettings());
         if (this._view) {
+            this._cancelEpisodeReturn = () => { this._pendingEpisode = null; };
+            this._container.addEventListener('click', this._cancelEpisodeReturn, true);
             for (const list of [this._els.recentList, this._els.favouritesList, this._els.newEpisodesList]) {
                 list.addEventListener('wheel', event => {
                     if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
                     event.preventDefault();
+                    this._cancelEpisodeReturn();
                     this._stepRow(list === this._els.newEpisodesList ? 3 : 2, Math.sign(event.deltaY));
                 }, { passive: false });
             }
@@ -948,7 +954,7 @@ class HomePage {
         const entries = hidden || this._playlist ? [] : WatchHistoryService.getRecent(this._recentCount);
         this._recentItems = this._playlist && !hidden ? this._playlist.history().slice(0, this._recentCount) : entries.map(entry => {
             const progress = PlaybackProgressService.get(entry.getProgressKey());
-            if (this._view?.feature && entry.contentType !== 'live' && this._browse['player.resume'] !== 'never') {
+            if (this._view?.feature && entry.contentType !== 'live' && this._browse['player.resume'] !== 'start-over') {
                 const seconds = resumePosition(progress);
                 if (seconds != null) this._resume.set(entry.id, seconds);
             }
@@ -1033,11 +1039,14 @@ class HomePage {
         if (!this._accountCurrent() || this._isDestroyed || !this._els.newEpisodesSection || !this._els.newEpisodesList) return;
         this._episodeAccess?.abort();
         if (this._playlist || !canShowEpisodes()) {
+            this._pendingEpisode = null;
             this._applyEpisodeResults([]);
             return;
         }
-        if (this._view) this._applyEpisodeResults([]);
-        else {
+        if (this._view) {
+            if (this._focusRow === 3) this._pendingEpisode = this.getSettingsReturn({ focus: true }).anchor;
+            this._applyEpisodeResults([]);
+        } else {
             this._els.newEpisodesSection.style.display = 'none';
             this._rows[3] = [];
         }
