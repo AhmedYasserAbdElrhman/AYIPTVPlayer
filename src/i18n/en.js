@@ -29,6 +29,7 @@ export default Object.freeze({
     seriesTitle: "Series",
     series: "Series",
     movies: "Movies",
+    home: 'Home',
     live: "Live TV",
     itemsZero: "0 items",
     categories: "Categories",

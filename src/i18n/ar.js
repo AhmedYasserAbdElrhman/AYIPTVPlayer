@@ -29,6 +29,7 @@ export default Object.freeze({
     seriesTitle: "مسلسل",
     series: "المسلسلات",
     movies: "الأفلام",
+    home: 'الرئيسية',
     live: "البث المباشر",
     itemsZero: "٠ عناصر",
     categories: "الفئات",

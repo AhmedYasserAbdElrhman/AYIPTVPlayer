@@ -1,5 +1,6 @@
 // CSS imports — Vite bundles these into app.css
 import './styles/global.css';
+import './components/BrowseLayout/StyleViews.css';
 import './pages/splash/splash.css';
 import './pages/login/login.css';
 import './pages/home/home.css';
