@@ -722,3 +722,188 @@ test('remote focus survives returning to the rail and closing a choice without n
     pop();
     assert.equal(doc.activeElement, page.rowButtons[1]);
 });
+
+const APP_STYLE = 'appearance.appStyle';
+
+async function mountAppStyle(t, { language = 'en', capabilities, isCurrent, storage, setup } = {}) {
+    let page;
+    const f = fixture(t, { beforeCleanup: () => page?.destroy() });
+    f.doc.documentElement.lang = language;
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const { appearanceCapabilities, appStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const bridge = createSettingsBridge({
+        session: { ownerId: 'picker-owner', styleId: 'picker-record', generation: 1 },
+        isCurrent: isCurrent ?? (() => true),
+        storage: storage ?? { getItem: () => null },
+        capabilities: capabilities ?? { ...appearanceCapabilities, ...appStyleCapability },
+    });
+    t.after(() => bridge.dispose());
+    assert.equal((await bridge.initialize()).ok, true);
+    await setup?.(bridge);
+    const writer = {
+        ...bridge.writer,
+        commit: t.mock.fn(bridge.writer.commit),
+        preview: t.mock.fn(bridge.writer.preview),
+        cancelPreview: t.mock.fn(bridge.writer.cancelPreview),
+    };
+    WebOSBackHandler.pushPageState(PAGES.HOME);
+    WebOSBackHandler.pushPageState(PAGES.SETTINGS);
+    page = new SettingsPage({ reader: bridge.reader, writer });
+    await page.mount(f.element());
+    const row = () => page.rowButtons.find(button => button.dataset.setting === APP_STYLE);
+    const open = async () => {
+        row().click();
+        await new Promise(resolve => setImmediate(resolve));
+        return page.picker;
+    };
+    return { ...f, bridge, writer, page, row, open };
+}
+
+function appStyleRequest(bridge, value) {
+    return {
+        scope: 'appearance', expectedRevision: bridge.reader.getSnapshot().revisions.appearance,
+        values: { [APP_STYLE]: value },
+    };
+}
+
+test('app style is available only through the Settings capability', async t => {
+    const f = await mountAppStyle(t, { capabilities: { 'appearance.highContrast': true } });
+    assert.equal(f.row(), undefined);
+    assert.equal(f.doc.activeElement.dataset.setting, 'appearance.highContrast');
+});
+
+test('app style previews the three local layouts with mirrored arrows, pointer and one Back layer', async t => {
+    const f = await mountAppStyle(t, { language: 'ar' });
+    const before = f.bridge.reader.getSnapshot();
+    assert.equal(f.doc.activeElement.dataset.setting, 'appearance.highContrast');
+    assert.equal(f.row().children[0].children[0].textContent, 'تصميم التطبيق');
+    const picker = await f.open();
+    const { sample } = picker.options;
+    assert.equal(picker.root.dir, 'rtl');
+    assert.equal(picker.root.parent, f.page.layout);
+    assert.equal(f.page.rail.inert, true);
+    assert.equal(sample.dataset.appStyle, 'sidebar');
+    assert.equal(picker.choices[0].label, 'أقسام جانبية');
+    assert.equal(picker.choices[1].label, 'سينمائي');
+    assert.equal(picker.choices[2].label, 'تصفّح سريع');
+    const firstScreen = sample.children[1];
+    f.key('ArrowLeft');
+    assert.equal(sample.dataset.appStyle, 'cinematic');
+    assert.notEqual(sample.children[1], firstScreen);
+    picker.stepper.next.click();
+    assert.equal(sample.dataset.appStyle, 'quick-browse');
+    f.key('ArrowRight');
+    assert.equal(sample.dataset.appStyle, 'cinematic');
+    picker.choices[0].button.click();
+    assert.equal(sample.dataset.appStyle, 'sidebar');
+    assert.equal(picker.options.noPreviewTimer, true);
+    assert.equal(picker.timer, undefined);
+    assert.ok(!picker.timerButton);
+    assert.deepEqual(f.bridge.reader.getSnapshot(), before);
+    assert.equal(f.stack.length, 3);
+    assert.equal(f.writer.preview.mock.callCount(), 0);
+    assert.equal(f.writer.commit.mock.callCount(), 0);
+    f.key('Escape');
+    f.pop();
+    assert.equal(f.writer.cancelPreview.mock.callCount(), 0);
+    assert.equal(f.page.rail.inert, undefined);
+    assert.equal(f.doc.activeElement, f.row());
+    assert.equal(f.popEvents.length, 0);
+    assert.equal(f.bridge.reader.getSnapshot().saved[APP_STYLE], undefined);
+});
+
+test('app style Keep saves once and the next preview starts at the pending selection', async t => {
+    const memory = new Map();
+    const put = t.mock.fn((key, value) => memory.set(key, value));
+    const f = await mountAppStyle(t, { storage: { getItem: key => memory.get(key) ?? null, setItem: put } });
+    assert.equal(f.row().children[0].children[0].textContent, 'App Style');
+    const picker = await f.open();
+    assert.deepEqual(picker.choices.map(choice => choice.label), ['Sidebar', 'Cinematic', 'Quick Browse']);
+    assert.equal(picker.options.sample.dataset.appStyle, 'sidebar');
+    f.key('ArrowRight');
+    assert.equal(put.mock.callCount(), 0);
+    f.key('Enter');
+    f.key('Enter', { repeat: true });
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.writer.commit.mock.callCount(), 1);
+    assert.equal(put.mock.callCount(), 1);
+    f.pop();
+    assert.equal(f.bridge.reader.getSnapshot().effective[APP_STYLE], 'sidebar');
+    assert.equal(f.bridge.reader.getSnapshot().saved[APP_STYLE], 'cinematic');
+    assert.match(f.row().children[1].textContent, /Saved for next use.*Cinematic/);
+    assert.equal((await f.open()).options.sample.dataset.appStyle, 'cinematic');
+    f.page.onBackground();
+    f.pop();
+    assert.equal(picker.root, null);
+    assert.equal(f.doc.activeElement, f.row());
+    assert.equal(put.mock.callCount(), 1);
+});
+
+test('app style save failure preserves the deferred value and can retry after quota recovers', async t => {
+    let quota = true;
+    const memory = new Map();
+    const f = await mountAppStyle(t, { storage: {
+        getItem: key => memory.get(key) ?? null,
+        setItem: (key, value) => {
+            if (quota) throw new Error('quota');
+            memory.set(key, value);
+        },
+    } });
+    const picker = await f.open();
+    picker.choices[2].button.click();
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(picker.status.textContent, /Could not save/);
+    assert.equal(picker.options.sample.dataset.appStyle, 'quick-browse');
+    assert.equal(f.bridge.reader.getSnapshot().saved[APP_STYLE], undefined);
+    assert.equal(f.requests(), 0);
+    quota = false;
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    f.pop();
+    assert.equal(f.bridge.reader.getSnapshot().saved[APP_STYLE], 'quick-browse');
+});
+
+test('app style stale sessions cannot save a local candidate', async t => {
+    let current = true;
+    const put = t.mock.fn();
+    const f = await mountAppStyle(t, { isCurrent: () => current, storage: { getItem: () => null, setItem: put } });
+    const picker = await f.open();
+    f.key('ArrowRight');
+    current = false;
+    f.key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(picker.status.textContent, /Could not save/);
+    assert.equal(put.mock.callCount(), 0);
+    f.key('Escape');
+    f.pop();
+    assert.equal(picker.root, null);
+});
+
+test('app style conflict shows the newer saved choice and Back preserves the pending reset', async t => {
+    const memory = new Map();
+    const f = await mountAppStyle(t, {
+        storage: { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) },
+        async setup(bridge) {
+            assert.ok((await bridge.writer.commit(appStyleRequest(bridge, 'cinematic'))).ok);
+            assert.ok(bridge.activatePending(APP_STYLE).ok);
+        },
+    });
+    const picker = await f.open();
+    f.key('ArrowRight');
+    assert.equal(picker.options.sample.dataset.appStyle, 'quick-browse');
+    assert.ok((await f.bridge.writer.resetPreference({
+        scope: 'appearance', expectedRevision: 1, id: APP_STYLE,
+    })).ok);
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(picker.status.textContent, /Settings changed.*Sidebar/);
+    assert.equal(f.requests(), 0);
+    f.key('Escape');
+    f.pop();
+    assert.equal(f.bridge.reader.getSnapshot().effective[APP_STYLE], 'cinematic');
+    assert.equal(f.bridge.reader.getSnapshot().saved[APP_STYLE], undefined);
+    assert.match(f.row().children[1].textContent, /Saved for next use.*Sidebar/);
+    assert.equal((await f.open()).options.sample.dataset.appStyle, 'sidebar');
+});
