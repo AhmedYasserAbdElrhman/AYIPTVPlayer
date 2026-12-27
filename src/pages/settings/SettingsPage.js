@@ -1,3 +1,4 @@
+import { settingsIcon } from './SettingsIcons.js';
 import PlaylistControls, { playlistText } from './PlaylistControls.js';
 import DiagnosticsControls from './DiagnosticsControls.js';
 import { diagnosticsText } from './DiagnosticsText.js';
@@ -132,9 +133,18 @@ const TEXT = {
     'settings.browse.density.value.5': ['5 columns', '٥ أعمدة'],
     'settings.browse.density.value.4': ['4 columns', '٤ أعمدة'],
     safeAreaSample: ['All four screen corners', 'زوايا الشاشة الأربع'],
-    sampleHeading: ['Appearance preview', 'معاينة المظهر'],
+    sampleHeading: ['Live preview', 'معاينة مباشرة'],
+    sampleProgram: ['Between the Peaks', 'بين القمم'],
+    'settings.text.size.marker': ['100%', '١٠٠٪'],
+    choiceKeys: ['Use Left or Right to change the value. Press OK to keep it or Back to cancel.',
+        'استخدم السهمين الأيمن والأيسر لتغيير القيمة. اضغط OK للحفظ أو رجوع للإلغاء.'],
+    changeTimer: ['Change preview time', 'تغيير مدة المعاينة'],
+    previousChoice: ['Previous choice', 'الاختيار السابق'],
+    nextChoice: ['Next choice', 'الاختيار التالي'],
+    restoreTimed: ['Restore after 15 seconds', 'استعادة بعد ١٥ ثانية'],
+    restoreExtended: ['Restore after 30 seconds', 'استعادة بعد ٣٠ ثانية'],
     motionSample: ['Motion preview', 'معاينة الحركة'],
-    sampleCard: ['Channel 123 · Evening news on TV', 'القناة ١٢٣ · نشرة الأخبار المسائية على TV'],
+    sampleCard: ['Channel 123 · Nature TV', 'القناة ١٢٣ · Nature TV'],
     sampleField: ['Search channels', 'البحث عن القنوات'],
     samplePrompt: ['Continue watching?', 'هل تريد متابعة المشاهدة؟'],
     sampleAction: ['Continue', 'متابعة'],
@@ -222,7 +232,10 @@ export default class SettingsPage {
         this.root = container.querySelector('.settings-page');
         const query = selector => this.root.querySelector(selector);
         this.title = query('#settings-title');
-        this.rail = query('.settings-page__rail');
+        this.location = query('.settings-page__location');
+        this.layout = query('.settings-page__layout');
+        this.rail = this.layout.querySelector('.settings-page__rail');
+        this.pane = this.layout.querySelector('.settings-page__pane');
         this.done = query('.settings-page__done');
         this.done.addEventListener('click', () => this._back());
         this.heading = query('#settings-section-title');
@@ -246,6 +259,7 @@ export default class SettingsPage {
         this.title.textContent = this.t('settings');
         this.rail.setAttribute('aria-label', this.t('sections'));
         this.done.textContent = this.t('done');
+        this.done.append(settingsIcon('done'));
         const focused = document.activeElement;
         const railFocus = this.sectionButtons?.includes(focused);
         const restoreFocus = !this.sectionButtons || this.root.contains(focused);
@@ -278,6 +292,7 @@ export default class SettingsPage {
         this.sectionButtons = sections.map(({ id }) => {
             const title = this.t('section.' + id, id);
             const button = this._button(title, () => this._selectSection(id));
+            button.append(settingsIcon(id));
             if (id === this.section) button.setAttribute('aria-current', 'true');
             this.rail.append(button);
             return button;
@@ -300,6 +315,7 @@ export default class SettingsPage {
         this.sectionButtons[previous]?.removeAttribute('aria-current');
         this.sectionButtons[next].setAttribute('aria-current', 'true');
         this.section = id;
+        this.rows.scrollTop = 0;
         this.heading.textContent = this.t('section.' + id, id);
         this._renderRows();
         this._focus(this.sectionButtons[next]);
@@ -324,7 +340,7 @@ export default class SettingsPage {
         const match = items.findIndex(item => item.id === target);
         this.rowIndex = match >= 0 ? match : Math.min(remembered?.index ?? 0, Math.max(0, items.length - 1));
         this.rows.textContent = '';
-        this.rowButtons = items.map((item, index) => {
+        this.rowButtons = items.map(item => {
             const value = item.id === 'notifications.enabled'
                 ? this.guideControls.enabled(this.snapshot.effective[item.id]) : this.snapshot.effective[item.id];
             const title = this.t(item.nameKey, item.id);
@@ -337,10 +353,8 @@ export default class SettingsPage {
                 }
             });
             button.classList.add('settings-page__row');
-            button.addEventListener('focus', () => {
-                this.rowIndex = index;
-                this.rowMemory.set(this.section, { id: item.id, index });
-            });
+            button.dataset.setting = item.id;
+            button.addEventListener('focus', () => this._rememberRow(button));
             const copy = document.createElement('span');
             copy.className = 'settings-page__copy';
             const label = document.createElement('span');
@@ -401,10 +415,20 @@ export default class SettingsPage {
             this.t('settings.' + item.id + '.value.' + value, String(value));
     }
 
+    _rememberRow(button) {
+        const index = this.rowButtons.indexOf(button);
+        const previous = this.rowMemory.get(this.section);
+        if (index < 0 || (previous?.index === index && previous.id === button.dataset.setting)) return;
+        this.rowIndex = index;
+        this.rowMemory.set(this.section, { id: button.dataset.setting, index });
+    }
+
     _focus(button) {
         if (!button) return;
         button.focus({ preventScroll: true });
-        button.scrollIntoView?.({ block: 'nearest' });
+        // Some TV windows move activeElement without dispatching focus events.
+        if (document.activeElement === button) this._rememberRow(button);
+        button.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
     }
 
     _back(event) {
@@ -516,7 +540,10 @@ export default class SettingsPage {
         await this.openPicker({
             title, detail: help, invoker: button,
             sample: cueSample ?? this._choiceSample(item),
-            items: item.allowed.map(value => ({ value, label: this._value(item, value) })),
+            items: item.allowed.map(value => ({
+                value, label: this._value(item, value),
+                marker: item.id === 'text.size' && value === 100 ? this.t('settings.text.size.marker') : undefined,
+            })),
             value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
             preview: cueSample ? value => {
                 captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
@@ -555,10 +582,12 @@ export default class SettingsPage {
     _choiceSample(item) {
         if (item.id === 'browse.density' || item.owner !== 'appearance') return undefined;
         if (item.id === 'appearance.safeArea') return this._safeAreaSample();
-        const sample = this._appearanceSample();
+        const sample = this._appearanceSample(item.id === 'access.motion' ? 'motionSample' : 'sampleHeading');
+        if (item.id === 'appearance.focus' || item.id === 'appearance.focusWidth') {
+            sample.classList.add('settings-appearance-sample--focus');
+        }
         if (item.id === 'access.motion') {
             sample.classList.add('settings-appearance-sample--motion');
-            sample.children[0].textContent = this.t('motionSample');
         }
         return sample;
     }
@@ -584,12 +613,12 @@ export default class SettingsPage {
         return screen;
     }
 
-    _appearanceSample() {
+    _appearanceSample(title = 'sampleHeading') {
         const sample = document.createElement('aside');
         sample.className = 'settings-appearance-sample';
         sample.setAttribute('aria-hidden', 'true');
         const content = [
-            ['h3', 'heading', 'sampleHeading'],
+            ['h3', 'heading', title],
             ['div', 'card', 'sampleCard'],
             ['div', 'field', 'sampleField'],
             ['div', 'prompt', 'samplePrompt'],
@@ -600,22 +629,36 @@ export default class SettingsPage {
             element.textContent = this.t(message);
             sample.append(element);
         }
+        const [heading, card, field] = sample.children;
+        heading.append(settingsIcon('preview'));
+        const program = document.createElement('strong');
+        program.textContent = this.t('sampleProgram');
+        card.append(program);
+        field.append(settingsIcon('search'));
         const action = document.createElement('span');
         action.className = 'settings-appearance-sample__action';
         action.textContent = this.t('sampleAction');
+        action.append(settingsIcon('play'));
         sample.children[content.length - 1].append(action);
         return sample;
     }
 
     async openPicker(options) {
         try {
-            return await this.picker.open(this.container, {
-                background: this.root, ...options,
+            const inline = Boolean(options.items?.length && !options.editor);
+            const opened = await this.picker.open(inline ? this.layout : this.container, {
+                background: this.root, inline, ...options,
+                onDispose: () => {
+                    this.location.textContent = '';
+                    options.onDispose?.();
+                },
                 onClose: () => {
                     this.refresh();
                     options.onClose?.();
                 },
             });
+            if (opened && inline) this.location.textContent = this.heading.textContent;
+            return opened;
         } catch {
             this.picker.destroy();
             if (this.root) this.status.textContent = this.t('unavailable');

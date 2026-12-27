@@ -103,7 +103,7 @@ test('Settings and a choice picker unwind 20 visits with balanced listeners and 
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(f.stack.length, 3);
         assert.equal(f.doc.activeElement, page.picker.choices[0].button);
-        f.key('ArrowDown');
+        f.key('ArrowRight');
         assert.equal(effective[choice.id], 12);
         assert.equal(f.stack.length, 3);
         if (i % 3 === 0) f.key('Escape');
@@ -537,4 +537,132 @@ test('verified caption capabilities activate localized Settings and a reversible
     assert.equal(doc.activeElement, page.rowButtons[0]);
     page.destroy();
     bridge.dispose();
+});
+
+test('inline choices keep the rail in place, mirror arrows, and offer one preview timer control', async t => {
+    const { doc, element, key, pop, stack } = fixture(t, { beforeCleanup: () => page.destroy() });
+    doc.documentElement.lang = 'ar';
+    const clock = new Map();
+    let sequence = 0;
+    t.mock.method(globalThis, 'setTimeout', (fn, delay) => {
+        clock.set(++sequence, { fn, delay });
+        return sequence;
+    });
+    t.mock.method(globalThis, 'clearTimeout', token => clock.delete(token));
+    const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+    const bridge = createSettingsBridge({
+        session: { ownerId: 'preview-owner', styleId: 'preview-style', generation: 1 },
+        isCurrent: () => true, storage: { getItem: () => null }, capabilities: { 'text.size': true },
+    });
+    await bridge.initialize();
+    const page = new SettingsPage(bridge);
+    t.after(() => bridge.dispose());
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(element());
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    const picker = page.picker;
+    assert.equal(picker.root.parent, page.layout);
+    assert.equal(page.rail.inert, true);
+    assert.equal(page.pane.getAttribute('aria-hidden'), 'true');
+    assert.equal(doc.activeElement, picker.choices[0].button);
+    key('ArrowRight');
+    assert.equal(doc.activeElement, picker.choices[0].button);
+    key('ArrowLeft');
+    assert.equal(picker.value, 115);
+    assert.equal(picker.stepper.label.textContent, '١١٥٪');
+    assert.match(picker.announcement.textContent, /١٥/);
+    assert.match(picker.timerButton.getAttribute('aria-label'), /تغيير/);
+    assert.equal(picker.choices[1].button.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual([...clock.values()].map(timer => timer.delay), [15000]);
+    picker.stepper.next.click();
+    assert.equal(picker.value, 130);
+    assert.equal(picker.stepper.next.getAttribute('aria-disabled'), 'true');
+    assert.equal(doc.activeElement, picker.choices[2].button);
+    key('ArrowLeft');
+    assert.equal(doc.activeElement, picker.choices[2].button);
+    key('ArrowDown');
+    assert.equal(doc.activeElement, picker.timerButton);
+    key('Enter');
+    assert.deepEqual([...clock.values()].map(timer => timer.delay), [30000]);
+    key('Enter');
+    assert.equal(clock.size, 0);
+    key('ArrowUp');
+    picker.stepper.previous.click();
+    assert.equal(picker.value, 115);
+    assert.equal(clock.size, 0);
+    assert.equal(stack.length, 2);
+    key('ArrowDown');
+    key('ArrowDown');
+    assert.equal(doc.activeElement, picker.keep);
+    key('ArrowLeft');
+    assert.equal(doc.activeElement, picker.cancel);
+    key('Enter');
+    pop();
+    assert.equal(bridge.reader.getSnapshot().effective['text.size'], 100);
+    assert.equal(page.pane.getAttribute('aria-hidden'), undefined);
+    assert.ok(!page.rail.inert);
+    assert.equal(doc.activeElement, page.rowButtons[0]);
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    key('ArrowLeft');
+    assert.deepEqual([...clock.values()].map(timer => timer.delay), [15000]);
+    [...clock.values()][0].fn();
+    pop();
+    assert.equal(bridge.reader.getSnapshot().effective['text.size'], 100);
+    assert.equal(clock.size, 0);
+});
+
+test('a long inline list keeps every option reachable and commits only on OK', async t => {
+    const { doc, element, key, pop } = fixture(t, { beforeCleanup: () => page.destroy() });
+    const option = createCatalog().definitions.find(item => item.id === 'guide.offsetMinutes');
+    const reader = {
+        listSections: () => [{ id: 'guide', items: [option] }],
+        getSnapshot: () => ({ ready: true, effective: { [option.id]: 0 }, saved: {}, revisions: { account: 1 } }),
+        subscribe: () => () => {},
+    };
+    const commit = t.mock.fn(async () => ({ ok: true }));
+    const page = new SettingsPage({ reader, writer: { commit } });
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(element());
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.picker.root.parent, page.layout);
+    assert.ok(!page.picker.stepper);
+    assert.equal(page.picker.choices.length, 105);
+    for (let i = 0; i < 56; ++i) key('ArrowDown');
+    assert.equal(doc.activeElement, page.picker.choices.at(-1).button);
+    assert.equal(commit.mock.callCount(), 0);
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(commit.mock.calls[0].arguments[0].values[option.id], 840);
+    pop();
+    assert.equal(doc.activeElement, page.rowButtons[0]);
+});
+
+test('remote focus survives returning to the rail and closing a choice without native focus events', async t => {
+    const { doc, element, key, pop } = fixture(t, { beforeCleanup: () => page.destroy() });
+    const contrast = item('appearance.highContrast');
+    const focus = item('appearance.focus', { control: 'choice', allowed: ['theme', 'white'] });
+    const reader = {
+        listSections: () => [{ id: 'appearance', items: [contrast, focus] }, { id: 'player', items: [] }],
+        getSnapshot: () => ({ ready: true, effective: { [focus.id]: 'theme' }, saved: {} }),
+        subscribe: () => () => {},
+    };
+    const page = new SettingsPage({ reader, writer: {} });
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(element());
+    const row = page.rowButtons[1];
+    row.focus = () => { doc.activeElement = row; };
+    key('ArrowDown');
+    key('ArrowLeft');
+    key('ArrowDown');
+    key('ArrowUp');
+    key('ArrowRight');
+    assert.equal(doc.activeElement, page.rowButtons[1]);
+    key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    key('Escape');
+    pop();
+    assert.equal(doc.activeElement, page.rowButtons[1]);
 });

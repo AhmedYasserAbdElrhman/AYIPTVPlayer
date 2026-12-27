@@ -1,0 +1,379 @@
+/* Keep the user's text size relative to the TV layout, including isolated samples. */
+.settings-page,
+.setting-picker,
+.settings-appearance-sample {
+    --settings-scale: var(--text-scale, 1);
+}
+
+/* Playback and Quick Settings also use the base button. */
+.settings-control {
+    min-height: calc(80px * var(--text-scale, 1));
+    padding: 12px 22px;
+    color: var(--text-primary);
+    background: var(--bg-card);
+    border: 3px solid var(--appearance-outline, #686881);
+    border-radius: var(--radius-md);
+    font-family: var(--font-family);
+    font-size: calc(28px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
+    text-align: start;
+    cursor: pointer;
+}
+
+.settings-control:focus {
+    outline: var(--focus-width, 3px) solid var(--border-focus);
+    outline-offset: 3px;
+    background: var(--bg-input-focus);
+}
+
+.settings-page .settings-control,
+.setting-picker .settings-control {
+    min-width: 0;
+    min-height: calc(80px * var(--settings-scale));
+    border: 2px solid transparent;
+    border-radius: var(--radius-lg);
+    font-size: var(--font-size-xl);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.settings-page .settings-control:hover,
+.setting-picker .settings-control:hover { border-color: var(--appearance-accent-ink, #c2baff); }
+
+/* Inset outlines stay visible against the scroll edges. */
+.settings-page .settings-control:focus,
+.setting-picker .settings-control:focus,
+.choice-stepper:focus-within .choice-stepper__bar,
+.setting-picker__detail--scrollable:focus {
+    outline: var(--focus-width, 3px) solid var(--border-focus);
+    outline-offset: calc(-1 * var(--focus-width, 3px));
+}
+
+.high-contrast .settings-control { border-color: var(--appearance-outline, #a8a8ba); }
+
+.setting-picker [aria-disabled="true"] {
+    cursor: default;
+    pointer-events: none;
+    opacity: .48;
+}
+
+.setting-picker__announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* Confirmations, editors and playback stay on their original modal layer. */
+.setting-picker {
+    position: absolute;
+    inset: 0;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--safe-area-y) var(--safe-area-x);
+    background: rgba(0, 0, 8, .78);
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+}
+
+.setting-picker__panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    width: min(1000px, 88vw);
+    max-height: 100%;
+    padding: 36px;
+    background: var(--bg-secondary);
+    border: 2px solid var(--appearance-outline, #83859c);
+    border-radius: var(--radius-xl);
+}
+
+.setting-picker__body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+}
+
+.setting-picker__body > * { flex: none; }
+
+.setting-picker__body h2 {
+    font-size: var(--font-size-2xl);
+    line-height: 1.25;
+    font-weight: var(--weight-700, 700);
+}
+
+#setting-picker-detail,
+.setting-picker__status {
+    color: var(--text-secondary);
+    font-size: calc(23px * var(--settings-scale));
+    font-weight: var(--weight-400, 400);
+    line-height: 1.45;
+    white-space: pre-line;
+}
+
+#setting-picker-detail:not(:empty),
+.setting-picker__status:not(:empty) { margin-top: 14px; }
+
+.setting-picker__detail--scrollable {
+    max-height: 46vh;
+    padding: 8px 12px;
+    overflow-y: auto;
+}
+
+.setting-picker__options:not(:empty) {
+    display: flex;
+    gap: 12px;
+    margin-top: 24px;
+    min-height: 0;
+    flex: 0 1 auto;
+}
+
+.setting-picker__options:not(.choice-stepper) {
+    flex-direction: column;
+    overflow-y: auto;
+}
+
+.setting-picker__options:not(.choice-stepper) .settings-control {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+
+.setting-picker__options:not(.choice-stepper) [aria-pressed="true"] {
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), .19);
+}
+
+.setting-picker__options:not(.choice-stepper) [aria-pressed="true"]::after {
+    content: '';
+    flex: none;
+    width: 14px;
+    height: 24px;
+    border: solid var(--appearance-accent-ink, #c2baff);
+    border-width: 0 4px 4px 0;
+    transform: rotate(45deg);
+}
+
+.setting-picker__options input { width: 100%; cursor: text; }
+
+.setting-picker__actions {
+    display: flex;
+    flex-wrap: wrap;
+    flex: none;
+    gap: 18px;
+    margin-top: 24px;
+    padding-top: 24px;
+    border-top: 2px solid var(--border);
+}
+
+.setting-picker__actions .settings-control {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding-inline: 28px;
+    color: #fff;
+    border-color: var(--appearance-outline, #83859c);
+    background-color: var(--bg-card);
+}
+
+.setting-picker__actions .setting-picker__keep {
+    background: var(--accent-gradient);
+    border-color: transparent;
+}
+
+.high-contrast .setting-picker__keep { border-color: var(--appearance-outline, #a8a8ba); }
+
+.setting-picker__keep::before {
+    content: 'OK';
+    border: 2px solid #ffffff90;
+    padding: 3px 8px;
+    border-radius: var(--radius-sm);
+    font-size: .72em;
+}
+
+.setting-picker__back::before { content: '↩'; }
+.setting-picker[dir="rtl"] .setting-picker__back::before { transform: scaleX(-1); }
+
+/* The Settings page supplies the same grid cell as its normal section pane. */
+.setting-picker--inline {
+    position: static;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    align-items: stretch;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    background: none;
+}
+
+.setting-picker--inline .setting-picker__panel { display: contents; }
+.setting-picker--inline .setting-picker__actions { grid-area: 2 / 1 / 3 / -1; }
+.setting-picker--inline .setting-picker__body { max-width: 1020px; }
+.setting-picker--inline h2 { font-size: calc(42px * var(--settings-scale)); }
+.setting-picker--inline #setting-picker-detail { font-size: calc(25px * var(--settings-scale)); }
+
+.setting-picker--sample {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.26fr);
+    column-gap: 42px;
+}
+
+.setting-picker--stepped .setting-picker__body {
+    align-self: center;
+    max-height: 100%;
+    max-width: 860px;
+}
+
+.choice-stepper:not(:empty) {
+    flex: none;
+    flex-wrap: wrap;
+    position: relative;
+    column-gap: 16px;
+    margin-top: 46px;
+}
+
+.choice-stepper__bar {
+    flex: 0 0 100%;
+    order: -1;
+    display: grid;
+    align-items: center;
+    grid-template-columns: 86px minmax(0, 1fr) 86px;
+    border-radius: 22px;
+    background: var(--bg-input);
+    color: var(--text-primary);
+    text-align: center;
+    font-size: calc(36px * var(--settings-scale));
+    line-height: 1.25;
+    font-weight: var(--weight-600, 600);
+}
+
+.choice-stepper__bar span { padding-block: 20px; }
+
+.choice-stepper__arrow {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    min-height: 112px;
+    height: 100%;
+    cursor: pointer;
+    border: none;
+    border-radius: inherit;
+    background: transparent;
+    color: var(--appearance-accent-ink, #c2baff);
+}
+
+.choice-stepper__arrow:hover { background: #ffffff0d; }
+.choice-stepper__arrow::after,
+.setting-picker__timer::after {
+    content: '';
+    width: 20px;
+    height: 20px;
+    border-block-start: 4px solid;
+    border-inline-end: 4px solid;
+    transform: rotate(45deg);
+}
+
+.choice-stepper__arrow:first-child::after { transform: rotate(-135deg); }
+.setting-picker[dir="rtl"] .choice-stepper__arrow:first-child::after { transform: rotate(135deg); }
+.setting-picker[dir="rtl"] .choice-stepper__arrow:last-child::after,
+.setting-picker[dir="rtl"] .setting-picker__timer::after { transform: rotate(-45deg); }
+
+.choice-stepper .settings-control {
+    flex: 1 1 0;
+    position: relative;
+    min-height: 76px;
+    padding: 22px 2px 8px;
+    background: none;
+    text-align: center;
+    font-size: calc(22px * var(--settings-scale));
+    color: var(--text-secondary);
+    border: none;
+    outline: none;
+}
+
+.choice-stepper .settings-control::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    inset-inline: 0;
+    height: 6px;
+    background: var(--appearance-outline, #686881);
+    border-radius: var(--radius-full);
+}
+
+.choice-stepper .settings-control[aria-pressed="true"] { color: var(--appearance-accent-ink, #c2baff); }
+.choice-stepper [aria-pressed="true"]::before { background: currentColor; height: 9px; }
+.setting-picker .choice-stepper .settings-control:focus { outline: none; }
+.choice-stepper .settings-control:hover { text-decoration: underline; }
+
+.setting-picker .setting-picker__timer {
+    display: flex;
+    align-items: center;
+    align-self: flex-start;
+    max-width: 100%;
+    gap: 14px;
+    padding-inline: 12px;
+    font-size: calc(23px * var(--settings-scale));
+    background: transparent;
+    color: var(--text-secondary);
+    font-weight: var(--weight-500, 500);
+}
+
+.setting-picker__timer::before {
+    content: '';
+    flex: none;
+    width: 25px;
+    height: 25px;
+    color: var(--appearance-accent-ink, #c2baff);
+    border: 2px solid;
+    border-radius: 50%;
+    background: linear-gradient(currentColor, currentColor) 50% 31% / 2px 8px no-repeat,
+        linear-gradient(currentColor, currentColor) 70% 54% / 6px 2px no-repeat;
+}
+
+.setting-picker__timer::after {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-width: 2px;
+}
+
+.setting-picker__detail--scrollable::-webkit-scrollbar,
+.setting-picker__options::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+}
+
+.setting-picker__detail--scrollable::-webkit-scrollbar-thumb,
+.setting-picker__options::-webkit-scrollbar-thumb {
+    border-radius: 4px;
+    background: var(--appearance-outline, #83859c);
+}
+
+@media (max-height: 850px) {
+    .settings-page,
+    .setting-picker,
+    .settings-appearance-sample {
+        --settings-scale: calc(.7 * var(--text-scale, 1));
+        --font-size-xl: calc(28px * var(--settings-scale));
+        --font-size-2xl: calc(36px * var(--settings-scale));
+    }
+
+    .setting-picker--sample { column-gap: 24px; }
+    .setting-picker__panel { padding: 20px; }
+    .setting-picker__actions { margin-top: 12px; padding-top: 12px; }
+    .choice-stepper:not(:empty) { margin-top: 20px; gap: 8px; }
+    .choice-stepper__bar { grid-template-columns: 60px minmax(0, 1fr) 60px; }
+    .choice-stepper__bar span { padding-block: 12px; }
+    .choice-stepper__arrow { min-height: 76px; }
+    .choice-stepper .settings-control { min-height: 54px; padding-top: 18px; }
+    .setting-picker .setting-picker__timer { gap: 10px; padding: 6px; }
+}

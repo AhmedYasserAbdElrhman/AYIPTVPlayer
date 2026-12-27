@@ -1,3 +1,4 @@
+import ChoiceStepper from './ChoiceStepper.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import TemplateEngine from '../../utils/templateEngine.js';
@@ -5,6 +6,7 @@ import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 
 const TEMPLATE = 'components/SettingPicker/SettingPicker.html';
 const PREVIEW_TIME = 15_000;
+const MAX_STEPS = 7;
 const EDITOR = 'input:not([readonly]), textarea:not([readonly]), [contenteditable="true"]';
 
 export function dismissEditing(root) {
@@ -27,6 +29,7 @@ export default class SettingPicker {
     }
 
     /**
+     * inline mounts choices beside the existing rail, pausing the other children of the host.
      * items: [{ value, label }]. detail can be a function read after the template loads.
      * Omit confirm for a read-only dialog with one dismiss action.
      * toggle and selected implement multi-selection. Arrows move focus without changing selection.
@@ -59,31 +62,95 @@ export default class SettingPicker {
             this.detail.tabIndex = -1;
         }
         this.status = query('.setting-picker__status');
-        this.choices = (options.items || []).map(({ label, value }) => {
+        this._renderChoices(query('.setting-picker__options'));
+        this._renderActions(query);
+        this.unregister = this.navigation.pushLayer(() => this._dispose(true), () => this._dismissEditing());
+        const backgrounds = options.inline ? [...host.children] : [options.background].filter(Boolean);
+        this.paused = backgrounds.map(node => {
+            const state = { node, inert: node.inert, hidden: node.getAttribute('aria-hidden') };
+            node.inert = true;
+            node.setAttribute('aria-hidden', 'true');
+            return state;
+        });
+        if (options.sample) this.root.append(options.sample);
+        host.append(this.root);
+        document.addEventListener('keydown', this.keydown, true);
+        document.addEventListener('focusin', this.focusin);
+        this._focus(this.choices.find(choice => choice.value === this.value)?.button ||
+            (options.toggle ? this.choices[0]?.button : null) || this.cancel);
+        return true;
+    }
+
+    _renderChoices(list) {
+        const { options } = this;
+        const stepped = options.inline && this.hasChoice && options.items.length > 1 && options.items.length <= MAX_STEPS &&
+            !options.actionChoices && !options.toggle && !options.requirePreview && options.confirmOnChoice !== false &&
+            options.items.some(item => item.value === this.value);
+        if (options.inline) {
+            this.root.classList.add('setting-picker--inline');
+            if (options.sample) this.root.classList.add('setting-picker--sample');
+            if (stepped) this.root.classList.add('setting-picker--stepped');
+        }
+        this.choices = (options.items || []).map(({ label, value, marker }) => {
             const button = this._button(label, () => {
                 if (this._select(value) && options.actionChoices) this._confirm();
             });
             button.setAttribute('aria-pressed', String(options.selected ? options.selected(value) : value === this.value));
-            query('.setting-picker__options').append(button);
-            return { button, value };
+            if (stepped && marker) {
+                button.textContent = marker;
+                button.setAttribute('aria-label', label);
+            }
+            list.append(button);
+            return { button, value, label };
         });
+        if (stepped) {
+            this.stepper = new ChoiceStepper(list, this.choices, this.t, choice => {
+                if (this.root && !this.closing && this._select(choice.value)) this._focus(choice.button);
+            });
+            this.stepper.update(this.value);
+        }
+    }
+
+    _renderActions(query) {
         const actions = query('.setting-picker__actions');
+        const { options, stepper } = this;
         this.cancel = this._button(options.cancelLabel || this.t(options.preview ? 'restore' : 'cancel'), () => this.close());
         this.keep = this._button(options.confirmLabel || this.t(this.hasChoice ? 'keep' : 'confirm'), () => this._confirm());
-        this.buttons = [...this.choices.map(choice => choice.button), this.cancel];
+        this.buttons = this.choices.map(choice => choice.button);
         if (options.editor) {
             const edit = this._button(options.editorLabel, () => options.editor.focus());
             query('.setting-picker__options').append(edit, options.editor);
             this.buttons.unshift(edit);
         }
         if (options.scrollDetailLabel) this.buttons.unshift(this.detail);
-        actions.append(this.cancel);
-        if (!options.actionChoices && options.confirm) {
-            this.buttons.push(this.keep);
-            actions.append(this.keep);
+        const timed = options.preview && !options.noPreviewTimer;
+        if (options.inline && timed) {
+            this.announcement = document.createElement('span');
+            this.announcement.className = 'setting-picker__announcement';
+            this.announcement.setAttribute('role', 'status');
+            this.timerButton = this._button('', () => {
+                if (this.busy || this.committed) return;
+                const extended = Boolean(this.duration);
+                this.duration = this.noTimeout || extended ? undefined : 30_000;
+                this.noTimeout = extended;
+                this._startTimer();
+            });
+            this.timerButton.classList.add('setting-picker__timer');
+            this._startTimer();
+            query('.setting-picker__body').append(this.timerButton, this.announcement);
+            this.buttons.push(this.timerButton);
+        }
+        // Keep is the OK shortcut for a simple preference. Confirmations still start on Cancel.
+        const controls = !options.confirm || options.actionChoices ? [this.cancel] :
+            stepper ? [this.keep, this.cancel] : [this.cancel, this.keep];
+        actions.append(...controls);
+        this.buttons.push(...controls);
+        if (stepper) {
+            this.keep.classList.add('setting-picker__keep');
+            this.cancel.classList.add('setting-picker__back');
         }
         if (options.requirePreview) this.keep.setAttribute('aria-disabled', 'true');
-        if (options.preview && !options.noPreviewTimer) {
+        if (!options.inline && timed) {
             const extend = this._button(this.t('extraTime'), () => this._startTimer(true));
             const noTimeout = this._button(this.t('noTimeout'), () => {
                 this.noTimeout = true;
@@ -92,19 +159,6 @@ export default class SettingPicker {
             actions.append(extend, noTimeout);
             this.buttons.push(extend, noTimeout);
         }
-        this.unregister = this.navigation.pushLayer(() => this._dispose(true), () => this._dismissEditing());
-        if (options.background) {
-            this.previousInert = options.background.inert;
-            options.background.inert = true;
-            options.background.setAttribute('aria-hidden', 'true');
-        }
-        if (options.sample) this.root.append(options.sample);
-        host.append(this.root);
-        document.addEventListener('keydown', this.keydown, true);
-        document.addEventListener('focusin', this.focusin);
-        this._focus(this.choices.find(choice => choice.value === this.value)?.button ||
-            (options.toggle ? this.choices[0]?.button : null) || this.cancel);
-        return true;
     }
 
     _button(label, click) {
@@ -123,7 +177,7 @@ export default class SettingPicker {
     _focus(button) {
         this.focused = button;
         button.focus({ preventScroll: true });
-        button.scrollIntoView?.({ block: 'nearest' });
+        button.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
     }
 
     _select(value) {
@@ -139,7 +193,10 @@ export default class SettingPicker {
             const result = this.options.preview(value);
             if (!result?.ok) {
                 if (result?.unavailable) this.invalidatePreview(result.message, value);
-                else this.status.textContent = result?.message || this.t('previewFailed');
+                else {
+                    this.status.textContent = result?.message || this.t('previewFailed');
+                    if (this.stepper) this._focus(this.choices[this.stepper.index].button);
+                }
                 return false;
             }
             this.previewing = true;
@@ -148,6 +205,7 @@ export default class SettingPicker {
             this._startTimer();
         }
         this.value = value;
+        this.stepper?.update(value);
         for (const choice of this.choices) choice.button.setAttribute('aria-pressed', String(choice.value === value));
         this.keep.textContent = this.options.confirmLabel || this.t('keep');
         if (!this.previewing) this.status.textContent = '';
@@ -157,10 +215,15 @@ export default class SettingPicker {
     _startTimer(extend = false) {
         clearTimeout(this.timer);
         if (extend && !this.noTimeout) this.duration = 30_000;
-        if (!this.previewing) return;
-        if (this.options.noPreviewTimer) return;
+        if (this.timerButton) {
+            const label = this.t(this.noTimeout ? 'noTimeout' : this.duration ? 'restoreExtended' : 'restoreTimed');
+            this.timerButton.textContent = label;
+            this.timerButton.setAttribute('aria-label', this.t('changeTimer') + ' · ' + label);
+        }
+        if (!this.previewing || this.options.noPreviewTimer) return;
         if (!this.noTimeout) this.timer = setTimeout(() => this.close(), this.duration || PREVIEW_TIME);
-        this.status.textContent = this.t(this.noTimeout ? 'previewUnlimited' : this.duration ? 'previewExtended' : 'previewTimed');
+        const notice = this.announcement || this.status;
+        notice.textContent = this.t(this.noTimeout ? 'previewUnlimited' : this.duration ? 'previewExtended' : 'previewTimed');
     }
 
     async _confirm() {
@@ -239,7 +302,12 @@ export default class SettingPicker {
         const vertical = action === UP || action === DOWN;
         if (!tab && !vertical && action !== LEFT && action !== RIGHT) return;
         const delta = (action === UP || action === (rtl ? RIGHT : LEFT) || tab && event.shiftKey) ? -1 : 1;
+        if (this.stepper && !tab && !vertical && this.choices.some(choice => choice.button === this.focused)) {
+            this.stepper.move(delta);
+            return;
+        }
         const buttons = this.buttons.filter(button =>
+            (!this.stepper || button.tabIndex !== -1) &&
             button.getAttribute('aria-disabled') !== 'true' &&
             (button !== this.detail || button.scrollHeight > button.clientHeight));
         const index = buttons.indexOf(this.focused);
@@ -300,8 +368,9 @@ export default class SettingPicker {
     _dispose(restoreFocus) {
         if (!this.root) return;
         this._cancelPreview();
-        this.unregister();
-        document.removeEventListener('keydown', this.keydown, true);
+        this.unregister?.();
+        this.unregister = null;
+        document.removeEventListener('keydown', this.keydown, { capture: true });
         document.removeEventListener('focusin', this.focusin);
         this.root.remove();
         this.root = null;
@@ -313,10 +382,15 @@ export default class SettingPicker {
         this.duration = undefined;
         const { invoker, background, onClose, onDispose } = this.options;
         this.options = null;
-        if (background) {
-            background.inert = this.previousInert;
-            background.removeAttribute('aria-hidden');
+        this.stepper = null;
+        this.timerButton = null;
+        this.announcement = null;
+        for (const { node, inert, hidden } of this.paused || []) {
+            node.inert = inert;
+            if (hidden == null) node.removeAttribute('aria-hidden');
+            else node.setAttribute('aria-hidden', hidden);
         }
+        this.paused = null;
         onDispose?.();
         if (restoreFocus) {
             if (!background?.hidden) invoker?.focus({ preventScroll: true });
