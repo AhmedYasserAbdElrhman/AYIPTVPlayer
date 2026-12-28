@@ -38,7 +38,10 @@ export function captureTitleMembership(type, item) {
         revoke: () => { revoked = true; },
         observeSeries: (seriesIds, entries) => {
             if (type !== 'series' || seriesIds && !seriesIds.some(id => String(id) === target.id)) return;
-            if (String(entries?.get(target.id)?.category_id) !== target.categoryId) revoked = true;
+            if (String(entries?.get(target.id)?.category_id) === target.categoryId) return;
+            revoked = true;
+            // Transfer errors invalidate reuse. Only a completed catalogue can deny this title.
+            return entries != null;
         },
     };
 }

@@ -870,8 +870,10 @@ export class App {
 
     _bindGlobalEvents() {
         SeriesService.observeEpisodeAccess((seriesIds, entries) => {
-            this._viewingTitle?.membership.observeSeries(seriesIds, entries);
+            const viewing = this._viewingTitle;
+            const denied = viewing?.membership.observeSeries(seriesIds, entries);
             const page = this._currentPage;
+            if (denied && page instanceof MediaDetailsPage && viewing.page === page) page.onAccessDenied();
             if (page instanceof HomePage) page.observeEpisodeAccess(seriesIds, entries);
         });
         if (this._scope?.playlists) window.addEventListener('storage', async event => {

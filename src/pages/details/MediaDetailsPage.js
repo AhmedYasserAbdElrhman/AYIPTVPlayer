@@ -174,6 +174,10 @@ class MediaDetailsPage {
         }
     }
 
+    onAccessDenied() {
+        if (!this._isDestroyed) this._hideProtected();
+    }
+
     _hideProtected() {
         if (!this._container) return;
         this.destroy();
