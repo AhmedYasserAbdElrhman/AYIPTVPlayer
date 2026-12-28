@@ -40,6 +40,34 @@ test('full catalogues yield to pending input before publishing the complete orde
     }
 });
 
+test('a buffered catalogue yields once when its batches fit in one time slice', async t => {
+    t.mock.getter(globalThis, 'performance', () => ({ now: () => 0 }));
+    const timer = t.mock.method(globalThis, 'setTimeout', callback => queueMicrotask(callback));
+    const response = streamed(JSON.stringify(items), Number.MAX_SAFE_INTEGER);
+    assert.deepEqual(await readCatalogue(response), items);
+    assert.equal(timer.mock.callCount(), 1);
+});
+
+test('slow batches yield again and an aborted buffered catalogue releases the reader', async t => {
+    let time = 0;
+    let yields = 0;
+    const controller = new AbortController();
+    t.mock.getter(globalThis, 'performance', () => ({ now: () => time }));
+    const parse = JSON.parse;
+    t.mock.method(JSON, 'parse', value => {
+        time += 4;
+        return parse(value);
+    });
+    t.mock.method(globalThis, 'setTimeout', callback => {
+        if (++yields === 2) controller.abort();
+        queueMicrotask(callback);
+    });
+    const response = streamed(JSON.stringify(items), Number.MAX_SAFE_INTEGER);
+    await assert.rejects(readCatalogue(response, controller.signal), { name: 'AbortError' });
+    assert.equal(yields, 2);
+    assert.equal(response.body.locked, false);
+});
+
 test('an incomplete catalogue never enters the cache, and a shared retry reads just once', async t => {
     const { retryAttempts } = Settings.api;
     Settings.api.retryAttempts = 0;

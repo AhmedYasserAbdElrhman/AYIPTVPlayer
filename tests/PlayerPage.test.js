@@ -718,8 +718,14 @@ test('manual episode load cancels the previous observer and uses the new episode
     const episodes = [{ id: '1' }, { id: '2' }];
     const stream = { ...movie, contentType: 'episode', contentId: '1', seriesId: '7', season: '1', episodes };
     t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/replay.mp4');
-    const { page, video, seek } = await mount(t, { stream, savedTime: 46, values: { 'player.resume': 'auto' }, ready: false });
+    const { page, video, seek, load } = await mount(t, { stream, savedTime: 46, values: { 'player.resume': 'auto' }, ready: false });
+    const access = t.mock.method(SeriesService, 'getEpisodeAccess', () => assert.fail('Unexpected plain playback access read'));
+    const info = t.mock.method(SeriesService, 'getInfo', () => assert.fail('Unexpected season lookup'));
+    const before = load.mock.callCount();
     page._nextEpisode();
+    assert.equal(load.mock.callCount(), before + 1);
+    assert.equal(access.mock.callCount(), 0);
+    assert.equal(info.mock.callCount(), 0);
     video.send('loadedmetadata');
     video.send('canplay');
     video.send('progress');

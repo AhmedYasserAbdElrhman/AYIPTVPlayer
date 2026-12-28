@@ -1,5 +1,6 @@
 // Keep remote input moving while the three full Xtream lists are arriving.
 const BATCH_BYTES = 96 * 1024;
+const SLICE_MS = 8;
 
 function lastSeparator(text) {
     // Fallback for pretty-printed responses, nested arrays and quoted "},{".
@@ -42,7 +43,7 @@ function takeBatch(text, items) {
     return '[' + text.slice(split + 1);
 }
 
-export default async function readCatalogue(response) {
+export default async function readCatalogue(response, signal) {
     if (!response.body?.getReader || typeof TextDecoder !== 'function') return response.json();
 
     const reader = response.body.getReader();
@@ -50,6 +51,7 @@ export default async function readCatalogue(response) {
     const items = [];
     let pending = '';
     let bytes = 0;
+    let deadline;
     try {
         while (true) {
             const { value, done } = await reader.read();
@@ -65,8 +67,13 @@ export default async function readCatalogue(response) {
 
                 pending = takeBatch(pending, items);
                 bytes = 0;
-                // A buffered read can resolve in the same event-loop turn.
-                await new Promise(resolve => setTimeout(resolve, 0));
+                // Give input one early turn, then group fast batches to avoid
+                // paying the nested timer delay for every 96 KiB.
+                if (deadline === undefined || performance.now() >= deadline) {
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                    if (signal?.aborted) throw new DOMException('Catalogue read aborted', 'AbortError');
+                    deadline = performance.now() + SLICE_MS;
+                }
             }
         }
         const tail = JSON.parse(pending + decoder.decode());

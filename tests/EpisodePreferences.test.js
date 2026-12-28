@@ -382,6 +382,69 @@ test('Home revalidates old notification cards and Details does not open a newly 
     assert.equal(home._els.newEpisodesSection.style.display, 'none');
 });
 
+test('repeated notification activation shares the pending read and moving focus cancels it', async t => {
+    const { register } = await import('node:module');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { App } = await import('../src/main.js');
+    const { element, app } = fixture(t);
+    const session = {};
+    const mount = t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(auth, 'getSession', () => session);
+    t.mock.method(EpisodeNotificationsService, 'isEnabled', () => true);
+    t.mock.method(EpisodeNotificationsService, 'isSubscribed', () => true);
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => [{ seriesId: '3' }, { seriesId: '4' }]);
+    const requests = [];
+    t.mock.method(SeriesService, 'getEpisodeAccess', options => new Promise(resolve => requests.push({ options, resolve })));
+
+    const home = new HomePage();
+    const previous = Object.assign(element('button'), { dataset: { newSeriesId: '3' } });
+    const next = Object.assign(element('button'), { dataset: { newSeriesId: '4' } });
+    const status = element('span');
+    home._container = app;
+    home._els = { episodeOpeningStatus: status };
+    home._buildFocusGrid();
+    home._rows[3] = [previous, next];
+    home._setFocus(3, 0);
+    const nav = new App();
+    nav._container = app;
+    nav._currentPage = home;
+
+    const first = nav._showDetails({ notificationSeriesId: '3', type: 'series' });
+    const repeat = nav._showDetails({ notificationSeriesId: '3', type: 'series' });
+    assert.equal(requests.length, 1);
+    assert.ok(status.textContent);
+    assert.equal(requests[0].options.signal.aborted, false);
+    home._setFocus(3, 1);
+    assert.equal(status.textContent, '');
+    assert.equal(requests[0].options.signal.aborted, true);
+    const second = nav._showDetails({ notificationSeriesId: '4', type: 'series' });
+    assert.equal(requests.length, 2);
+    requests[0].resolve(new Map([['3', { series_id: '3' }]]));
+    await Promise.all([first, repeat]);
+    assert.equal(mount.mock.callCount(), 0);
+    assert.ok(status.textContent);
+    home._onKeyDown({ key: 'Escape' });
+    assert.equal(status.textContent, '');
+    assert.equal(requests[1].options.signal.aborted, true);
+    const retry = nav._showDetails({ notificationSeriesId: '4', type: 'series' });
+    assert.equal(requests.length, 3);
+    requests[1].resolve(new Map([['4', { series_id: '4' }]]));
+    await second;
+    assert.equal(mount.mock.callCount(), 0);
+    assert.ok(status.textContent);
+    requests[2].resolve(new Map([['4', { series_id: '4' }]]));
+    await retry;
+    assert.equal(status.textContent, '');
+    assert.equal(mount.mock.callCount(), 1);
+    assert.equal(mount.mock.calls[0].arguments[1].item.series_id, '4');
+});
+
 test('Home counts and saved cards use one fresh catalogue while a check requests only followed series info', async t => {
     const { fixture } = await import('./helpers/SettingsDom.js');
     const { default: auth } = await import('../src/api/XtreamAuth.js');

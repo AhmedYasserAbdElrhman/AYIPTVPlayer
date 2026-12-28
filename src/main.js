@@ -199,7 +199,7 @@ export class App {
                 this._playlistAccess?.access.revoke();
                 this._scope?.playlists?.cancel();
                 this._episodes.hide();
-                this._notificationDetailsRequest?.abort();
+                this._cancelNotificationDetails();
                 this._currentPage?.onBackground?.();
                 const playlists = this._scope?.playlists;
                 if (this._playlist()) {
@@ -616,7 +616,7 @@ export class App {
         }
         clearPlayback();
         this._episodes.hide();
-        this._notificationDetailsRequest?.abort();
+        this._cancelNotificationDetails();
         this._savedPageId = this._savedPageState = null;
         const settingsOpen = this._currentPage?.constructor.PAGE_ID === PAGES.SETTINGS;
         // Keep the Settings return destination while dropping the old source's tab and card.
@@ -642,12 +642,12 @@ export class App {
         return access?.status().enabled ? { access, prompt: this._familyPrompt } : undefined;
     }
 
-    async _familyAdmission(family, target, { automatic = false, verifiedItem } = {}) {
+    async _familyAdmission(family, target, { automatic = false, verifiedItem, requested = () => true } = {}) {
         const { access, prompt } = family;
         const page = this._currentPage;
         const sameAccount = XtreamAuth.captureSessionGuard();
         const current = () => page === this._currentPage && sameAccount() && !document.hidden &&
-            access === accountScope()?.family;
+            access === accountScope()?.family && requested();
         try {
             const resolve = async fresh => (await familyCatalogue(access, target.type, current, { fresh }))?.entries.get(target.id);
             const entry = verifiedItem ? { target, item: verifiedItem } : await resolve(access.hasLocks(target.type));
@@ -659,47 +659,66 @@ export class App {
         } catch { return null; }
     }
 
+    _cancelNotificationDetails() {
+        const request = this._notificationDetailsRequest;
+        this._notificationDetailsRequest = null;
+        request?.controller.abort();
+    }
+
     async _showDetails(itemInfo, skipPush) {
         if (this._playlist()) return;
-        const family = this._family();
-        const fromPage = this._currentPage;
-        let details = itemInfo;
-        if (itemInfo.notificationSeriesId != null) {
-            const seriesId = String(itemInfo.notificationSeriesId);
-            const page = this._currentPage;
-            const sessionCurrent = XtreamAuth.captureSessionGuard();
-            this._notificationDetailsRequest?.abort();
-            const request = this._notificationDetailsRequest = new AbortController();
-            const current = () => sessionCurrent() && page === this._currentPage && !document.hidden &&
-                this._notificationDetailsRequest === request && !request.signal.aborted;
-            const allowed = () => current() && XtreamAuth.isAuthenticated() && !viewingPrivacy().hideRecent &&
-                EpisodeNotificationsService.isEnabled() && EpisodeNotificationsService.isSubscribed(seriesId) &&
-                EpisodeNotificationsService.getNewEpisodes().some(result => String(result.seriesId) === seriesId);
+        const seriesId = itemInfo.notificationSeriesId == null ? null : String(itemInfo.notificationSeriesId);
+        const page = this._currentPage;
+        const pending = this._notificationDetailsRequest;
+        if (seriesId !== null && pending?.seriesId === seriesId && pending.page === page &&
+            pending.skipPush === skipPush && pending.current()) return;
+        this._cancelNotificationDetails();
+        if (seriesId === null) return this._openDetails(itemInfo, skipPush);
+
+        const sessionCurrent = XtreamAuth.captureSessionGuard();
+        const controller = new AbortController();
+        const { signal } = controller;
+        const current = () => sessionCurrent() && page === this._currentPage && !document.hidden &&
+            this._notificationDetailsRequest === request && !signal.aborted;
+        const request = this._notificationDetailsRequest = { page, seriesId, skipPush, controller, current };
+        const allowed = () => current() && XtreamAuth.isAuthenticated() && !viewingPrivacy().hideRecent &&
+            EpisodeNotificationsService.isEnabled() && EpisodeNotificationsService.isSubscribed(seriesId) &&
+            EpisodeNotificationsService.getNewEpisodes().some(result => String(result.seriesId) === seriesId);
+        try {
             let item;
-            try {
-                if (allowed()) {
-                    const access = await SeriesService.getEpisodeAccess({ current, signal: request.signal, seriesIds: [seriesId] });
+            if (allowed()) {
+                if (!skipPush) page?.showEpisodeOpening?.(seriesId, controller);
+                try {
+                    const access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: [seriesId] });
                     item = access.get(seriesId);
-                }
-            } catch { /* Keep the previous screen when the provider cannot verify access. */ }
+                } catch { /* Keep the previous screen if the provider cannot verify access. */ }
+            }
             if (!current()) return;
-            const admitted = !!item && allowed();
-            this._notificationDetailsRequest = null;
-            if (!admitted) {
+            if (!item || !allowed()) {
+                this._cancelNotificationDetails();
                 if (skipPush) WebOSBackHandler.requestBack();
                 else page?.onForeground?.();
                 return;
             }
-            details = { ...itemInfo, item, type: 'series' };
+            await this._openDetails(itemInfo, skipPush, { details: { ...itemInfo, item, type: 'series' }, current, allowed });
+        } finally {
+            if (this._notificationDetailsRequest === request) this._cancelNotificationDetails();
         }
+    }
+
+    async _openDetails(itemInfo, skipPush, { details = itemInfo, current = () => true, allowed = current } = {}) {
+        const family = this._family();
+        const fromPage = this._currentPage;
         let familyDetails;
         let navigationInfo = itemInfo;
         if (family) {
             const target = familyTarget(family.access, details.type, details.item);
             const admitted = await this._familyAdmission(family, target, {
                 automatic: skipPush, verifiedItem: itemInfo.notificationSeriesId != null ? details.item : undefined,
+                requested: allowed,
             });
-            if (!admitted) {
+            if (!current()) return;
+            if (!admitted || !allowed()) {
                 if (skipPush && this._currentPage === fromPage) WebOSBackHandler.requestBack();
                 return;
             }
@@ -896,6 +915,7 @@ export class App {
 
         // Handle WebOS back button via History API popstate
         document.addEventListener(EVENTS.WEBOS_BACK, async (e) => {
+            this._cancelNotificationDetails();
             const state = e.detail.state;
             // Auth guard: if not authenticated, any back navigation goes to login.
             // This prevents old history entries from showing authenticated pages
@@ -1097,8 +1117,7 @@ export class App {
 
     _destroyCurrent(nextPage) {
         this._familyPrompt?.cancel({ history: false });
-        this._notificationDetailsRequest?.abort();
-        this._notificationDetailsRequest = null;
+        this._cancelNotificationDetails();
         if (this._currentPage?.destroy) {
             this._currentPage.destroy();
         }

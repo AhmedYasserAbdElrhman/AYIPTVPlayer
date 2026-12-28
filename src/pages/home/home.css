@@ -666,6 +666,11 @@
     flex-shrink: 0;
 }
 
+.home-row__status {
+    color: var(--text-secondary);
+    font-size: calc(21px * var(--text-scale, 1));
+}
+
 /* Compact cards — the 1080p layout has limited vertical space */
 #row-new-episodes .recent-card {
     width: calc(220px * var(--text-scale, 1));

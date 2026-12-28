@@ -156,6 +156,7 @@ class HomePage {
     }
 
     onBackground() {
+        this._episodeOpening?.controller.abort();
         if (this._view) {
             this._background = true;
             this._loadGeneration = null;
@@ -192,6 +193,7 @@ class HomePage {
     }
 
     destroy() {
+        this._episodeOpening?.controller.abort();
         this._isDestroyed = true;
         if (this._cancelEpisodeReturn) this._container?.removeEventListener('click', this._cancelEpisodeReturn, true);
         this._view?.feature?.destroy();
@@ -247,6 +249,7 @@ class HomePage {
             redHint: this._container.querySelector('#red-hint'),
             newEpisodesSection: this._container.querySelector('#row-new-episodes'),
             newEpisodesList: this._container.querySelector('#new-episodes-list'),
+            episodeOpeningStatus: this._container.querySelector('#episode-opening-status'),
         };
     }
 
@@ -380,6 +383,7 @@ class HomePage {
 
     _onKeyDown(e) {
         const action = mapRemoteEvent(e);
+        if (action === RemoteActions.BACK) this._episodeOpening?.controller.abort();
         if (this._progressPicker) return;
         if (this.signOutPicker?.opening || this.signOutPicker?.root) {
             if (this.signOutPicker.opening && action === RemoteActions.BACK && !e.repeat) {
@@ -484,6 +488,8 @@ class HomePage {
     _setFocus(row, col) {
         const target = this._rows[row]?.[col];
         if (!target) return;
+        const opening = this._episodeOpening;
+        if (opening && target.dataset.newSeriesId !== opening.seriesId) opening.controller.abort();
 
         if (this._prevFocused) {
             this._prevFocused.classList.remove('focused');
@@ -1159,13 +1165,30 @@ class HomePage {
         if (this._prevFocused !== this._newEpisodeCards[col]) this._setFocus(3, col);
     }
 
+    showEpisodeOpening(seriesId, controller) {
+        const container = this._container;
+        const status = this._els.episodeOpeningStatus;
+        const onFocus = event => {
+            if (event.target.dataset?.newSeriesId !== seriesId) controller.abort();
+        };
+        this._episodeOpening = { seriesId, controller };
+        controller.signal.addEventListener('abort', () => {
+            container?.removeEventListener('focusin', onFocus);
+            if (this._episodeOpening?.controller !== controller) return;
+            this._episodeOpening = null;
+            if (status) status.textContent = '';
+        }, { once: true });
+        container?.addEventListener('focusin', onFocus);
+        if (status) status.textContent = t('loading');
+    }
+
     _openNewSeries(seriesId) {
         if (!this._rows[3]?.length || this._background) return;
         const item = this._newEpisodeItems.find(
             r => String(r.seriesId) === String(seriesId)
         );
         if (!item || !this._accountCurrent() || !canShowEpisodes()) return;
-        if (this._view) this._setFocus(3, this._newEpisodeItems.indexOf(item));
+        this._setFocus(3, this._newEpisodeItems.indexOf(item));
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.SHOW_DETAILS, {
                 detail: {

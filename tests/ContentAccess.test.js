@@ -621,19 +621,60 @@ test('hide and return leave the current episode and progress active while old ne
     page._historyEntry = { contentId: '21', contentType: 'episode' };
     const progress = t.mock.method(page, '_stopProgressTracking', () => {});
     let resolve;
-    t.mock.method(SeriesService, 'getEpisodeAccess', () => new Promise(done => { resolve = done; }));
+    const read = t.mock.method(SeriesService, 'getEpisodeAccess', () => new Promise(done => { resolve = done; }));
     const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => assert.fail('Stale next episode constructed a source'));
     const next = page._nextEpisode();
     assert.equal(page._episodeIdx, 0);
     assert.equal(progress.mock.callCount(), 0);
     doc.hidden = true;
     page.onBackground();
+    assert.equal(read.mock.calls[0].arguments[0].signal.aborted, true);
     doc.hidden = false;
     resolve(new Map([['1', { series_id: '1', category_id: '4' }]]));
     await next;
     assert.equal(page._episodeIdx, 0);
     assert.equal(page._historyEntry.contentId, '21');
     assert.equal(url.mock.callCount(), 0);
+});
+
+test('repeated next waits on one fresh provider read and commits the verified replacement once', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    const page = new PlayerPage({ family: { access, target: series } });
+    page._seriesId = '1';
+    page._season = '1';
+    page._episodes = [{ id: '21' }, { id: '22' }];
+    page._historyEntry = { contentId: '21', contentType: 'episode' };
+    const progress = t.mock.method(page, '_stopProgressTracking', () => {});
+    const requests = [];
+    t.mock.method(SeriesService, 'getEpisodeAccess', options => new Promise(resolve => requests.push({ options, resolve })));
+    const verify = t.mock.method(SeriesService, 'getPlaybackEpisode', async () => {
+        const episodes = [{ id: '21' }, { id: '22', title: 'Fresh episode' }];
+        return { episodes, episode: episodes[1], index: 1, extension: 'mkv' };
+    });
+    const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://synthetic.invalid/fresh.mkv');
+    const load = t.mock.method(page, '_preparePlayback', () => {});
+    t.mock.method(page, '_startProgressTracking', () => {});
+
+    const first = page._nextEpisode();
+    const repeat = page._nextEpisode();
+    assert.equal(requests.length, 1);
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(progress.mock.callCount(), 0);
+    assert.equal(verify.mock.callCount(), 0);
+    assert.equal(url.mock.callCount(), 0);
+    requests[0].resolve(new Map([['1', { series_id: '1', category_id: '4' }]]));
+    await Promise.all([first, repeat]);
+    assert.equal(verify.mock.callCount(), 1);
+    assert.equal(verify.mock.calls[0].arguments[0].contentId, '22');
+    assert.equal(page._episodeIdx, 1);
+    assert.equal(progress.mock.callCount(), 1);
+    assert.deepEqual(url.mock.calls[0].arguments, ['22', 'mkv']);
+    assert.equal(load.mock.callCount(), 1);
+    assert.equal(load.mock.calls[0].arguments[0].episodeTitle, 'Fresh episode');
 });
 
 test('cancelled PIN replacement clears a verified proof reservation and can retry a transient write denial', async t => {
