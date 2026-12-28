@@ -96,7 +96,7 @@ class LiveTVPage {
         this._catIdx = 0;
         this._chIdx = 0;
         this._prev = null;
-        this._focusRevision = 0;
+        this._browseInput = { focus: 0, categorySearch: 0, channelSearch: 0 };
         this._inputActive = false;
 
         // Data
@@ -167,17 +167,19 @@ class LiveTVPage {
         this._clockStart();
         this._setupImgObserver();
 
+        this._focusTo(0, 0);
+        const inputAtOpen = { ...this._browseInput };
+
         // Player mounts inside the panel slot
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = t('loadingChannels');
-        this._focusTo(0, 0);
         if (this._playlist) {
-            this._playlistOpening = { unavailable, selectedChannel };
+            this._playlistOpening = { unavailable, selectedChannel, inputAtOpen };
             const loading = this._loadPlaylistOpening();
             if (selectedChannel) await loading;
         } else {
-            this._loadData(unavailable);
+            this._loadData(unavailable, inputAtOpen);
         }
     }
 
@@ -186,7 +188,7 @@ class LiveTVPage {
         if (!opening || opening.attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
         const attempt = opening.attempt = {};
         try {
-            const loaded = await this._loadData(opening.unavailable);
+            const loaded = await this._loadData(opening.unavailable, opening.inputAtOpen);
             if (opening.attempt !== attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
             this._playlistOpening = null;
             if (!loaded || !opening.selectedChannel) return;
@@ -423,7 +425,7 @@ class LiveTVPage {
         }
     }
 
-    _applyRestoredState({ restoreFocus = true } = {}) {
+    _applyRestoredState({ restoreFocus = true, categoryQuery, channelQuery } = {}) {
         const s = this._restoreState;
         if (!s) return;
         this._restoreState = null;
@@ -431,9 +433,9 @@ class LiveTVPage {
         if (s.activeCat && this._catEls.some(el => el.dataset.cid === String(s.activeCat))) {
             this._pickCat(String(s.activeCat), false);
         }
-        this._el.catSearch.value = this._catQ = s.catQ || '';
+        this._el.catSearch.value = this._catQ = categoryQuery ?? s.catQ ?? '';
         this._filterCats();
-        this._el.chSearch.value = this._chQ = s.chQ || '';
+        this._el.chSearch.value = this._chQ = channelQuery ?? s.chQ ?? '';
         this._filterCh(s.chScrollTop || 0);
         this._el.catList.scrollTop = s.catScrollTop || 0;
         this._catIdx = Math.max(0, Math.min(s.catIdx || 0, this._visCatEls.length - 1));
@@ -712,10 +714,12 @@ class LiveTVPage {
 
         // Search inputs
         this._el.catSearch.addEventListener('input', () => {
+            this._browseInput.categorySearch++;
             this._catQ = this._el.catSearch.value;
             this._filterCats();
         });
         this._el.chSearch.addEventListener('input', () => {
+            this._browseInput.channelSearch++;
             this._chQ = this._el.chSearch.value;
             this._debouncedFilterCh();
         });
@@ -758,8 +762,7 @@ class LiveTVPage {
 
     /* ═══════════════ DATA ═══════════════ */
 
-    async _loadData(unavailable) {
-        const focusRevision = this._focusRevision;
+    async _loadData(unavailable, inputAtOpen = { ...this._browseInput }) {
         const access = this._family ?? this._timelineAccess;
         // Verify once for this visit, including before the first lock is added.
         const fresh = !this._playlist && Boolean(access);
@@ -806,9 +809,14 @@ class LiveTVPage {
             this._el.count.textContent = countLabel('channel', this._allStreams.length);
 
             this._renderCats();
-            const restoreFocus = this._focusRevision === focusRevision && !this._inputActive;
+            const { focus, categorySearch, channelSearch } = this._browseInput;
+            const restoreFocus = focus === inputAtOpen.focus && !this._inputActive;
             if (this._restoreState) {
-                await this._applyRestoredState({ restoreFocus });
+                await this._applyRestoredState({
+                    restoreFocus,
+                    categoryQuery: categorySearch !== inputAtOpen.categorySearch ? this._catQ : undefined,
+                    channelQuery: channelSearch !== inputAtOpen.channelSearch ? this._chQ : undefined,
+                });
             } else {
                 const category = initialCategory({
                     preference: values['browse.startCategory.live'], last: values['browse.lastCategory.live'],
@@ -1121,11 +1129,13 @@ class LiveTVPage {
             this._catStreams = this._byCat.get(catId) || [];
         }
 
-        this._chQ = '';
-        if (this._el.chSearch) this._el.chSearch.value = '';
         this._viewStreams = this._catStreams;
         this._chIdx = 0;
-        if (render) this._renderCh();
+        if (render) {
+            this._chQ = '';
+            if (this._el.chSearch) this._el.chSearch.value = '';
+            this._renderCh();
+        }
         this._player.refreshChannelNavigation();
         this._syncGuideChannel();
     }
@@ -1828,7 +1838,7 @@ class LiveTVPage {
     /* ═══════════════ FOCUS — 2 DOM writes max ═══════════════ */
 
     _focusTo(region, index) {
-        this._focusRevision++;
+        this._browseInput.focus++;
         this._categorySidebar.clearLockFocus();
         // Remove old
         if (this._prev) {
