@@ -97,17 +97,17 @@ test('damaged scoped records fall back to Sidebar while disabled and legacy buil
     assert.equal(app._currentPage._appStyle, undefined);
 });
 
-test('scoped composition registers the full picker in both supported builds and keeps legacy opt-out', t => {
+test('scoped composition enables App Style and playlist sources by default', t => {
     fixture(t);
     const values = new Map();
     const original = globalThis.localStorage;
     globalThis.localStorage = { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
     t.after(() => { globalThis.localStorage = original; });
-    assert.equal(createApp(null, { enabled: false })._scope, null);
-    for (const playlists of [false, true]) {
-        const app = createApp(null, { enabled: true, playlists });
-        assert.equal(app._scope.settingsOptions.capabilities[id], true);
-    }
+    const app = createApp(null);
+    assert.ok(app._scope);
+    assert.equal(app._scope.settingsOptions.capabilities[id], true);
+    assert.equal(typeof app._scope.playlists.hydrate, 'function');
+    assert.equal(typeof app._scope.playlists.management.list, 'function');
 });
 
 test('a styled Home departure captures one account-local focus anchor without modifying History', async t => {
