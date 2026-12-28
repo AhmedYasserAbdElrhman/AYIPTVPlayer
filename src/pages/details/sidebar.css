@@ -67,7 +67,6 @@
 .details-page[data-style=sidebar][data-kind=movie] #details-actions,
 .details-page[data-style=sidebar][data-kind=series] #details-actions {
     gap: 10px 14px;
-    overflow: visible;
 }
 
 .details-page[data-style=sidebar][data-kind=movie] #details-actions {
@@ -76,6 +75,7 @@
 
 .details-page[data-style=sidebar][data-kind=series] #details-actions {
     flex-wrap: nowrap;
+    overflow-x: auto;
 }
 
 .details-page[data-style=sidebar][data-kind=movie] #details-actions button,
@@ -84,8 +84,6 @@
     padding: 12px 20px;
     font-size: calc(22px * var(--detail-scale));
     line-height: 1.2;
-    white-space: normal;
-    overflow-wrap: anywhere;
     text-align: start;
 }
 
@@ -95,12 +93,13 @@
 }
 
 .details-page[data-style=sidebar][data-kind=series] #details-actions button {
-    flex-shrink: 1;
-    min-width: 0;
+    flex-shrink: 0;
+    white-space: nowrap;
 }
 
 .details-page[data-style=sidebar][data-kind=series] #details-actions .details-play--continue {
-    flex-shrink: 2;
+    flex-shrink: 1;
+    min-width: calc(155px * var(--detail-scale));
     max-width: 43%;
 }
 

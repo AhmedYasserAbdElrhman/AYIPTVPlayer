@@ -20,13 +20,15 @@ test('Sidebar styles assign the movie poster and the vertical series rail to the
     assert.match(rail, /overflow-y:\s*auto/);
 });
 
-test('Sidebar keeps series actions on one row and lets the button labels wrap', () => {
+test('Sidebar preserves short action labels and lets the Continue title wrap', () => {
     assert.ok(existsSync(stylesheet), 'Sidebar needs its own stylesheet');
     const css = readFileSync(stylesheet, 'utf8');
     const row = css.match(/\[data-kind=series\] #details-actions\s*\{[^}]*flex-wrap:\s*nowrap[^}]*\}/);
-    const button = css.match(/\[data-kind=series\] #details-actions button\s*\{([^}]+)\}/)?.[1] || '';
+    const button = css.match(/\[data-kind=series\] #details-actions button\s*\{[^}]*white-space:\s*nowrap[^}]*\}/);
+    const preview = css.match(/\.details-play--continue span\s*\{[^}]*white-space:\s*normal[^}]*\}/);
     assert.ok(row, 'series actions should stay together horizontally');
-    assert.match(button, /white-space:\s*normal/);
+    assert.ok(button, 'keep short labels intact');
+    assert.ok(preview, 'let the episode title use another line');
 });
 
 for (const { lang, forward, reverse } of [

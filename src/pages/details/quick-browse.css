@@ -28,7 +28,7 @@
     line-height: 1.25;
     text-align: start;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
 }
 
 .details-page[data-style=quick-browse] #details-actions .details-play {
@@ -49,6 +49,11 @@
 
 .details-page[data-style=quick-browse] .details-summary .details-fav--active,
 .details-page[data-style=quick-browse] .details-summary .details-reset:not(.focused) {
+    color: var(--text-secondary);
+}
+
+.details-page[data-style=quick-browse] .details-summary .details-reset svg,
+.details-page[data-style=quick-browse] .details-summary .details-fav--active svg {
     color: var(--text-error);
 }
 

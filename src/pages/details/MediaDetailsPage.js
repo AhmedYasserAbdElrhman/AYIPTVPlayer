@@ -894,7 +894,8 @@ class MediaDetailsPage {
         this._el.meta.innerHTML = parts.join('');
     }
 
-    _renderPlot(plot) {
+    _renderPlot(value) {
+        const plot = typeof value === 'string' ? value.trim() : '';
         if (this._appStyle === 'quick-browse' && this._type === 'movie') this._el.storyLabel.hidden = !plot;
         this._el.plot.textContent = plot;
         this._el.plot.style.display = plot ? '' : 'none';
