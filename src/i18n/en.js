@@ -65,6 +65,8 @@ export default Object.freeze({
     back: "Back",
     seasons: "Seasons",
     episodes: "Episodes",
+    detailsProgress: "Watched",
+    detailsUnavailable: "Some details are unavailable.",
     loadingDetails: "Loading details…",
     newBadge: "NEW",
     liveReconnect: 'Reconnect',

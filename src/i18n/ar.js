@@ -65,6 +65,8 @@ export default Object.freeze({
     back: "رجوع",
     seasons: "المواسم",
     episodes: "الحلقات",
+    detailsProgress: "نسبة المشاهدة",
+    detailsUnavailable: "بعض التفاصيل غير متاحة.",
     loadingDetails: "جارٍ تحميل التفاصيل…",
     newBadge: "جديد",
     liveReconnect: 'إعادة الاتصال',
