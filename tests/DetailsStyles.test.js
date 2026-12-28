@@ -72,3 +72,16 @@ test('only a successful access report denying this title clears an already mount
     key('ArrowDown');
     assert.equal(play.length, 0);
 });
+
+test('an obsolete receipt cannot clear a newly admitted view on the same controller', async t => {
+    const { page, app } = detailsFixture(t, 'sidebar');
+    const item = { series_id: '27', category_id: '4' };
+    const first = { current: () => true };
+    await page.mount(app, { item, type: 'series' }, first);
+    page._clearDetailsView();
+    const fresh = { ...item, category_id: '8' };
+    await page._mountDetails(fresh);
+    page.onAccessDenied(first);
+    assert.equal(page._item, fresh);
+    assert.ok(page._episodeWindow);
+});

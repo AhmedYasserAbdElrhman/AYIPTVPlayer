@@ -873,7 +873,7 @@ export class App {
             const viewing = this._viewingTitle;
             const denied = viewing?.membership.observeSeries(seriesIds, entries);
             const page = this._currentPage;
-            if (denied && page instanceof MediaDetailsPage && viewing.page === page) page.onAccessDenied();
+            if (denied && page instanceof MediaDetailsPage && viewing.page === page) page.onAccessDenied(viewing.membership);
             if (page instanceof HomePage) page.observeEpisodeAccess(seriesIds, entries);
         });
         if (this._scope?.playlists) window.addEventListener('storage', async event => {

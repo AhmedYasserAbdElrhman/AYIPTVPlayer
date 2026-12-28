@@ -98,7 +98,7 @@ class MediaDetailsPage {
 
     async _mountDetails(item, detailsFocus, membership) {
         const container = this._container;
-        const view = this._detailsView = {};
+        const view = this._detailsView = { membership };
         const current = () => this._detailsView === view && this._container === container &&
             !this._isDestroyed && this._accountCurrent() && (!this._family || !globalThis.document?.hidden);
         this._item = item;
@@ -174,8 +174,8 @@ class MediaDetailsPage {
         }
     }
 
-    onAccessDenied() {
-        if (!this._isDestroyed) this._hideProtected();
+    onAccessDenied(membership) {
+        if (membership && this._detailsView?.membership === membership) this._hideProtected();
     }
 
     _hideProtected() {
