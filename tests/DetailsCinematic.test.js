@@ -60,6 +60,8 @@ test('Cinematic CSS scopes the full-bleed artwork and strip to the mounted style
     }
     assert.match(css, /\.details-bg::after\s*\{[^}]*linear-gradient/);
     assert.match(css, /\[dir=rtl\][^{]*\{[^}]*--cinematic-scrim-direction:\s*to left/);
+    // 1180 px of summary plus 96 px of safe area occupies 66.5% of the TV viewport.
+    assert.match(css, /rgba\(0, 0, 0, 0\.7\) 67%, transparent 82%/);
     assert.match(css, /\.details-backdrop-image\s*\{[^}]*object-fit:\s*cover/);
     assert.match(css, /\.details-poster\.details-poster--cover-fallback\s*\{[^}]*display:\s*block/);
     assert.match(css, /\.details-seasons\s*\{[^}]*overflow-x:\s*auto/);

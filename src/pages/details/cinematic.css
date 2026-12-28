@@ -31,7 +31,7 @@
         linear-gradient(to bottom, rgba(0, 0, 0, 0.68), transparent 25%),
         linear-gradient(var(--cinematic-scrim-direction),
             var(--bg-primary), rgba(0, 0, 0, var(--cinematic-scrim-strength)) 39%,
-            rgba(0, 0, 0, 0.66) 56%, transparent 82%);
+            rgba(0, 0, 0, 0.7) 67%, transparent 82%);
 }
 
 .details-page[data-style=cinematic] .details-backdrop-image {
