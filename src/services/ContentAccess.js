@@ -274,6 +274,16 @@ export function createContentAccess({ binding, sourceId = binding.sourceId, stor
                 } };
             }, authorized);
         },
+        captureMembershipGuard() {
+            try {
+                const state = read();
+                const generation = epoch;
+                return () => {
+                    try { return read() === state && epoch === generation; }
+                    catch { return false; }
+                };
+            } catch { return () => false; }
+        },
         hasCategoryLocks(type) {
             try { return read().groupTypes.has(type); }
             catch { return true; }

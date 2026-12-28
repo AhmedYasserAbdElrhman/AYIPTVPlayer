@@ -23,6 +23,7 @@ import LiveService from '../../api/LiveService.js';
 import VodService from '../../api/VodService.js';
 import SeriesService from '../../api/SeriesService.js';
 import { canShowEpisodes, observeEpisodes, readEpisodes } from '../../services/EpisodeFeed.js';
+import { captureTitleMembership } from '../../services/TitleMembership.js';
 import { createHomeArtworkCache, createHomeArtworkWarmup } from '../../integrations/settings/HomeArtworkStorage.js';
 
 const FIRST_SCREEN_CARDS = 8;
@@ -195,6 +196,7 @@ class HomePage {
     destroy() {
         this._episodeOpening?.controller.abort();
         this._isDestroyed = true;
+        this._newEpisodeMembership?.clear();
         if (this._cancelEpisodeReturn) this._container?.removeEventListener('click', this._cancelEpisodeReturn, true);
         this._view?.feature?.destroy();
         this._view = null;
@@ -348,10 +350,10 @@ class HomePage {
             this._stopEpisodes = observeEpisodes({
                 family: this._family,
                 refresh: () => this._renderNewEpisodes(),
-                update: cards => {
+                update: (cards, access) => {
                     this._episodeAccess?.abort();
                     this._episodeAccess = null;
-                    this._applyEpisodeResults(cards);
+                    this._applyEpisodeResults(cards, { access });
                 },
             });
         }
@@ -1084,8 +1086,12 @@ class HomePage {
         const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden &&
             this._episodeAccess === controller && !controller.signal.aborted;
         try {
-            const cards = await readEpisodes({ current, signal: controller.signal, family: this._family, sharePending });
-            if (current()) this._applyEpisodeResults(cards);
+            let access;
+            const cards = await readEpisodes({
+                current, signal: controller.signal, family: this._family, sharePending,
+                verified: verified => { access = verified; },
+            });
+            if (current()) this._applyEpisodeResults(cards, { access });
         } catch {
             if (current()) this._applyEpisodeResults([]);
         } finally {
@@ -1093,7 +1099,14 @@ class HomePage {
         }
     }
 
-    _applyEpisodeResults(results, { keepTab = false } = {}) {
+    _applyEpisodeResults(results, { keepTab = false, access } = {}) {
+        this._newEpisodeMembership = new Map();
+        for (const card of results) {
+            if (card.familyProtected) continue;
+            const id = String(card.seriesId);
+            const membership = captureTitleMembership('series', access?.get(id));
+            if (membership) this._newEpisodeMembership.set(id, membership);
+        }
         const section = this._els.newEpisodesSection;
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
@@ -1163,6 +1176,15 @@ class HomePage {
         const match = results.findIndex(result => result.seriesId === focusedSeries);
         const col = match >= 0 ? match : Math.min(this._focusCol, results.length - 1);
         if (this._prevFocused !== this._newEpisodeCards[col]) this._setFocus(3, col);
+    }
+
+    observeEpisodeAccess(seriesIds, entries) {
+        for (const membership of this._newEpisodeMembership?.values() ?? []) membership.observeSeries(seriesIds, entries);
+    }
+
+    getEpisodeMembership(seriesId) {
+        if (this._isDestroyed || this._background || !canShowEpisodes()) return;
+        return this._newEpisodeMembership?.get(seriesId);
     }
 
     showEpisodeOpening(seriesId, controller) {

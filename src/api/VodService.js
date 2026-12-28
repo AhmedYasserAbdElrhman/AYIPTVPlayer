@@ -14,6 +14,7 @@ const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
  */
 class VodService {
     constructor() {
+        this.catalogueRevision = 0;
         this._cache = new Cache(Settings.api.cacheTTL);
     }
 
@@ -75,10 +76,12 @@ class VodService {
     }
 
     refreshCatalogue(current) {
+        ++this.catalogueRevision;
         return refreshCatalogue(this._cache, CATALOGUE, current);
     }
 
     clearCache() {
+        ++this.catalogueRevision;
         this._cache.clear();
     }
 }

@@ -382,6 +382,48 @@ test('Home revalidates old notification cards and Details does not open a newly 
     assert.equal(home._els.newEpisodesSection.style.display, 'none');
 });
 
+test('an already verified Home notification checks categories without repeating the full list', async t => {
+    const { register } = await import('node:module');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { default: HomePage } = await import('../src/pages/home/home.js');
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { App } = await import('../src/main.js');
+    const { element, app } = fixture(t);
+    const session = {};
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    t.mock.method(auth, 'getSession', () => session);
+    t.mock.method(EpisodeNotificationsService, 'isEnabled', () => true);
+    t.mock.method(EpisodeNotificationsService, 'isSubscribed', () => true);
+    t.mock.method(EpisodeNotificationsService, 'getNewEpisodes', () => [
+        { seriesId: '3', episodeId: '5', season: '1' },
+    ]);
+    const requests = t.mock.method(client, 'execute', async endpoint => {
+        await Promise.resolve();
+        if (endpoint.action === 'get_series_categories') return [{ category_id: '2' }];
+        assert.equal(endpoint.action, 'get_series');
+        return [{ series_id: '3', category_id: '2', name: 'Verified title' }];
+    });
+    const home = new HomePage();
+    home._container = app;
+    home._els = { newEpisodesSection: element(), newEpisodesList: element() };
+    home._buildFocusGrid();
+    await home._renderNewEpisodes();
+
+    const nav = new App();
+    nav._container = app;
+    nav._currentPage = home;
+    const details = t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+    await nav._showDetails({ notificationSeriesId: '3', type: 'series' });
+    assert.equal(details.mock.callCount(), 1);
+    assert.equal(details.mock.calls[0].arguments[1].item.name, 'Verified title');
+    assert.deepEqual(requests.mock.calls.map(call => call.arguments[0].action), [
+        'get_series_categories', 'get_series', 'get_series_categories',
+    ]);
+});
+
 test('repeated notification activation shares the pending read and moving focus cancels it', async t => {
     const { register } = await import('node:module');
     register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));

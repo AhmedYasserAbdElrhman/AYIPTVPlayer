@@ -18,6 +18,8 @@ const CATALOGUE = [CATEGORIES, COMPLETE_LIST];
  */
 class SeriesService {
     constructor() {
+        this.catalogueRevision = 0;
+        this._accessObservers = new Set();
         this._cache = new Cache(Settings.api.cacheTTL);
         this._requestCatalogue = this._requestCatalogue.bind(this);
     }
@@ -68,15 +70,32 @@ class SeriesService {
         }
     }
 
+    observeEpisodeAccess(listener) {
+        this._accessObservers.add(listener);
+        return () => this._accessObservers.delete(listener);
+    }
+
+    _publishEpisodeAccess(seriesIds, entries) {
+        for (const listener of this._accessObservers) listener(seriesIds, entries);
+    }
+
     /** Only initial reads may join an in-flight catalogue. Playback and publication need a new sample. */
     async getEpisodeAccess({ current, signal, seriesIds, sharePending = false }) {
-        if (!current() || signal?.aborted) return new Map();
+        const active = () => current() && !signal?.aborted;
+        if (!active()) return new Map();
         const options = { current, signal, bypassHttpCache: true };
-        const documents = sharePending ? await this._sharedCatalogue(signal) :
-            await Promise.all(CATALOGUE.map(([, endpoint]) => client.execute(endpoint, options)));
-        if (!documents || !current() || signal?.aborted) return new Map();
-        const [categories, series] = documents;
-        return accessibleSeries(categories, series, seriesIds);
+        let entries;
+        try {
+            const documents = sharePending ? await this._sharedCatalogue(signal) :
+                await Promise.all(CATALOGUE.map(([, endpoint]) => client.execute(endpoint, options)));
+            if (!documents || !active()) return new Map();
+            entries = accessibleSeries(...documents, seriesIds);
+        } catch (error) {
+            if (active()) this._publishEpisodeAccess(seriesIds, null);
+            throw error;
+        }
+        this._publishEpisodeAccess(seriesIds, entries);
+        return entries;
     }
 
     /**
@@ -140,10 +159,12 @@ class SeriesService {
     }
 
     refreshCatalogue(current) {
+        ++this.catalogueRevision;
         return refreshCatalogue(this._cache, CATALOGUE, current, this._requestCatalogue);
     }
 
     clearCache() {
+        ++this.catalogueRevision;
         this._cache.clear();
     }
 }

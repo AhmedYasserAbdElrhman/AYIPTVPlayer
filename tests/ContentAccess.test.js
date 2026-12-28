@@ -743,6 +743,164 @@ test('repeated next waits on one fresh provider read and commits the verified re
     assert.equal(load.mock.calls[0].arguments[0].episodeTitle, 'Fresh episode');
 });
 
+for (const familyEnabled of [false, true]) {
+    test('verified series Details, Play, Next and Back use one full catalogue with family ' +
+        (familyEnabled ? 'enabled' : 'disabled'), async t => {
+        const { register } = await import('node:module');
+        register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+        const { App } = await import('../src/main.js');
+        const { configureAccountScope } = await import('../src/services/AccountScope.js');
+        const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+        const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+        const { default: HomePage } = await import('../src/pages/home/home.js');
+        const { default: auth } = await import('../src/api/XtreamAuth.js');
+        const { default: client } = await import('../src/api/XtreamClient.js');
+        const { default: SeriesService } = await import('../src/api/SeriesService.js');
+        const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
+        const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
+        const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+        const { app, element, pop } = domFixture(t);
+        const { open } = await fixture();
+        const access = open();
+        if (familyEnabled) {
+            await access.activate(PIN);
+            await access.setLock({ ...series, id: '7' }, true, PIN);
+        }
+        configureAccountScope({ capture: () => owner, isCurrent: () => true, family: access, dispose() {} });
+        t.after(() => configureAccountScope(null));
+        const session = {};
+        t.mock.method(auth, 'getSession', () => session);
+        t.mock.method(auth, 'isAuthenticated', () => true);
+        t.mock.method(notifications, 'isEnabled', () => true);
+        t.mock.method(notifications, 'isSubscribed', () => true);
+        t.mock.method(notifications, 'getNewEpisodes', () => [{ seriesId: '1', episodeId: '22', season: '1' }]);
+        const episodes = [{ id: '21' }, { id: '22', container_extension: 'mkv' }];
+        let categoryLocked = false;
+        let catalogued = true;
+        const requests = t.mock.method(client, 'execute', async endpoint => {
+            await Promise.resolve();
+            switch (endpoint.action) {
+                case 'get_series_categories': return [{ category_id: '4', locked: categoryLocked }];
+                case 'get_series': return catalogued ? [{ series_id: '1', category_id: '4' }] : [];
+                case 'get_series_info': return { info: { series_id: '1' }, episodes: { 1: episodes } };
+                default: assert.fail(endpoint.action);
+            }
+        });
+        t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+        t.mock.method(PlayerPage.prototype, 'mount', async function (_container, info) {
+            this._historyEntry = info;
+            this._episodes = info.episodes;
+            this._episodeIdx = info.episodeIdx;
+            this._seriesId = info.seriesId;
+            this._season = info.season;
+            t.mock.method(this, '_stopProgressTracking', () => {});
+            t.mock.method(this, '_startProgressTracking', () => {});
+            t.mock.method(this, '_preparePlayback', next => { this._historyEntry = next; });
+        });
+        const home = new HomePage();
+        home._container = app;
+        home._els = { newEpisodesSection: element(), newEpisodesList: element() };
+        home._buildFocusGrid();
+        const router = new App();
+        router._container = app;
+        router._currentPage = home;
+        router._bindGlobalEvents();
+        navigation.pushPageState('home');
+        await home._renderNewEpisodes();
+        await router._showDetails({ notificationSeriesId: '1', type: 'series' });
+        assert.ok(router._currentPage instanceof MediaDetailsPage);
+        await router._showPlayer({
+            title: 'Synthetic', contentType: 'episode', contentId: '21', seriesId: '1', season: '1',
+            episodes, episodeIdx: 0,
+        });
+        const player = router._currentPage;
+        assert.ok(player instanceof PlayerPage);
+        await player._nextEpisode();
+        assert.equal(player._historyEntry.contentId, '22');
+        assert.match(player._historyEntry.url, /\.mkv$/);
+        await player._prevEpisode();
+        assert.equal(player._historyEntry.contentId, '21');
+
+        const restore = t.mock.method(router, '_showDetails');
+        pop();
+        await restore.mock.calls[0].result;
+        assert.ok(router._currentPage instanceof MediaDetailsPage);
+        assert.deepEqual(requests.mock.calls.map(call => call.arguments[0].action), [
+            'get_series_categories', 'get_series', 'get_series_categories',
+            'get_series_categories', 'get_series_info', 'get_series_categories', 'get_series_info',
+            'get_series_categories', 'get_series_info', 'get_series_categories',
+        ]);
+        categoryLocked = true;
+        await router._showPlayer({
+            title: 'Synthetic', contentType: 'episode', contentId: '21', seriesId: '1', season: '1',
+        });
+        assert.ok(router._currentPage instanceof MediaDetailsPage);
+        assert.equal(requests.mock.calls.at(-1).arguments[0].action, 'get_series_categories');
+
+        categoryLocked = false;
+        await router._showDetails({ notificationSeriesId: '1', type: 'series' });
+        catalogued = false;
+        await SeriesService.getEpisodeAccess({ seriesIds: ['1'], current: () => true });
+        const before = requests.mock.callCount();
+        await router._showPlayer({
+            title: 'Synthetic', contentType: 'episode', contentId: '21', seriesId: '1', season: '1',
+        });
+        assert.ok(router._currentPage instanceof MediaDetailsPage);
+        assert.deepEqual(requests.mock.calls.slice(before).map(call => call.arguments[0].action), [
+            'get_series_categories', 'get_series',
+        ]);
+    });
+}
+
+test('movie Details verifies the provider row first and Play rechecks its category without the full list', async t => {
+    const { register } = await import('node:module');
+    register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+    const { App } = await import('../src/main.js');
+    const { configureAccountScope } = await import('../src/services/AccountScope.js');
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: VodService } = await import('../src/api/VodService.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { app } = domFixture(t);
+    const { open } = await fixture();
+    const access = open();
+    await access.activate(PIN);
+    configureAccountScope({ capture: () => owner, isCurrent: () => true, family: access, dispose() {} });
+    t.after(() => { configureAccountScope(null); VodService.clearCache(); });
+    const session = {};
+    t.mock.method(auth, 'getSession', () => session);
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    const requests = t.mock.method(client, 'execute', async endpoint => {
+        if (endpoint.action === 'get_vod_categories') return [{ category_id: '4' }];
+        assert.equal(endpoint.action, 'get_vod_streams');
+        return [{ stream_id: '27', category_id: '4', name: 'Verified movie' }];
+    });
+    const details = t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+    t.mock.method(PlayerPage.prototype, 'mount', async () => {});
+    const router = new App();
+    router._container = app;
+    await router._showDetails({ type: 'movie', item: { stream_id: '27', category_id: '8', name: 'Unverified' } });
+    assert.equal(details.mock.calls[0].arguments[1].item.name, 'Verified movie');
+    assert.equal(details.mock.calls[0].arguments[1].item.category_id, '4');
+    const play = { contentType: 'movie', contentId: '27', url: VodService.getStreamUrl('27', 'mp4') };
+    await router._showPlayer(play);
+    assert.ok(router._currentPage instanceof PlayerPage);
+    assert.deepEqual(requests.mock.calls.map(call => call.arguments[0].action), [
+        'get_vod_categories', 'get_vod_streams', 'get_vod_categories',
+    ]);
+
+    await router._showDetails({ type: 'movie', item: { stream_id: '27' } });
+    VodService.clearCache();
+    const before = requests.mock.callCount();
+    await router._showPlayer(play);
+    assert.ok(router._currentPage instanceof PlayerPage);
+    assert.deepEqual(requests.mock.calls.slice(before).map(call => call.arguments[0].action), [
+        'get_vod_categories', 'get_vod_streams',
+    ]);
+});
+
 test('cancelled PIN replacement clears a verified proof reservation and can retry a transient write denial', async t => {
     const { open, storage } = await fixture();
     const access = open();

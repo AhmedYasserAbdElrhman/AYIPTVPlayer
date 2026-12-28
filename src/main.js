@@ -24,6 +24,7 @@ import './components/FamilyPrompt/FamilyPrompt.css';
 import { admitFamilyItem } from './components/FamilyPrompt/familyAdmission.js';
 import { familyTarget, familyPlayTarget, familySavedTarget } from './services/FamilyTargets.js';
 import { familyCatalogue } from './api/FamilyCatalogue.js';
+import { captureTitleMembership, checkTitleMembership } from './services/TitleMembership.js';
 import XtreamAuth from './api/XtreamAuth.js';
 import LiveService from './api/LiveService.js';
 import XtreamClient from './api/XtreamClient.js';
@@ -194,6 +195,7 @@ export class App {
             if (!document.hidden) this._retentionMaintenance?.run();
             if (!XtreamAuth.isAuthenticated()) return;
             if (document.hidden) {
+                this._viewingTitle?.membership.revoke();
                 this._familyPrompt?.cancel();
                 accountScope()?.family?.revoke();
                 this._playlistAccess?.access.revoke();
@@ -642,7 +644,7 @@ export class App {
         return access?.status().enabled ? { access, prompt: this._familyPrompt } : undefined;
     }
 
-    async _familyAdmission(family, target, { automatic = false, verifiedItem, requested = () => true } = {}) {
+    async _familyAdmission(family, target, { automatic = false, verifiedItem, fresh = false, requested = () => true } = {}) {
         const { access, prompt } = family;
         const page = this._currentPage;
         const sameAccount = XtreamAuth.captureSessionGuard();
@@ -650,7 +652,7 @@ export class App {
             access === accountScope()?.family && requested();
         try {
             const resolve = async fresh => (await familyCatalogue(access, target.type, current, { fresh }))?.entries.get(target.id);
-            const entry = verifiedItem ? { target, item: verifiedItem } : await resolve(access.hasLocks(target.type));
+            const entry = verifiedItem ? { target, item: verifiedItem } : await resolve(fresh || access.hasLocks(target.type));
             if (!entry) return null;
             const needsProof = !access.allows(entry.target);
             if (!await admitFamilyItem(access, entry.target, prompt, current, { automatic })) return null;
@@ -665,7 +667,7 @@ export class App {
         request?.controller.abort();
     }
 
-    async _showDetails(itemInfo, skipPush) {
+    async _showDetails(itemInfo, skipPush, returnMembership) {
         if (this._playlist()) return;
         const seriesId = itemInfo.notificationSeriesId == null ? null : String(itemInfo.notificationSeriesId);
         const page = this._currentPage;
@@ -673,7 +675,18 @@ export class App {
         if (seriesId !== null && pending?.seriesId === seriesId && pending.page === page &&
             pending.skipPush === skipPush && pending.current()) return;
         this._cancelNotificationDetails();
-        if (seriesId === null) return this._openDetails(itemInfo, skipPush);
+        if (seriesId === null) {
+            if (!returnMembership) return this._openDetails(itemInfo, skipPush);
+            const sessionCurrent = XtreamAuth.captureSessionGuard();
+            const current = () => page === this._currentPage && sessionCurrent() && !document.hidden &&
+                WebOSBackHandler.resolveState(history.state)?.entryId === this._viewingTitle?.entryId;
+            const target = familyTarget({}, itemInfo.type, itemInfo.item);
+            const membership = await checkTitleMembership(returnMembership, itemInfo.type, target.id, current);
+            if (!current()) return;
+            if (membership === null) return WebOSBackHandler.requestBack();
+            const details = membership ? { ...itemInfo, item: membership.item } : itemInfo;
+            return this._openDetails(itemInfo, skipPush, { details, current, membership, fresh: !membership });
+        }
 
         const sessionCurrent = XtreamAuth.captureSessionGuard();
         const controller = new AbortController();
@@ -685,12 +698,17 @@ export class App {
             EpisodeNotificationsService.isEnabled() && EpisodeNotificationsService.isSubscribed(seriesId) &&
             EpisodeNotificationsService.getNewEpisodes().some(result => String(result.seriesId) === seriesId);
         try {
-            let item;
+            let item, membership;
             if (allowed()) {
                 if (!skipPush) page?.showEpisodeOpening?.(seriesId, controller);
                 try {
-                    const access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: [seriesId] });
-                    item = access.get(seriesId);
+                    const known = returnMembership ?? (page instanceof HomePage && page.getEpisodeMembership(seriesId));
+                    if (known) membership = await checkTitleMembership(known, 'series', seriesId, allowed, signal);
+                    if (membership === undefined) {
+                        const access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds: [seriesId] });
+                        item = access.get(seriesId);
+                        membership = captureTitleMembership('series', item);
+                    } else if (membership) item = membership.item;
                 } catch { /* Keep the previous screen if the provider cannot verify access. */ }
             }
             if (!current()) return;
@@ -700,28 +718,33 @@ export class App {
                 else page?.onForeground?.();
                 return;
             }
-            await this._openDetails(itemInfo, skipPush, { details: { ...itemInfo, item, type: 'series' }, current, allowed });
+            await this._openDetails(itemInfo, skipPush, {
+                details: { ...itemInfo, item, type: 'series' }, current, allowed, membership,
+            });
         } finally {
             if (this._notificationDetailsRequest === request) this._cancelNotificationDetails();
         }
     }
 
-    async _openDetails(itemInfo, skipPush, { details = itemInfo, current = () => true, allowed = current } = {}) {
+    async _openDetails(itemInfo, skipPush, { details = itemInfo, current = () => true, allowed = current, membership, fresh = false } = {}) {
         const family = this._family();
         const fromPage = this._currentPage;
+        const authorized = () => allowed() && (!membership || membership.current());
+        if (!authorized()) return;
         let familyDetails;
         let navigationInfo = itemInfo;
         if (family) {
             const target = familyTarget(family.access, details.type, details.item);
             const admitted = await this._familyAdmission(family, target, {
-                automatic: skipPush, verifiedItem: itemInfo.notificationSeriesId != null ? details.item : undefined,
-                requested: allowed,
+                automatic: skipPush, verifiedItem: (membership || itemInfo.notificationSeriesId != null) ? details.item : undefined,
+                requested: authorized, fresh,
             });
             if (!current()) return;
-            if (!admitted || !allowed()) {
+            if (!admitted || !authorized()) {
                 if (skipPush && this._currentPage === fromPage) WebOSBackHandler.requestBack();
                 return;
             }
+            if (!membership) membership = captureTitleMembership(details.type, admitted.item);
             familyDetails = { ...family, target: admitted.target };
             details = { ...details, item: admitted.item };
             navigationInfo = {
@@ -729,9 +752,12 @@ export class App {
                 notificationSeriesId: itemInfo.notificationSeriesId, detailsFocus: details.detailsFocus,
             };
         }
-        this._leaveForContent(PAGES.DETAILS);
+        this._leaveForContent(PAGES.DETAILS, membership);
         this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork'], familyDetails);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
+        if (membership?.current()) this._viewingTitle = {
+            page: this._currentPage, membership, entryId: WebOSBackHandler.resolveState(history.state)?.entryId,
+        };
         await this._currentPage.mount(this._container, details);
     }
 
@@ -739,7 +765,7 @@ export class App {
         const page = this._currentPage;
         const sameAccount = XtreamAuth.captureSessionGuard();
         const current = () => sameAccount() && page === this._currentPage && !document.hidden &&
-            family.access === accountScope()?.family && family.access.allows(target);
+            (!family || family.access === accountScope()?.family && family.access.allows(target));
         try {
             const episode = await SeriesService.getPlaybackEpisode(input, { current });
             return episode && current() ? episode : null;
@@ -749,38 +775,62 @@ export class App {
     async _showPlayer(streamInfo, recovery = false, priorAdmission) {
         if (this._playlist()) return;
         const family = this._family();
+        const page = this._currentPage;
+        const viewing = this._viewingTitle;
+        const sessionCurrent = XtreamAuth.captureSessionGuard();
+        const target = familyPlayTarget(family?.access ?? {}, streamInfo);
+        const routeCurrent = () => page === this._currentPage && sessionCurrent() && !document.hidden;
+        const sameTitle = !recovery && viewing?.page === page && page instanceof MediaDetailsPage &&
+            viewing.membership.target.type === target.type && viewing.membership.target.id === target.id;
+        let membership;
+        if (sameTitle) {
+            membership = await checkTitleMembership(viewing.membership, target.type, target.id, routeCurrent);
+            if (!routeCurrent() || membership === null) return;
+            if (!membership && !family) {
+                try {
+                    const catalogue = await familyCatalogue({}, target.type, routeCurrent, { fresh: true });
+                    membership = captureTitleMembership(target.type, catalogue?.entries.get(target.id)?.item);
+                } catch { return; }
+                if (!membership || !routeCurrent()) return;
+            }
+        }
+        const admitted = membership ?? (family && (priorAdmission ??
+            await this._familyAdmission(family, target, { automatic: recovery, fresh: sameTitle })));
+        if (family && (!admitted || admitted.target.id !== target.id || admitted.target.type !== target.type ||
+            !family.access.allows(admitted.target))) return;
+        if ((family || membership) && streamInfo.contentType === 'episode') {
+            const fresh = priorAdmission?.episode ?? await this._verifyFamilyEpisode(family, admitted.target, streamInfo);
+            if (!routeCurrent()) return;
+            if (!fresh || String(fresh.episode.id) !== String(streamInfo.contentId) ||
+                fresh.seriesId !== admitted.target.id || fresh.season !== String(streamInfo.season) ||
+                family && !family.access.allows(admitted.target) || membership && !membership.current()) {
+                membership?.revoke();
+                return;
+            }
+            streamInfo = {
+                ...streamInfo, episodes: fresh.episodes, episodeIdx: fresh.index,
+                episodeTitle: fresh.episode.title || fresh.episode.name || '',
+                episodeNumber: fresh.episode.episode_num ?? fresh.episode.sort,
+                url: SeriesService.getEpisodeUrl(fresh.episode.id, fresh.extension),
+            };
+        }
         let familyPlayback;
         if (family) {
-            const target = familyPlayTarget(family.access, streamInfo);
-            const admitted = priorAdmission ?? await this._familyAdmission(family, target, { automatic: recovery });
-            if (!admitted || admitted.target.id !== target.id || admitted.target.type !== target.type ||
-                !family.access.allows(admitted.target)) return;
-            if (streamInfo.contentType === 'episode') {
-                const fresh = priorAdmission?.episode ?? await this._verifyFamilyEpisode(family, admitted.target, streamInfo);
-                if (!fresh || String(fresh.episode.id) !== String(streamInfo.contentId) ||
-                    fresh.seriesId !== admitted.target.id || fresh.season !== String(streamInfo.season) ||
-                    !family.access.allows(admitted.target)) return;
-                streamInfo = {
-                    ...streamInfo, episodes: fresh.episodes, episodeIdx: fresh.index,
-                    episodeTitle: fresh.episode.title || fresh.episode.name || '',
-                    episodeNumber: fresh.episode.episode_num ?? fresh.episode.sort,
-                    url: SeriesService.getEpisodeUrl(fresh.episode.id, fresh.extension),
-                };
-            }
             if (streamInfo.contentType !== 'live' &&
                 !capturePlaybackReference(streamInfo, accountScope()?.capture(), Settings)) return;
             if (family.access.isLocked(admitted.target)) clearPlayback();
             familyPlayback = { access: family.access, target: admitted.target };
         }
         this._playerFromDetails = WebOSBackHandler.resolveState(history.state)?.page === PAGES.DETAILS;
-        this._leaveForContent();
+        this._leaveForContent(undefined, membership);
         const bridge = accountScope()?.bridge;
         this._currentPage = new PlayerPage({
             reader: bridge?.reader, navigation: bridge ? WebOSBackHandler : undefined,
             liveSession: bridge ? () => XtreamAuth.getSession() : undefined,
             activatePending: bridge?.activatePending, saveFit: saveDefaultFit(bridge),
-            createTrackAdapter: this._createTrackAdapter, family: familyPlayback,
+            createTrackAdapter: this._createTrackAdapter, family: familyPlayback, membership,
         });
+        if (membership) this._viewingTitle = { page: this._currentPage, membership, entryId: viewing.entryId };
         WebOSBackHandler.pushPageState(PAGES.PLAYER);
         await this._currentPage.mount(this._container, streamInfo, recovery);
     }
@@ -819,6 +869,11 @@ export class App {
     // ─── Global events ───────────────────────────────────────────
 
     _bindGlobalEvents() {
+        SeriesService.observeEpisodeAccess((seriesIds, entries) => {
+            this._viewingTitle?.membership.observeSeries(seriesIds, entries);
+            const page = this._currentPage;
+            if (page instanceof HomePage) page.observeEpisodeAccess(seriesIds, entries);
+        });
         if (this._scope?.playlists) window.addEventListener('storage', async event => {
             const source = this._scope.playlists;
             const bound = this._scope.capture();
@@ -984,8 +1039,14 @@ export class App {
                     }
                     case PAGES.DETAILS:
                         if (state.itemInfo) {
-                            const detailsFocus = this._currentPage?.getDetailsFocus?.(state.itemInfo.detailsFocus);
-                            this._showDetails(detailsFocus ? { ...state.itemInfo, detailsFocus } : state.itemInfo, true);
+                            const page = this._currentPage;
+                            const detailsFocus = page?.getDetailsFocus?.(state.itemInfo.detailsFocus);
+                            const viewing = this._viewingTitle;
+                            const membership = page instanceof PlayerPage && page.isAccountCurrent() &&
+                                viewing?.page === page && viewing.entryId === state.entryId ? viewing.membership : undefined;
+                            const itemInfo = detailsFocus ? { ...state.itemInfo, detailsFocus } : state.itemInfo;
+                            if (membership) this._showDetails(itemInfo, true, membership);
+                            else this._showDetails(itemInfo, true);
                         } else {
                             window.history.back();
                         }
@@ -1028,6 +1089,17 @@ export class App {
         const family = this._family();
         const entry = viewingPrivacy().hideRecent ? null : WatchHistoryService.getById(itemId);
         const scopedLive = accountScope()?.bridge?.reader;
+        if (entry?.contentType === 'episode' && entry.seriesId) {
+            return this._showDetails({
+                item: {
+                    series_id: entry.seriesId,
+                    id: entry.seriesId,
+                    name: entry.seriesName || entry.name,
+                    cover: entry.thumbnail || '',
+                },
+                type: 'series',
+            });
+        }
         if (entry) {
             const admitted = family && await this._familyAdmission(family, familySavedTarget(family.access, entry));
             if (family && !admitted) return;
@@ -1047,16 +1119,6 @@ export class App {
                     contentId: entry.contentId,
                     contentType: 'live',
                     thumbnail: entry.thumbnail,
-                });
-            } else if (entry.contentType === 'episode' && entry.seriesId) {
-                this._showDetails({
-                    item: {
-                        series_id: entry.seriesId,
-                        id: entry.seriesId,
-                        name: entry.seriesName || entry.name,
-                        cover: entry.thumbnail || '',
-                    },
-                    type: 'series',
                 });
             } else {
                 this._showPlayer({
@@ -1107,19 +1169,22 @@ export class App {
         }
     }
 
-    _leaveForContent(nextPage) {
+    _leaveForContent(nextPage, membership) {
         const page = this._currentPage;
         if (page?._appStyle && page.constructor.PAGE_ID === PAGES.HOME) {
             this._homeReturn = page.getSettingsReturn({ focus: true });
         }
-        this._destroyCurrent(nextPage);
+        this._destroyCurrent(nextPage, membership);
     }
 
-    _destroyCurrent(nextPage) {
+    _destroyCurrent(nextPage, membership) {
+        const prior = this._viewingTitle?.membership;
+        if (prior !== membership) prior?.revoke();
+        this._viewingTitle = null;
         this._familyPrompt?.cancel({ history: false });
         this._cancelNotificationDetails();
         if (this._currentPage?.destroy) {
-            this._currentPage.destroy();
+            this._currentPage.destroy({ continuingTitle: membership });
         }
         this._currentPage = null;
         // Reuse is opt-in. A page from another source or with family controls

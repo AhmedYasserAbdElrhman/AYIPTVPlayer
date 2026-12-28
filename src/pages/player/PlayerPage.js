@@ -14,6 +14,7 @@ import { capturePlaybackReference } from '../../services/PlaybackReference.js';
 import VideoPlayer from '../../components/VideoPlayer/VideoPlayer.js';
 import SeriesService from '../../api/SeriesService.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
+import { checkTitleMembership } from '../../services/TitleMembership.js';
 import WatchHistoryService from '../../services/WatchHistoryService.js';
 import WatchHistoryEntry from '../../models/WatchHistoryEntry.js';
 import PlaybackProgressService from '../../services/PlaybackProgressService.js';
@@ -53,8 +54,9 @@ const PROGRESS_INTERVAL = 10_000; // save progress every 10s
 class PlayerPage {
     static PAGE_ID = 'player';
 
-    constructor({ reader, navigation, liveSession, activatePending, saveFit, createTrackAdapter, family } = {}) {
+    constructor({ reader, navigation, liveSession, activatePending, saveFit, createTrackAdapter, family, membership } = {}) {
         this._family = family;
+        this._titleMembership = membership;
         this._liveSession = liveSession;
         this._activatePending = activatePending;
         this._reader = reader;
@@ -130,7 +132,9 @@ class PlayerPage {
         this._container.innerHTML = '<div class="player-page" id="player-page"></div>';
 
         const root = this._container.querySelector('#player-page');
-        if (this._family) this._familyMount = { interrupted: !!globalThis.document?.hidden };
+        if (this._family || this._titleMembership && streamInfo?.contentType === 'episode') {
+            this._familyMount = { interrupted: !!globalThis.document?.hidden };
+        }
         await this._player.mount(root, () => !this._isDestroyed && this._accountCurrent());
         if (this._isDestroyed || !this._accountCurrent()) {
             this._player.destroy();
@@ -212,7 +216,9 @@ class PlayerPage {
         this._startProgressTracking();
     }
 
-    destroy() {
+    destroy({ continuingTitle } = {}) {
+        if (this._titleMembership !== continuingTitle) this._titleMembership?.revoke();
+        this._titleMembership = null;
         const mounted = this._familyMount;
         this._familyMount = null;
         mounted?.wake?.();
@@ -270,6 +276,7 @@ class PlayerPage {
     }
 
     onBackground() {
+        this._titleMembership?.revoke();
         if (this._isDestroyed) return;
         if (this._familyMount) {
             this._familyMount.interrupted = true;
@@ -327,13 +334,15 @@ class PlayerPage {
             mount.interrupted = false;
             const current = () => alive() && !mount.interrupted && !globalThis.document?.hidden;
             try {
-                const verified = await this._verifyFamilyMedia(this._familyMediaDescriptor(info), current);
+                const media = this._familyMediaDescriptor(info);
+                const verified = this._family ? await this._verifyFamilyMedia(media, current)
+                    : await this._verifyEpisodeSwitch(media, current, undefined, false);
                 if (!alive()) return null;
                 if (!current()) continue;
                 if (!verified) return null;
                 const url = verified.source?.();
                 if (info.contentType === 'catchup' && !url) return null;
-                this._family = { ...this._family, target: verified.target };
+                if (this._family) this._family = { ...this._family, target: verified.target };
                 return { url };
             } catch {
                 if (current()) return null;
@@ -350,10 +359,11 @@ class PlayerPage {
         const current = () => this._familyForeground === view && this._familyMedia === info &&
             this.isAccountCurrent() && this._player.isActive() && !globalThis.document?.hidden;
         try {
-            const verified = await this._verifyFamilyMedia(info, current);
+            const verified = this._family ? await this._verifyFamilyMedia(info, current)
+                : await this._verifyEpisodeSwitch(info, current, undefined, false);
             if (!current()) return;
             if (!verified) return this._blockFamilyPlayback();
-            this._family = { ...this._family, target: verified.target };
+            if (this._family) this._family = { ...this._family, target: verified.target };
             this._familyForeground = null;
             this._player.setAccessPending(false);
             this._continueForeground();
@@ -390,13 +400,36 @@ class PlayerPage {
         return { target: verified, episode };
     }
 
+    async _verifyEpisodeSwitch(info, current, signal, useMembership = true) {
+        const id = String(info.seriesId);
+        const membership = useMembership && this._titleMembership
+            ? await checkTitleMembership(this._titleMembership, 'series', id, current, signal) : undefined;
+        if (!current() || membership === null) return null;
+        if (!membership && this._family) return this._verifyFamilyMedia(info, current, signal);
+        const access = accountScope()?.family ?? this._family?.access;
+        const item = membership?.item ??
+            (await SeriesService.getEpisodeAccess({ current, signal, seriesIds: [id] })).get(id);
+        if (!item) return null;
+        const target = familyTarget(access ?? {}, 'series', item);
+        const allowed = () => current() && target.id === id && (!membership || membership.current()) &&
+            (!access || !access.status().enabled || !access.isLocked(target));
+        if (!allowed()) return null;
+        try {
+            const episode = await SeriesService.getPlaybackEpisode(info, { current: allowed, signal });
+            if (episode && allowed() && (!info.extension || info.extension === episode.extension)) return { episode, target };
+        } catch { /* A rejected episode observation ends membership reuse. */ }
+        if (current()) membership?.revoke();
+        return null;
+    }
+
     async _authorizeFamilyMediaReopen(info, decoderCurrent) {
         const current = () => decoderCurrent() && info === this._familyMedia && !this._familyForeground &&
             this.isAccountCurrent() && !globalThis.document?.hidden;
         try {
-            const verified = await this._verifyFamilyMedia(info, current);
+            const verified = this._family ? await this._verifyFamilyMedia(info, current)
+                : await this._verifyEpisodeSwitch(info, current, undefined, false);
             if (!verified || !current()) return { reason: 'family-protected' };
-            this._family = { ...this._family, target: verified.target };
+            if (this._family) this._family = { ...this._family, target: verified.target };
             if (info.contentType === 'catchup') {
                 const url = verified.source?.();
                 return url ? { allowed: true, url } : { reason: 'family-protected' };
@@ -661,7 +694,8 @@ class PlayerPage {
         this._activatePending?.();
         if (record) this._recordHistory(info, info.historyCurrent);
         if (!this._reader && initial && !info.startPaused) this._showResumeAlertIfNeeded();
-        const media = this._family ? this._familyMediaDescriptor(info) : null;
+        const media = this._family || this._titleMembership && info.contentType === 'episode'
+            ? this._familyMediaDescriptor(info) : null;
         this._familyMedia = media;
         this._player.load({
             url: info.url,
@@ -853,7 +887,7 @@ class PlayerPage {
     _prevEpisode() {
         if (this._family && !this._family.access.allows(this._family.target)) return;
         if (!this._episodes || this._episodeIdx <= 0 || !this.isAccountCurrent() || !this._player.checkSleep()) return;
-        if (this._family) return this._loadEpisode(this._episodes[this._episodeIdx - 1]);
+        if (this._family || this._titleMembership) return this._loadEpisode(this._episodes[this._episodeIdx - 1]);
         this._stopProgressTracking();
         this._episodeIdx--;
         return this._loadEpisode(this._episodes[this._episodeIdx]);
@@ -862,7 +896,7 @@ class PlayerPage {
     _nextEpisode() {
         if (!this._episodes || this._episodeIdx >= this._episodes.length - 1 || !this.isAccountCurrent() ||
             !this._familyAllowed() || !this._player.checkSleep()) return;
-        if (this._family) {
+        if (this._family || this._titleMembership) {
             const next = eligibleNextEpisode(this._episodes, this._episodeIdx, this._historyEntry?.contentId, this._season);
             return next && this._loadEpisode(next);
         }
@@ -874,7 +908,7 @@ class PlayerPage {
     async _loadEpisode(episode) {
         if (!this.isAccountCurrent() || !episode || !this._familyAllowed()) return;
         let extension = episode.container_extension || 'mp4';
-        if (this._family) {
+        if (this._family || this._titleMembership) {
             if (this._familyForeground || globalThis.document?.hidden) return;
             const old = this._historyEntry;
             const contentId = String(episode.id);
@@ -887,7 +921,7 @@ class PlayerPage {
                 this.isAccountCurrent() && !this._familyForeground && !globalThis.document?.hidden && this._familyAllowed();
             let verified;
             try {
-                verified = await this._verifyFamilyMedia({
+                verified = await this._verifyEpisodeSwitch({
                     contentType: 'episode', seriesId: this._seriesId, season: this._season, contentId,
                 }, current, controller.signal);
                 if (!verified || !current() || !this._player.checkSleep() || !current()) return;
@@ -898,13 +932,13 @@ class PlayerPage {
             }
             const { episode: fresh, target } = verified;
             this._stopProgressTracking();
-            this._family = { ...this._family, target };
+            if (this._family) this._family = { ...this._family, target };
             episode = fresh.episode;
             this._episodes = fresh.episodes;
             this._episodeIdx = fresh.index;
             extension = fresh.extension;
         }
-        const ext = this._family || SUPPORTED_EXT.has(extension) ? extension : 'mp4';
+        const ext = this._family || this._titleMembership || SUPPORTED_EXT.has(extension) ? extension : 'mp4';
         const url = SeriesService.getEpisodeUrl(episode.id, ext);
         const epTitle = episode.title || episode.name;
 
