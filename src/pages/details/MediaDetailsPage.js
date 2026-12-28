@@ -85,15 +85,15 @@ class MediaDetailsPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, { item, type, detailsFocus }) {
+    async mount(container, { item, type, detailsFocus }, membership) {
         this._container = container;
         this._type = type;
         if (this._family && globalThis.document?.hidden) return this.onBackground();
         if (!this._familyAllowed()) return this._hideProtected();
-        return this._mountDetails(item, detailsFocus);
+        return this._mountDetails(item, detailsFocus, membership);
     }
 
-    async _mountDetails(item, detailsFocus) {
+    async _mountDetails(item, detailsFocus, membership) {
         const container = this._container;
         const view = this._detailsView = {};
         const current = () => this._detailsView === view && this._container === container &&
@@ -101,9 +101,10 @@ class MediaDetailsPage {
         this._item = item;
         this._favItem = this._buildFavItem();
 
-        await TemplateEngine.load('pages/details/details.html', container, current);
+        const admitted = () => current() && (!membership || membership.current());
+        await TemplateEngine.load('pages/details/details.html', container, admitted);
         if (!current()) return;
-        if (!this._familyAllowed()) return this._hideProtected();
+        if (!admitted() || !this._familyAllowed()) return this._hideProtected();
         this._cacheDom();
         this._populateInitial();
         const access = this._family?.access;
@@ -118,7 +119,8 @@ class MediaDetailsPage {
         this._setFocus();
 
         // Fetch full details
-        await this._loadDetails(detailsFocus, current);
+        await this._loadDetails(detailsFocus, admitted);
+        if (current() && !admitted()) this._hideProtected();
     }
 
     _familyAllowed() {

@@ -141,6 +141,10 @@ class PlayerPage {
             return;
         }
         this._rootEl = root;
+        if (this._titleMembership && !this._titleMembership.current() && !this._familyMount?.interrupted) {
+            this._familyMount = null;
+            return this._blockFamilyPlayback();
+        }
         let verified;
         if (this._familyMount && (this._familyMount.interrupted || streamInfo?.contentType === 'catchup')) {
             if (!globalThis.document?.hidden) this._showLiveBlocked({ reason: 'family-checking' });
@@ -416,7 +420,9 @@ class PlayerPage {
         if (!allowed()) return null;
         try {
             const episode = await SeriesService.getPlaybackEpisode(info, { current: allowed, signal });
-            if (episode && allowed() && (!info.extension || info.extension === episode.extension)) return { episode, target };
+            if (episode && allowed() && (!info.extension || info.extension === episode.extension)) {
+                return { episode, target, membership };
+            }
         } catch { /* A rejected episode observation ends membership reuse. */ }
         if (current()) membership?.revoke();
         return null;
@@ -924,7 +930,8 @@ class PlayerPage {
                 verified = await this._verifyEpisodeSwitch({
                     contentType: 'episode', seriesId: this._seriesId, season: this._season, contentId,
                 }, current, controller.signal);
-                if (!verified || !current() || !this._player.checkSleep() || !current()) return;
+                if (!verified || !current() || !this._player.checkSleep() || !current() ||
+                    verified.membership && !verified.membership.current()) return;
             } catch {
                 return; // Keep the active episode and its tracking on failed verification.
             } finally {

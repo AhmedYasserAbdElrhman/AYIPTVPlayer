@@ -1048,6 +1048,106 @@ test('an archive decoder retry requests a fresh checked URL and denies a moved c
     assert.equal(source.mock.callCount(), 1);
 });
 
+for (const type of ['series', 'movie']) {
+    test('invalidating admitted ' + type + ' during decoder mount constructs no source', async t => {
+        const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+        const { default: auth } = await import('../src/api/XtreamAuth.js');
+        const { default: SeriesService } = await import('../src/api/SeriesService.js');
+        const { default: VodService } = await import('../src/api/VodService.js');
+        const { captureTitleMembership } = await import('../src/services/TitleMembership.js');
+        const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+        const { app } = domFixture(t);
+        t.mock.method(auth, 'isAuthenticated', () => true);
+        const item = { stream_id: '27', series_id: '27', category_id: '4' };
+        const membership = captureTitleMembership(type, item);
+        assert.ok(membership);
+        const player = new PlayerPage({ membership });
+        let finish;
+        t.mock.method(player._player, 'mount', () => new Promise(resolve => { finish = resolve; }));
+        const load = t.mock.method(player._player, 'load', () => {});
+        t.mock.method(player, '_startProgressTracking', () => {});
+        const stream = type === 'series' ? {
+            contentType: 'episode', seriesId: '27', contentId: '3', season: '1', episodes: [{ id: '3' }],
+        } : { contentType: 'movie', contentId: '27' };
+        const opening = player.mount(app, { ...stream, url: 'https://synthetic.invalid/buffered.mp4' });
+        let refresh;
+        if (type === 'series') {
+            const { default: client } = await import('../src/api/XtreamClient.js');
+            t.mock.method(client, 'execute', async ({ action }) =>
+                action === 'get_series_categories' ? [{ category_id: '4' }] : [{ series_id: '27', category_id: '4' }]);
+            refresh = SeriesService.refreshCatalogue(() => true);
+            t.after(() => SeriesService.clearCache());
+        } else VodService.clearCache();
+        assert.equal(membership.current(), false);
+        finish();
+        await opening;
+        await refresh;
+        assert.equal(load.mock.callCount(), 0);
+    });
+}
+
+test('an admitted Details template does not paint or query after its membership is revoked', async t => {
+    const { default: MediaDetailsPage } = await import('../src/pages/details/MediaDetailsPage.js');
+    const { default: TemplateEngine } = await import('../src/utils/templateEngine.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: SeriesService } = await import('../src/api/SeriesService.js');
+    const { captureTitleMembership } = await import('../src/services/TitleMembership.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    const { app } = domFixture(t);
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    const item = { series_id: '27', category_id: '4' };
+    const membership = captureTitleMembership('series', item);
+    assert.ok(membership);
+    let finish;
+    t.mock.method(TemplateEngine, 'load', () => new Promise(resolve => { finish = resolve; }));
+    const page = new MediaDetailsPage();
+    const paint = t.mock.method(page, '_populateInitial', () => {});
+    const info = t.mock.method(SeriesService, 'getInfo', async () => ({}));
+    const opening = page.mount(app, { item, type: 'series' }, membership);
+    membership.observeSeries(['27'], new Map());
+    finish();
+    await opening;
+    assert.equal(paint.mock.callCount(), 0);
+    assert.equal(info.mock.callCount(), 0);
+});
+
+test('an admitted next episode cannot commit after membership is revoked between verification and load', async t => {
+    const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+    const { default: auth } = await import('../src/api/XtreamAuth.js');
+    const { default: client } = await import('../src/api/XtreamClient.js');
+    const { captureTitleMembership } = await import('../src/services/TitleMembership.js');
+    const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+    domFixture(t);
+    t.mock.method(auth, 'isAuthenticated', () => true);
+    const membership = captureTitleMembership('series', { series_id: '27', category_id: '4' });
+    assert.ok(membership);
+    const page = new PlayerPage({ membership });
+    const playing = page._historyEntry = { contentId: '21', contentType: 'episode' };
+    const episodes = page._episodes = [{ id: '21' }, { id: '22' }];
+    page._seriesId = '27';
+    page._season = '1';
+    t.mock.method(client, 'execute', async ({ action }) => {
+        if (action === 'get_series_categories') return [{ category_id: '4' }];
+        assert.equal(action, 'get_series_info');
+        return { episodes: { 1: episodes } };
+    });
+    const progress = t.mock.method(page, '_stopProgressTracking', () => {});
+    const load = t.mock.method(page, '_preparePlayback', () => {});
+    t.mock.method(page, '_startProgressTracking', () => {});
+    const verify = page._verifyEpisodeSwitch.bind(page);
+    t.mock.method(page, '_verifyEpisodeSwitch', async (...args) => {
+        const checked = await verify(...args);
+        assert.ok(checked);
+        membership.observeSeries(['27'], new Map());
+        return checked;
+    });
+    await page._nextEpisode();
+    assert.equal(progress.mock.callCount(), 0);
+    assert.equal(load.mock.callCount(), 0);
+    assert.equal(page._episodeIdx, 0);
+    assert.equal(page._historyEntry, playing);
+});
+
 test('a VOD mount interrupted by hiding constructs no player source before fresh admission on return', async t => {
     const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
     const { default: VodService } = await import('../src/api/VodService.js');

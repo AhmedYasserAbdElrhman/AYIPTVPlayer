@@ -81,9 +81,10 @@ class SeriesService {
 
     /** Only initial reads may join an in-flight catalogue. Playback and publication need a new sample. */
     async getEpisodeAccess({ current, signal, seriesIds, sharePending = false }) {
-        const active = () => current() && !signal?.aborted;
+        const catalogueRevision = this.catalogueRevision;
+        const active = () => current() && !signal?.aborted && catalogueRevision === this.catalogueRevision;
         if (!active()) return new Map();
-        const options = { current, signal, bypassHttpCache: true };
+        const options = { current: active, signal, bypassHttpCache: true };
         let entries;
         try {
             const documents = sharePending ? await this._sharedCatalogue(signal) :

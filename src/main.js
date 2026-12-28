@@ -758,7 +758,7 @@ export class App {
         if (membership?.current()) this._viewingTitle = {
             page: this._currentPage, membership, entryId: WebOSBackHandler.resolveState(history.state)?.entryId,
         };
-        await this._currentPage.mount(this._container, details);
+        await this._currentPage.mount(this._container, details, membership);
     }
 
     async _verifyFamilyEpisode(family, target, input) {
