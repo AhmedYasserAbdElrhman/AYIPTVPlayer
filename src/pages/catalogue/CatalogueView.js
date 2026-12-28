@@ -84,6 +84,9 @@ export default class CatalogueView {
                     const arrow = button('catalogue-control catalogue-strip-arrow', glyph, () => {
                         if (this.target(STRIP, index)) page._stepStrip(direction);
                     });
+                    arrow.addEventListener('focus', () => {
+                        if (this.target(STRIP, index)) page._setFocus(STRIP, index);
+                    });
                     arrow.setAttribute('aria-label', isRtl() ? ['العناوين السابقة', 'العناوين التالية'][index]
                         : ['Previous titles', 'Next titles'][index]);
                     arrows.append(arrow);

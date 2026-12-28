@@ -86,6 +86,8 @@ export default class CataloguePage {
         // Search
         this._searchQ = '';
         this._searchTid = null;
+        this._titleEditVersion = 0;
+        this._categoryEditVersion = 0;
     }
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
@@ -148,7 +150,7 @@ export default class CataloguePage {
         };
     }
 
-    _applyRestoredState(restoreFocus = true) {
+    _applyRestoredState(restoreFocus = true, { keepTitleQuery = false, keepCategoryQuery = false } = {}) {
         const s = this._restoreState;
         if (!s) return;
         this._restoreState = null;
@@ -163,19 +165,25 @@ export default class CataloguePage {
                 this._sort = s.sort;
                 this._applySort();
             }
-            this._view.categoryInput.value = this._categoryQ = this._view.drawer ? '' : s.categoryQ || '';
+            if (!keepCategoryQuery) {
+                this._view.categoryInput.value = this._categoryQ = this._view.drawer ? '' : s.categoryQ || '';
+            }
             this._filterCategories();
         }
-        this._searchQ = s.searchQ || '';
-        this._els.search.value = this._searchQ;
-        this._filterItems(s.scrollTop, { restoring: true });
+        if (!keepTitleQuery) this._els.search.value = this._searchQ = s.searchQ || '';
+        this._filterItems(keepTitleQuery ? 0 : s.scrollTop, { restoring: true });
 
         const focusedCategory = this._visCatEls.findIndex(el => el.dataset.catId === s.focusedCatId);
-        this._sidebarIdx = focusedCategory >= 0 ? focusedCategory : s.sidebarIdx ?? 0;
-        this._els.categoryList.scrollTop = s.catScrollTop || 0;
-        if (this._view?.horizontal) this._els.categoryList.scrollLeft = s.catScrollLeft || 0;
-        this._gridRow = s.gridRow || 0;
-        this._gridCol = s.gridCol || 0;
+        if (!keepCategoryQuery) {
+            this._sidebarIdx = s.sidebarIdx ?? 0;
+            this._els.categoryList.scrollTop = s.catScrollTop || 0;
+            if (this._view?.horizontal) this._els.categoryList.scrollLeft = s.catScrollLeft || 0;
+        }
+        if (focusedCategory >= 0) this._sidebarIdx = focusedCategory;
+        if (!keepTitleQuery) {
+            this._gridRow = s.gridRow || 0;
+            this._gridCol = s.gridCol || 0;
+        }
         // After a cold launch the provider may have inserted titles before this card.
         const restored = this._vlist?.getItemAtGrid(this._gridRow, this._gridCol);
         if (s.focusedId != null && String(this._adapter.id(restored)) !== s.focusedId) {
@@ -247,10 +255,12 @@ export default class CataloguePage {
         this._els.btnBack.addEventListener('click', () => this._goBack());
 
         this._bindSearch(this._els.search, SEARCH, value => {
+            this._titleEditVersion++;
             this._searchQ = value;
             this._debouncedFilter();
         });
         this._bindSearch(this._view?.categoryInput, CATEGORY_SEARCH, value => {
+            this._categoryEditVersion++;
             this._categoryQ = value;
             this._filterCategories();
         });
@@ -345,6 +355,8 @@ export default class CataloguePage {
         const fresh = Boolean(access);
         const request = this._familyLoad = {};
         const focusVersion = this._focusVersion;
+        const titleEditVersion = this._titleEditVersion;
+        const categoryEditVersion = this._categoryEditVersion;
         const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
             this._familyLoad === request && !globalThis.document?.hidden);
         try {
@@ -372,8 +384,12 @@ export default class CataloguePage {
             this._viewItems = this._allItems;
             if (fresh) this._activeCatId = null;
             this._renderCategories();
-            if (this._restoreState) this._applyRestoredState(restoreFocus);
-            else {
+            if (this._restoreState) {
+                this._applyRestoredState(restoreFocus, {
+                    keepTitleQuery: this._titleEditVersion !== titleEditVersion,
+                    keepCategoryQuery: this._categoryEditVersion !== categoryEditVersion,
+                });
+            } else {
                 const category = initialCategory({
                     preference: values['browse.startCategory.' + this._adapter.page], last: values['browse.lastCategory.' + this._adapter.page],
                     eligible: this._catEls.map(el => el.dataset.catId),
@@ -737,6 +753,7 @@ export default class CataloguePage {
         if (!length) return;
         this._gridCol = Math.max(0, Math.min(this._gridCol + direction, length - 1));
         this._setFocus(GRID);
+        this._prev?.focus({ preventScroll: true });
     }
 
     /* ═══════════════ DETAIL NAVIGATION ═══════════════ */
