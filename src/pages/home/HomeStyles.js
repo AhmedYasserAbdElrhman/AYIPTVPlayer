@@ -1,7 +1,7 @@
 import { featuredContent, sectionHeader } from '../../components/BrowseLayout/StyleViews.js';
 import { PAGES } from '../../config/AppConstants.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
-import { translate as t } from '../../i18n/translate.js';
+import { countLabel, translate as t } from '../../i18n/translate.js';
 import { RemoteActions as Key } from '../../input/RemoteActions.js';
 
 function button(label, action, text = t(label)) {
@@ -12,6 +12,22 @@ function button(label, action, text = t(label)) {
     el.setAttribute('aria-label', t(label));
     el.addEventListener('click', action);
     return el;
+}
+
+function mountEpisodeCount(label) {
+    const badge = document.createElement('span');
+    badge.className = 'home-episode-count';
+    badge.dir = 'ltr';
+    badge.hidden = true;
+    badge.setAttribute('aria-hidden', 'true');
+    label.append(badge);
+    return count => {
+        badge.hidden = count === 0;
+        badge.textContent = count ? formatters().number(count) : '';
+        label.classList.toggle('home-row__tab--counted', count > 0);
+        const suffix = count ? (isRtl() ? '، ' : ', ') + countLabel('series', count) : '';
+        label.setAttribute('aria-label', t('newEpisodes') + suffix);
+    };
 }
 
 function arrows(root, step) {
@@ -37,13 +53,17 @@ export function createHomeView(style, container, els, actions) {
         episodeControls.className = 'home-steps';
         arrows(episodeControls, delta => actions.step(3, delta));
         els.newEpisodesSection.querySelector('.home-row__header').append(episodeControls);
-        return { controls, episodeControls };
+        const title = els.newEpisodesSection.querySelector('.home-row__title');
+        title.setAttribute('role', 'heading');
+        title.setAttribute('aria-level', '2');
+        return { controls, episodeControls, setEpisodeCount: mountEpisodeCount(title) };
     }
 
     const view = { controls };
     const layout = container.querySelector('.home-layout');
     const tabEpisodes = view.tabEpisodes = button('newEpisodes', actions.episodes);
     tabEpisodes.hidden = true;
+    view.setEpisodeCount = mountEpisodeCount(tabEpisodes);
     if (style === 'sidebar') {
         const rail = view.rail = document.createElement('nav');
         rail.className = 'home-rail';

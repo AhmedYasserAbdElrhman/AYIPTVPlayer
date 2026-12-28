@@ -1080,6 +1080,13 @@ class HomePage {
         if (!same) {
             this._newEpisodeCards.forEach(card => this._removeCard(card));
             this._newEpisodeItems = results;
+            if (this._view) {
+                const series = new Set();
+                for (const item of results) {
+                    if (!item.familyProtected && item.seriesId != null) series.add(String(item.seriesId));
+                }
+                this._view.setEpisodeCount(series.size);
+            }
             this._newEpisodeCards = results.map(r => {
                 const locale = formatters();
                 const number = locale.digits(r.episodeNum || (r.episodeIdx != null ? r.episodeIdx + 1 : ''));

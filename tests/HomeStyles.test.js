@@ -71,6 +71,72 @@ test('AS-A01 Sidebar prefers a resumable item, keeps favourite intent and mirror
     assert.ok(requests.every(request => request.mock.callCount() === 1));
 });
 
+for (const style of ['cinematic', 'sidebar', 'quick-browse']) {
+    test(style + ' counts distinct available series and keeps the badge on the existing control', async t => {
+        const { page } = await mount(t, style);
+        const target = page._view.tabEpisodes ?? page._els.newEpisodesSection.querySelector('.home-row__title');
+        const badges = () => target.children.filter(child => child.className === 'home-episode-count');
+        const originalFocus = page._prevFocused;
+        page._applyEpisodeResults([
+            episode(1), { ...episode(1), seriesId: 1, episodeNum: 3 }, episode(2),
+            { seriesId: '3', familyProtected: true },
+        ]);
+        assert.equal(badges().length, 1);
+        const badge = badges()[0];
+        assert.equal(badge.textContent, '2');
+        assert.equal(badge.tagName, 'SPAN');
+        assert.equal(badge.getAttribute('aria-hidden'), 'true');
+        assert.equal(target.getAttribute('aria-label'), 'New Episodes, 2 series');
+        assert.equal(page._prevFocused, originalFocus);
+        assert.ok(!page._rows.flat().includes(badge));
+        if (page._view.tabEpisodes) {
+            target.click();
+            assert.equal(page._prevFocused, target);
+            assert.equal(badge.textContent, '2');
+        }
+        page._applyEpisodeResults([episode(2)]);
+        assert.equal(badges()[0], badge);
+        assert.equal(badge.textContent, '1');
+        page._applyEpisodeResults([{ seriesId: '3', familyProtected: true }]);
+        assert.equal(badge.hidden, true);
+        assert.equal(badge.textContent, '');
+        assert.equal(target.getAttribute('aria-label'), 'New Episodes');
+        page._applyEpisodeResults([episode(1)]);
+        assert.equal(badge.hidden, false);
+        page.onBackground();
+        assert.equal(badge.hidden, true);
+        assert.equal(badge.textContent, '');
+    });
+}
+
+test('Home uses verified episode results, watched state and preferred numerals for its series count', async t => {
+    const { page, doc } = await mount(t, 'cinematic');
+    doc.documentElement.lang = 'ar';
+    doc.documentElement.setAttribute('data-locale-digits', 'arabic-indic');
+    const target = page._view.tabEpisodes;
+    const episodes = [1, 2, 3, 4, 5].map(id => ({ ...episode(id), episodeId: String(id * 10) }));
+    Episodes.getNewEpisodes.mock.mockImplementation(() => episodes);
+    const watched = new Set(['1']);
+    t.mock.method(WatchHistoryService, 'getWatchedEpisodeId', id => watched.has(id) ? String(id * 10) : null);
+    const access = t.mock.method(Series, 'getEpisodeAccess', async () =>
+        new Map(episodes.slice(0, 4).map(item => [item.seriesId, { name: item.seriesName }])));
+    await page._renderNewEpisodes();
+    const badge = target.children.find(child => child.className === 'home-episode-count');
+    assert.ok(badge);
+    assert.equal(badge.textContent, '٣');
+    assert.equal(target.getAttribute('aria-label'), 'الحلقات الجديدة، ٣ مسلسلات');
+    assert.equal(access.mock.callCount(), 1);
+    doc.documentElement.setAttribute('data-locale-digits', 'latin');
+    watched.add('2');
+    await page._renderNewEpisodes();
+    assert.equal(badge.textContent, '2');
+    Episodes.isEnabled.mock.mockImplementation(() => false);
+    await page._renderNewEpisodes();
+    assert.equal(badge.hidden, true);
+    assert.equal(target.hidden, true);
+    assert.equal(access.mock.callCount(), 2);
+});
+
 test('AS-B01 Cinematic joins header, feature, tabs and the currently visible episode row', async t => {
     const { page, key, events } = await mount(t, 'cinematic');
     assert.ok(page._view?.header);
