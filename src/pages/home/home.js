@@ -941,13 +941,14 @@ class HomePage {
     _checkFamilyCategories() {
         const access = this._family;
         if (!access || this._playlist) return;
+        const types = ['live', 'movie', 'series'].filter(type => access.hasLocks(type));
         this._familyCategories.clear();
+        for (const type of types) this._unavailableTypes.delete(type);
         this._loadRecentItems();
         const request = this._familyMembershipRequest = {};
         const current = () => this._familyMembershipRequest === request && this._accountCurrent() &&
             !this._isDestroyed && !globalThis.document?.hidden;
-        for (const type of ['live', 'movie', 'series']) {
-            if (!access.hasLocks(type)) continue;
+        for (const type of types) {
             familyCatalogue(access, type, current, { fresh: true }).then(catalogue => {
                 if (!catalogue || !current()) return;
                 if (this._view) this._acceptMembership(type, catalogue.entries);
