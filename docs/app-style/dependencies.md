@@ -18,3 +18,17 @@ Use branch codex/app-style-part-<slug> at /Users/ahmadyasser/Documents/AYIPTVPla
 | 11-report | 10 | Documentation owner, central records | Evidence, limits, next action |
 
 Parallelize disjoint work only. Serialize shared main, global tokens, translations and metrics. Read direct dependency handoffs before starting. The independent reviewer first verifies scope then code quality on exact candidate revisions, including handoffs. Track review disposition in progress. New corrections require fresh affected checks. No release with unresolved high/critical findings or missing required device evidence.
+
+## Details extension
+
+| Slug | Depends on | Author and exclusive area | Contract / cases |
+| --- | --- | --- | --- |
+| 19-details-core | 18 | Orchestrator, DetailsLayout | Logical movement and privacy-aware progress |
+| 19a-details-art | 18 | art, DetailsArtwork | X09 X13 X14 |
+| 19b-details-episodes | 18 | episodes, EpisodeWindow | X07 X12 X14 |
+| 19c-details-combined | 19, 19a, 19b | Orchestrator, template, controller, base CSS, membership, denial route and translations | Shared mount, access and teardown |
+| 20-details-sidebar | 19c | sidebar, sidebar.css | A05 A06 |
+| 21-details-cinematic | 19c | cinema, cinematic.css | B05 B06 |
+| 22-details-quick | 19c | quick, quick-browse.css | C05 C06 |
+| 23-details-integration | 20, 21, 22 | Orchestrator, style imports, Settings, router and combined corrections | All 33 |
+| 24-details-report | 23 | Orchestrator, shared documentation | Evidence and recovery |

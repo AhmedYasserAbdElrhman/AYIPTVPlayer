@@ -1,6 +1,6 @@
 # Acceptance inventory
 
-The twelve layouts below use English LTR and Arabic RTL and actual provider capabilities. Scope includes controls even when a reference omits them.
+The eighteen layouts below use English LTR and Arabic RTL and actual provider capabilities. Scope includes controls even when a reference omits them.
 
 | ID | Required observable behavior |
 | --- | --- |
@@ -8,14 +8,20 @@ The twelve layouts below use English LTR and Arabic RTL and actual provider capa
 | AS-A02 | Categories, channels, two searches, preview and playback controls |
 | AS-A03 | Movies category rail, search, sorting, bounded grid and Details return |
 | AS-A04 | Series rail and grid, verified badges, seasons and return |
+| AS-A05 | Movie poster, readable synopsis, eligible progress, Play and library actions |
+| AS-A06 | Series poster, vertical season rail, virtual episode list and return by ID |
 | AS-B01 | Featured backdrop or fallback, resume, content tabs and top navigation |
 | AS-B02 | Larger video, compact channels, category arrows and fullscreen round trip |
 | AS-B03 | Selected movie metadata and artwork, virtual strip and correct Details |
 | AS-B04 | Selected series information, strip, badges and episodes |
+| AS-B05 | Movie backdrop, decoded cover or gradient fallback, metadata and actions |
+| AS-B06 | Series backdrop, horizontal seasons and bounded strip with optional stills |
 | AS-C01 | Direct section cards, recent and favourite rows, episodes and footer |
 | AS-C02 | Channel preview, program windows, time navigation and usable no-guide state |
 | AS-C03 | Horizontal categories, dense Movies grid and stable search |
 | AS-C04 | Horizontal categories, dense Series grid and correct episode entry |
+| AS-C05 | Compact movie summary, progress and separate scrollable story when available |
+| AS-C06 | Compact series summary, horizontal seasons and bounded multi-column episodes |
 | AS-X01 | Local preview, mirrored arrows, pointer, OK, Back, hide |
 | AS-X02 | All six directed style transitions |
 | AS-X03 | Cold and warm entry, direct start, recovery |

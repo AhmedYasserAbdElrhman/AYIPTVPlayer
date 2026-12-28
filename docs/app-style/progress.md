@@ -1,5 +1,25 @@
 # App Style progress
 
+## Details extension · 28 December 2026
+
+The owner authorized the six new screens, independent parallel parts and local integration only. Code is integrated at `9c8ec46e85da3822e05cf0d3f395cbcf883eb9df`. [QA and review](integration-report.md) cover all 33 local cases. The following records supersede pending author notes. Exact reporting SHA and post-merge checks belong in the workspace PROGRESS.md outside Git.
+
+| Part | Owner | Accepted SHA | Outcome |
+| --- | --- | --- | --- |
+| [19](parts/part-19-details-core.md) | Orchestrator | d06ae6f | Logical navigation and private progress, 834 checks |
+| [19a](parts/part-19a-details-art.md) | art | 71d7c8c | Artwork admission and disposal |
+| [19b](parts/part-19b-details-episodes.md) | episodes | 28ab6b1 | Windowed episodes |
+| [19c](parts/part-19c-details-combined.md) | Orchestrator | a475669 | Controller integration, 875 checks |
+| [20](parts/part-20-details-sidebar.md) | sidebar | afc2dac | A05 and A06 |
+| [21](parts/part-21-details-cinematic.md) | cinema | b1b2e37 | B05 and B06 |
+| [22](parts/part-22-details-quick.md) | quick | 00d4b01 | C05 and C06 |
+| [23](parts/part-23-details-integration.md) | Orchestrator | 9c8ec46 | Combined styles and route, 892 checks and three builds before and after integration |
+| [24](parts/part-24-details-report.md) | Orchestrator | See external checkpoint | Documentation only, pending review at authorship |
+
+Independent reviewer /root/review verified the exact revisions through 23. Part 19a and 19b joined in 19c. Parts 20, 21 and 22 joined in 23. The integrated corrections in Part 23 supersede the individual CSS notes. Each part has a separate worktree and branch per [dependencies](dependencies.md). The external checkpoint also tracks the intervening maintenance work through Part 18. No hardware or release authorization.
+
+## Historical record · 27 December 2026
+
 27 December 2026 · Owner-approved local integration. Read the [integration report](integration-report.md) for acceptance evidence and open device checks. The central record below supersedes the historical states in the part handoffs. [Recovery](README.md) lists the workspace and boundaries. Read the last entry in `/Users/ahmadyasser/Documents/AYIPTVPlayer-app-style/PROGRESS.md` for exact post-merge status, including the reporting commit. That log is maintained outside the repository to avoid changing a reviewed SHA to record itself.
 
 All eleven code and foundation parts are integrated at ffaadb99ca582a38043f72f7ceffaa631dd1fe93. All 27 [cases](acceptance.md) have local evidence. Physical TV and provider validation are UNVERIFIED. Release is BLOCKED. Documentation part 11 is ready for independent review in its own branch at authorship. On the integration branch, verify inclusion and the post-merge result against the external checkpoint.

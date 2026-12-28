@@ -1,5 +1,72 @@
 # App Style integration report
 
+## Movie and Series Details · 28 December 2026
+
+**Local integration passed.** Code revision `9c8ec46e85da3822e05cf0d3f395cbcf883eb9df` on `codex/app-style-integration` extends Part 18 at `7caef2fa7c0dbd6ab120d62c0c78178fe9f44882`. The last reporting commit changes documentation only. The integration workspace's PROGRESS.md records its final SHA. Physical LG and real provider checks remain outstanding. Release is blocked pending that separate evidence.
+
+Choose **Settings → Appearance → App Style** or **الإعدادات ← المظهر ← تصميم التطبيق**. One choice now covers six screens. Arrows preview the choice, OK saves and Back cancels. The new layout applies on the next eligible mount. Each of the three styles includes a movie and a series detail view. The same entry controls artwork, watch progress, favourites, resets, episode notifications and Family Lock when eligible. Player retains its resume and seek rules.
+
+### Verification by screen
+
+The [inventory](acceptance.md) has **33 cases with local evidence** across 18 layouts and 15 shared cases. The table adds the six screens to the earlier 27. The original evidence below is dated separately. Current Node checks covered the full suite. The current browser matrix exercised all 18 layouts, including 36 Details combinations and 60 original layout trials. The browser uses a synthetic Player history round trip, without a decoder.
+
+| Case | Mounted behavior | Local evidence |
+| --- | --- | --- |
+| AS-A05 | Poster, synopsis, privacy-aware watched percentage and Play | PASS · DetailsLayout, DetailsStyles, DetailsSidebar and browser Sidebar movie |
+| AS-A06 | Vertical rail, bounded list, empty-season recovery and return by ID | PASS · DetailsSidebar, EpisodeWindow and browser Sidebar series |
+| AS-B05 | Backdrop or decoded cover, gradient fallback and text contrast | PASS · DetailsArtwork, DetailsCinematic, gallery and bright-backdrop probe |
+| AS-B06 | Mirrored horizontal seasons and a scrolling strip of 5, 4 or 3 cards with optional stills | PASS · DetailsCinematic, EpisodeWindow and gallery plus browser Cinematic series |
+| AS-C05 | Compact movie card and separate scrollable story with conditional heading | PASS · DetailsQuickBrowse, DetailsStory and browser Quick Browse movie |
+| AS-C06 | Horizontal seasons and 4, 3 or 3 episode columns by size with a partial last row | PASS · DetailsQuickBrowse, EpisodeWindow and browser Quick Browse series |
+
+All six cases use MediaDetailsPage through the existing App route. AppStyleRoutes verifies every directed style transition for both title types, disabled and corrupt settings and unrelated pending defaults. The existing Home, Live, Movies and Series checks cover AS-A01–04, AS-B01–04 and AS-C01–04. AS-X01–15 retain the named tests in the historical table. The extension adds mounted input, access, privacy, same-episode return, failed images and performance evidence to X02, X04, X07 and X09–15. X15 includes the inactive capability in tests. The current default composition is enabled, so the three environment invocations produce identical assets.
+
+### Results on the reviewed code
+
+- 892/892 Node tests passed with no skips before and after integration, up from 830 on the verified Part 18 baseline. The three isolated builds and JavaScript syntax, asset and HTML reference checks passed. All generated files matched across build invocations and integration. The existing dist and package were left intact.
+- Headless Chrome 148.0.7778.97 on the workstation at 1920 × 1080. English and Arabic at 100%, 115% and 130%, with standard and wider safe areas, high contrast and long mixed text. At 130% both languages include five series actions with Family controls. Tests cover D-pad, OK, Back, pointer, wheel, an inserted episode before return, a missing season list and failed images. Six further Arabic screenshots use local artwork. No intercepted external requests or page or console errors.
+- A 96-episode season previously mounted all 96 buttons. The new windows mount only a subset. A separate mounted test returns by episode ID after reordering a 1,201-episode season. The three layouts each completed 20 mount and destroy cycles. Each destroy left zero app nodes and no added active document listeners. The process deltas below follow garbage collection. Heap deltas are diagnostic.
+- Details timings use three trials per layout in English at 100% and Arabic at 130%. Input and movement measure a trusted key event to the first frame showing a DOM change. The other screens use a separate two-frame harness and include five trials per layout. Local thresholds are 250 ms for input and 500 ms for movement and search. Mount timings describe local fixtures. No end-to-end device startup or network speed is implied.
+
+| Synthetic measure | Samples | Median ms | Worst ms | Misses |
+| --- | ---: | ---: | ---: | ---: |
+| sidebar Details mount | 6 | 14.2 | 15.1 | — |
+| sidebar Details input | 12 | 7.4 | 9.2 | 0 |
+| sidebar Details scroll | 120 | 6.5 | 9.3 | 0 |
+| cinematic Details mount | 6 | 14.6 | 17.7 | — |
+| cinematic Details input | 12 | 6.7 | 8.6 | 0 |
+| cinematic Details scroll | 120 | 6.6 | 9.3 | 0 |
+| quick-browse Details mount | 6 | 13.5 | 14.9 | — |
+| quick-browse Details input | 12 | 6.7 | 8.2 | 0 |
+| quick-browse Details scroll | 120 | 5.8 | 8.6 | 0 |
+
+| Series | Episode buttons on entry | Mounted nodes | Nodes after destroy | Process nodes change | Listeners change | JS heap change, bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sidebar | 4–6 | 107 | 0 | 0 | 0 | 7064 |
+| cinematic | 3–5 | 91 | 0 | 0 | 0 | 2372 |
+| quick-browse | 9–20 | 171 | 0 | 0 | 0 | -476 |
+
+| Existing screens | Samples | Median ms | Worst ms | Misses |
+| --- | ---: | ---: | ---: | ---: |
+| Settings cold | 1 | 18 | 18 | — |
+| Settings warm | 10 | 15.0 | 16 | — |
+| input | 60 | 16.0 | 24 | 0 |
+| scrolling | 45 | 18 | 23 | 0 |
+| search | 45 | 223 | 227 | 0 |
+| mounts | 60 | 16.0 | 20 | — |
+
+The other screens completed a separate 20 teardown cycles with zero residual app nodes or video elements. Browser process counts held at 471 nodes and 72 listeners from cycle 1 to 20. The JS heap increased by 15,056 bytes.
+
+### Review, evidence and rollback
+
+The independent reviewer approved the combined SHA above. The author fixed stale denials and disposal of already admitted art, counted actual virtualized buttons, removed an empty story for whitespace-only text and kept short Arabic labels intact. The Cinematic overlay now covers the full summary width. A pure white background at the edge of the text measured 5.25 to 1 in normal mode and 8.72 to 1 in high contrast in both directions, up from a minimum of 1.88 to 1. This is one targeted contrast measurement.
+
+The [handoff](parts/part-24-details-report.md) identifies the local evidence and reproduction steps. No new setting or migration is needed. To remove this extension, revert the three style imports and styled Details route together before removing the presentation helpers. Keep the access fixes, stored settings and Family protections. Returning to Sidebar in Settings selects the new Sidebar presentation.
+
+Real provider artwork requires compatible fetch and CORS behavior. Failed images use local fallbacks. Physical remote, Magic Remote, native Back, suspend and resume, memory limits, real video, PIN flows on hardware and decoder timing are **UNVERIFIED**. The [device plan](../lg-tv-ui-test-plan.md) requires separate authorization. No release, remote push, main change or TV deployment was performed.
+
+## Historical record · 27 December 2026
+
 27 December 2026 · Local code PASS · Release BLOCKED pending device and transport evidence
 
 The [approved implementation](progress.md) is `ffaadb99ca582a38043f72f7ceffaa631dd1fe93` on codex/app-style-integration. Baseline `293c71dd9cb39cda8bec9197c3a3301520c7856b`. The documentation commit that contains this report is the final candidate if it passes exact review and combined checks. Resolve its SHA and verify the outcome using [progress](progress.md). Every case below refers to that code tree. No publication, package installation, provider account access or test on physical hardware occurred.
