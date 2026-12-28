@@ -1,6 +1,6 @@
 const MAX_CACHE_SIZE = 400;
 const MAX_CONCURRENT = 4;
-// Separate navigation budget. Only finished blobs survive leaving the page.
+// Separate navigation budget. Only usable artwork survives leaving the page.
 const WARM_LIMIT = 24;
 const WARM_BYTES = 4 * 1024 * 1024;
 const WARM_AGE_MS = 120000;
@@ -12,6 +12,7 @@ class ImageCache {
         this._inflight = new Map();
         this._queue = [];
         this._requests = new WeakMap();
+        this._decodeCleanup = new WeakMap();
         this._activeCount = 0;
     }
 
@@ -29,6 +30,7 @@ class ImageCache {
     }
 
     cancel(img) {
+        this._decodeCleanup.get(img)?.();
         const request = this._requests.get(img);
         if (!request) return;
         this._requests.delete(img);
@@ -61,7 +63,7 @@ class ImageCache {
             } else if (cached) {
                 this._cache.delete(url);
                 this._cache.set(url, cached);
-                this._apply(request, cached.objectUrl);
+                this._apply(request, cached);
             } else if (shared) {
                 this._join(shared, request);
             } else if (this._activeCount < MAX_CONCURRENT) {
@@ -82,16 +84,41 @@ class ImageCache {
         catch { return false; }
     }
 
-    _apply(request, objectUrl) {
+    _apply(request, entry) {
         if (!this._current(request)) return;
         const { img } = request;
         this._requests.delete(img);
-        if (objectUrl) {
-            img.src = objectUrl;
+        if (entry) {
+            if (img.addEventListener) this._watchDecode(request, entry);
+            else entry.decoded = true;
+            img.src = entry.objectUrl;
             img.classList.add('mcard__poster-img--loaded');
         } else {
             img.style.display = 'none';
         }
+    }
+
+    _watchDecode({ img, url }, entry) {
+        const cleanup = () => {
+            img.removeEventListener('load', settle);
+            img.removeEventListener('error', settle);
+            this._decodeCleanup.delete(img);
+        };
+        const settle = event => {
+            if (this._decodeCleanup.get(img) !== cleanup) return;
+            cleanup();
+            if (img.src !== entry.objectUrl) return;
+            if (event.type === 'load') entry.decoded = true;
+            else if (this._cache.get(url) === entry) this._evict(url, entry);
+        };
+        this._decodeCleanup.set(img, cleanup);
+        img.addEventListener('load', settle);
+        img.addEventListener('error', settle);
+    }
+
+    _evict(url, entry) {
+        this._cache.delete(url);
+        URL.revokeObjectURL(entry.objectUrl);
     }
 
     async _start(url, request) {
@@ -99,25 +126,26 @@ class ImageCache {
         this._join(transfer, request);
         this._inflight.set(url, transfer);
         this._activeCount++;
-        let objectUrl;
+        let entry;
         try {
             const response = await fetch(url, { signal: transfer.controller.signal });
             if (!response.ok || transfer.controller.signal.aborted) return;
             const blob = await response.blob();
             if (transfer.controller.signal.aborted || this._inflight.get(url) !== transfer) return;
-            objectUrl = URL.createObjectURL(blob);
+            const type = blob.type.split(';', 1)[0].trim();
+            if (!blob.size || type === 'text/html' || type === 'application/xhtml+xml') return;
+            entry = { objectUrl: URL.createObjectURL(blob), bytes: blob.size, created: Date.now(), decoded: false };
             if (this._cache.size >= MAX_CACHE_SIZE) {
                 const oldest = this._cache.keys().next().value;
-                URL.revokeObjectURL(this._cache.get(oldest).objectUrl);
-                this._cache.delete(oldest);
+                this._evict(oldest, this._cache.get(oldest));
             }
-            this._cache.set(url, { objectUrl, bytes: blob.size, created: Date.now() });
+            this._cache.set(url, entry);
         } catch {
             // An unavailable image leaves its placeholder visible.
         } finally {
             if (this._inflight.get(url) === transfer) {
                 this._inflight.delete(url);
-                for (const subscriber of transfer.requests) this._apply(subscriber, objectUrl);
+                for (const subscriber of transfer.requests) this._apply(subscriber, entry);
             }
             this._activeCount--;
             this._drain();
@@ -140,13 +168,12 @@ class ImageCache {
         let remaining = WARM_BYTES;
         for (const [url, entry] of [...this._cache].reverse()) {
             const age = now - entry.created;
-            if (reuse && count < WARM_LIMIT && age >= 0 && age < WARM_AGE_MS && entry.bytes <= remaining) {
+            if (reuse && entry.decoded && count < WARM_LIMIT && age >= 0 && age < WARM_AGE_MS && entry.bytes <= remaining) {
                 remaining -= entry.bytes;
                 count++;
                 continue;
             }
-            URL.revokeObjectURL(entry.objectUrl);
-            this._cache.delete(url);
+            this._evict(url, entry);
         }
     }
 

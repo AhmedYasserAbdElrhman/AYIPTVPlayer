@@ -138,3 +138,124 @@ test('poster reuse across pages is bounded by recency, byte budget and age', asy
     page();
     assert.notEqual(await load('last'), last);
 });
+
+class DisplayPoster extends EventTarget {
+    isConnected = true;
+    style = {};
+    classList = { add() {} };
+}
+
+const drain = () => new Promise(resolve => setImmediate(resolve));
+const currentOwner = () => true;
+const validGenericPoster = new Blob([
+    Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==', 'base64'),
+], { type: 'application/octet-stream' });
+
+test('an HTTP 200 HTML error document leaves the placeholder and retries on the next visit', async t => {
+    const errorDocument = new Blob(['<!doctype html><title>Temporary error</title>'],
+        { type: 'text/html; charset=utf-8' });
+    let attempts = 0;
+    t.mock.method(globalThis, 'fetch', async () => new Response(++attempts === 1 ? errorDocument : validGenericPoster));
+    t.after(() => ImageCache.clear());
+    const first = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', first);
+    await drain();
+    assert.equal(first.src, undefined);
+    assert.equal(first.style.display, 'none');
+
+    const next = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', next);
+    await drain();
+    assert.equal(attempts, 2);
+    assert.match(next.src, /^blob:/);
+
+    next.dispatchEvent(new Event('load'));
+    const warm = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', warm);
+    assert.equal(warm.src, next.src);
+    assert.equal(attempts, 2);
+});
+
+test('a browser decode failure revokes the blob once and lets the next visit fetch again', async t => {
+    const corrupt = new Blob(['bad image bytes'], { type: 'image/png' });
+    let attempts = 0;
+    t.mock.method(globalThis, 'fetch', async () => new Response(++attempts === 1 ? corrupt : validGenericPoster));
+    const revoke = t.mock.method(URL, 'revokeObjectURL');
+    t.after(() => ImageCache.clear());
+    const first = new DisplayPoster();
+    const shared = new DisplayPoster();
+    first.addEventListener('error', () => { first.style.display = 'none'; });
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', first);
+    ImageCache.load('cover', shared);
+    await drain();
+    assert.match(first.src, /^blob:/);
+    assert.equal(first.src, shared.src);
+
+    first.dispatchEvent(new Event('error'));
+    shared.dispatchEvent(new Event('error'));
+    assert.equal(first.style.display, 'none');
+    assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), [first.src]);
+
+    const next = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', next);
+    await drain();
+    assert.equal(attempts, 2);
+    assert.notEqual(next.src, first.src);
+    assert.match(next.src, /^blob:/);
+});
+
+test('a blob still awaiting a decode result cannot carry across visits', async t => {
+    t.mock.method(globalThis, 'fetch', async () => new Response(validGenericPoster));
+    t.after(() => ImageCache.clear());
+    const previous = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', previous);
+    await drain();
+    assert.match(previous.src, /^blob:/);
+    const next = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', next);
+    await drain();
+    assert.notEqual(next.src, previous.src);
+    assert.match(next.src, /^blob:/);
+});
+
+test('a delayed error from a cleared blob cannot revoke its replacement', async t => {
+    t.mock.method(globalThis, 'fetch', async () => new Response(validGenericPoster));
+    const revoke = t.mock.method(URL, 'revokeObjectURL');
+    t.after(() => ImageCache.clear());
+    const previous = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', previous);
+    await drain();
+    ImageCache.clear();
+
+    const next = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', next);
+    await drain();
+    next.dispatchEvent(new Event('load'));
+    previous.dispatchEvent(new Event('error'));
+    assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), [previous.src]);
+
+    const warm = new DisplayPoster();
+    ImageCache.beginPage(currentOwner);
+    ImageCache.load('cover', warm);
+    assert.equal(warm.src, next.src);
+});
+
+test('a reused image element releases its previous cache listeners when canceled', async t => {
+    t.mock.method(globalThis, 'fetch', async () => new Response(validGenericPoster));
+    t.after(() => ImageCache.clear());
+    const img = new DisplayPoster();
+    const remove = t.mock.method(img, 'removeEventListener');
+    ImageCache.load('cover', img);
+    await drain();
+    ImageCache.cancel(img);
+    assert.deepEqual(remove.mock.calls.map(call => call.arguments[0]).sort(), ['error', 'load']);
+});
