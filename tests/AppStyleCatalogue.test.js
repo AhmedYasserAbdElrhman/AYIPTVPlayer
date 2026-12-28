@@ -118,7 +118,8 @@ test('Cinematic strip bounds mounted cells, reuses overlap and can reach the las
 test('Movies and Series mount styled controls and restore the selected title across layouts', async t => {
     const { fixture } = await import('./helpers/SettingsDom.js');
     const { default: TemplateEngine } = await import('../src/utils/templateEngine.js');
-    const { doc, element, key } = fixture(t);
+    const catalogueFixture = fixture(t);
+    const { doc, element, key } = catalogueFixture;
     const { default: WatchHistoryService } = await import('../src/services/WatchHistoryService.js');
     const { default: FavouritesService } = await import('../src/services/FavouritesService.js');
     t.mock.method(WatchHistoryService, 'getRecent', () => [{ contentType: 'episode', seriesId: 9 }]);
@@ -200,6 +201,117 @@ test('Movies and Series mount styled controls and restore the selected title acr
             page.destroy();
         }
     });
+
+    await t.test('Details return restores the catalogue anchor after a newer header choice', async () => {
+        const items = [
+            { stream_id: 1, category_id: 1, name: 'Other title' },
+            { stream_id: 2, category_id: 1, name: 'Second match' },
+            { stream_id: 3, category_id: 1, name: 'First match' },
+        ];
+        const state = { activeCatId: '1', searchQ: 'match', sort: 'name', focusedId: '2', region: REGION.GRID };
+        const page = new MoviesPage(layoutMetrics(), { values: {} }, undefined, 'cinematic');
+        let finish;
+        page._adapter = { ...page._adapter, load: () => new Promise(resolve => { finish = resolve; }) };
+        try {
+            await page.mount(element(), state);
+            key('ArrowRight');
+            const header = page._prev;
+            finish([[{ category_id: 1, category_name: 'Group One' }], items]);
+            await new Promise(resolve => setImmediate(resolve));
+            const restored = page.getState();
+            assert.equal(restored.activeCatId, state.activeCatId);
+            assert.equal(restored.searchQ, state.searchQ);
+            assert.equal(restored.sort, state.sort);
+            assert.equal(restored.focusedId, state.focusedId);
+            assert.equal(page._prev, header);
+        } finally {
+            page.destroy();
+        }
+    });
+
+    await t.test('Cinematic toolbar skips and rejects disabled strip arrows at both ends', async () => {
+        const page = new MoviesPage(layoutMetrics(), { values: {} }, undefined, 'cinematic');
+        const items = Array.from({ length: 10 }, (_, i) => ({ stream_id: i + 1, category_id: 1, name: 'Title ' + i }));
+        page._adapter = { ...page._adapter, load: async () => [[{ category_id: 1, category_name: 'Group One' }], items] };
+        try {
+            await page.mount(element());
+            await new Promise(resolve => setImmediate(resolve));
+            const [previous, next] = page._view.stripButtons;
+            assert.equal(previous.hidden, false);
+            assert.equal(previous.getAttribute('aria-disabled'), 'true');
+            key('ArrowRight');
+            key('ArrowRight');
+            key('ArrowRight');
+            assert.equal(page._prev, next);
+            page._setFocus(REGION.STRIP, 0);
+            assert.equal(page._prev, next);
+            page._setGridIndex(items.length - 1);
+            page._updateFeature();
+            assert.equal(next.hidden, false);
+            assert.equal(next.getAttribute('aria-disabled'), 'true');
+            assert.equal(page._prev, previous);
+            key('ArrowRight');
+            assert.equal(page._prev, previous);
+            page._els.search.value = 'no matching titles';
+            page._els.search.dispatchEvent({ type: 'input' });
+            await new Promise(resolve => setTimeout(resolve, 230));
+            assert.equal(page._view.stripButtons.every(button => button.hidden), true);
+            assert.ok(!page._view.stripButtons.includes(page._prev));
+        } finally {
+            page.destroy();
+        }
+    });
+
+    for (const style of ['sidebar', 'quick-browse', 'cinematic']) {
+        await t.test(style + ' editors dismiss before the catalogue route', async () => {
+            const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
+            const { pop, popEvents } = catalogueFixture;
+            navigation.resetNavigation();
+            navigation.pushPageState('home');
+            navigation.pushPageState('movies');
+            const page = new MoviesPage(layoutMetrics(), { values: {} }, undefined, style);
+            const items = [{ stream_id: 1, category_id: 1, name: 'Title' }];
+            page._adapter = { ...page._adapter, load: async () => [[{ category_id: 1, category_name: 'Group One' }], items] };
+            try {
+                await page.mount(element());
+                await new Promise(resolve => setImmediate(resolve));
+                for (const editor of [page._els.search, page._view.categoryInput]) {
+                    if (editor === page._view.categoryInput && page._view.drawer) page._openDrawer();
+                    const nativeBack = repeat => key('Unidentified', { keyCode: 461, repeat });
+                    editor.focus();
+                    assert.equal(page._inputActive, editor);
+                    pop();
+                    assert.equal(history.state.page, 'movies');
+                    assert.equal(page._inputActive, null);
+                    nativeBack(false);
+                    await new Promise(resolve => setTimeout(resolve, 120));
+                    assert.equal(history.state.page, 'movies');
+                    editor.focus();
+                    nativeBack(true);
+                    assert.equal(page._inputActive, editor);
+                    nativeBack(false);
+                    pop();
+                    assert.equal(history.state.page, 'movies');
+                    assert.equal(page._inputActive, null);
+                    editor.focus();
+                    key('Escape');
+                    assert.equal(page._inputActive, null);
+                    assert.equal(history.state.page, 'movies');
+                }
+                if (page._view.drawer) {
+                    assert.equal(page._view.drawer.hidden, false);
+                    pop();
+                    assert.equal(page._view.drawer.hidden, true);
+                    assert.equal(history.state.page, 'movies');
+                }
+                pop();
+                assert.equal(history.state.page, 'home');
+                assert.equal(popEvents.at(-1)?.page, 'home');
+            } finally {
+                page.destroy();
+            }
+        });
+    }
 
     for (const [Page, idKey] of [[MoviesPage, 'stream_id'], [SeriesPage, 'series_id']]) {
         const page = new Page(layoutMetrics(), { values: {}, remember() {} }, undefined, 'cinematic');
