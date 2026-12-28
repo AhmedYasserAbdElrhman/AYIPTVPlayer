@@ -539,7 +539,7 @@
 
 /* One Details template. The unstyled page keeps the original flex children. */
 .details-summary { display: contents; }
-.details-brand, .details-section { display: none; }
+.details-brand, .details-section, .details-story-label { display: none; }
 .details-page[data-style] {
     --detail-scale: var(--text-scale, 1);
     padding: var(--safe-area-y) var(--safe-area-x);

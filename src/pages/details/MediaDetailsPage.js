@@ -260,6 +260,7 @@ class MediaDetailsPage {
             poster: c.querySelector('#details-poster'),
             title: c.querySelector('#details-title'),
             meta: c.querySelector('#details-meta'),
+            storyLabel: c.querySelector('.details-story-label'),
             plot: c.querySelector('#details-plot'),
             hint: c.querySelector('#details-hint'),
             actions: c.querySelector('#details-actions'),
@@ -894,6 +895,7 @@ class MediaDetailsPage {
     }
 
     _renderPlot(plot) {
+        if (this._appStyle === 'quick-browse' && this._type === 'movie') this._el.storyLabel.hidden = !plot;
         this._el.plot.textContent = plot;
         this._el.plot.style.display = plot ? '' : 'none';
     }

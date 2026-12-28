@@ -65,6 +65,7 @@ export default Object.freeze({
     back: "Back",
     seasons: "Seasons",
     episodes: "Episodes",
+    detailsStory: "Story",
     detailsProgress: "Watched",
     detailsUnavailable: "Some details are unavailable.",
     loadingDetails: "Loading details…",

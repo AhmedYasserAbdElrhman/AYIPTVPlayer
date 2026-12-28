@@ -6,6 +6,7 @@ import { createSettingsBridge } from '../src/integrations/settings/SettingsBridg
 import { appStyleCapability } from '../src/integrations/settings/AppearanceAdapter.js';
 import { configureAccountScope } from '../src/services/AccountScope.js';
 import { EVENTS, PAGES } from '../src/config/AppConstants.js';
+import MediaDetailsPage from '../src/pages/details/MediaDetailsPage.js';
 import HomePage from '../src/pages/home/home.js';
 import MoviesPage from '../src/pages/movies/MoviesPage.js';
 import SeriesPage from '../src/pages/series/SeriesPage.js';
@@ -30,7 +31,7 @@ async function setup(t) {
     t.after(() => configureAccountScope(null));
     t.mock.method(auth, 'captureSessionGuard', () => () => true);
     t.mock.method(auth, 'isAuthenticated', () => true);
-    for (const Page of [HomePage, MoviesPage, SeriesPage, LiveTVPage]) {
+    for (const Page of [HomePage, MoviesPage, SeriesPage, LiveTVPage, MediaDetailsPage]) {
         t.mock.method(Page.prototype, 'mount', async () => {});
         t.mock.method(Page.prototype, 'destroy', () => {});
     }
@@ -90,11 +91,34 @@ test('damaged scoped records fall back to Sidebar while disabled and legacy buil
             configureAccountScope({ bridge, capture: () => ({}), isCurrent: () => true, dispose: bridge.dispose });
             await app._showHome({}, true);
             assert.equal(app._currentPage._appStyle, capabilities[id] ? 'sidebar' : undefined);
+            await app._showDetails({ type: 'movie', item: { id: '7' } }, true);
+            assert.equal(app._currentPage._appStyle, capabilities[id] ? 'sidebar' : undefined);
         }
     }
     configureAccountScope(null);
     await app._showHome({}, true);
     assert.equal(app._currentPage._appStyle, undefined);
+    await app._showDetails({ type: 'series', item: { id: '8' } }, true);
+    assert.equal(app._currentPage._appStyle, undefined);
+});
+
+test('Details mounts the selected style and text metrics without applying pending playback defaults', async t => {
+    const { app, bridge, save } = await setup(t);
+    const metrics = { scale: 1.3 };
+    app._appearance = { metrics: () => metrics };
+    await bridge.writer.commit({ scope: 'account', expectedRevision: 0, values: { 'live.openMode': 'fullscreen' } });
+    await app._showDetails({ type: 'movie', item: { id: '7' } }, true);
+    assert.equal(app._currentPage._appStyle, 'sidebar');
+    for (const style of ['cinematic', 'quick-browse', 'sidebar', 'quick-browse', 'cinematic', 'sidebar']) {
+        assert.ok((await save(style)).ok);
+        assert.notEqual(app._currentPage._appStyle, style);
+        for (const type of ['movie', 'series']) {
+            await app._showDetails({ type, item: { id: '7' } }, true);
+            assert.equal(app._currentPage._appStyle, style);
+            assert.equal(app._currentPage._metrics, metrics);
+            assert.equal(bridge.reader.getSnapshot().effective['live.openMode'], 'mini');
+        }
+    }
 });
 
 test('scoped composition enables App Style and playlist sources by default', t => {

@@ -65,6 +65,7 @@ export default Object.freeze({
     back: "رجوع",
     seasons: "المواسم",
     episodes: "الحلقات",
+    detailsStory: "القصة",
     detailsProgress: "نسبة المشاهدة",
     detailsUnavailable: "بعض التفاصيل غير متاحة.",
     loadingDetails: "جارٍ تحميل التفاصيل…",

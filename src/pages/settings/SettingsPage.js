@@ -90,7 +90,10 @@ const TEXT = {
     'playback.seconds': ['{value} s', '{value} ث'],
     'playback.seekPair': ['Timeline {precise} · Large {large}', 'الشريط {precise} · الكبيرة {large}'],
     'settings.appearance.appStyle.name': ['App Style', 'تصميم التطبيق'],
-    'settings.appearance.appStyle.help': ['Preview a layout for Home, Live TV, Movies and Series. The new style applies the next time you open one of these screens.', 'عاين تخطيط الرئيسية والبث المباشر والأفلام والمسلسلات. يُطبَّق النمط الجديد عند فتح إحدى هذه الشاشات مرة أخرى.'],
+    'settings.appearance.appStyle.help': [
+        'Preview a layout for Home, Live TV, Movies, Series and their detail pages. It applies the next time you open each screen.',
+        'عاين نمط الرئيسية والبث المباشر والأفلام والمسلسلات وصفحات التفاصيل. يُطبَّق النمط عند فتح كل شاشة من جديد.',
+    ],
     'settings.appearance.appStyle.value.sidebar': ['Sidebar', 'أقسام جانبية'],
     'settings.appearance.appStyle.value.cinematic': ['Cinematic', 'سينمائي'],
     'settings.appearance.appStyle.value.quick-browse': ['Quick Browse', 'تصفّح سريع'],

@@ -11,6 +11,9 @@ import './components/VideoPlayer/VideoPlayer.css';
 import './components/QuickSettings/QuickSettings.css';
 import './components/MediaCard/MediaCard.css';
 import './pages/details/details.css';
+import './pages/details/sidebar.css';
+import './pages/details/cinematic.css';
+import './pages/details/quick-browse.css';
 import './pages/player/player.css';
 import './components/ResumeAlert/ResumeAlert.css';
 
@@ -753,7 +756,10 @@ export class App {
             };
         }
         this._leaveForContent(PAGES.DETAILS, membership);
-        this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork'], familyDetails);
+        const bridge = accountScope()?.bridge;
+        this._currentPage = new MediaDetailsPage(
+            browseValues(bridge?.reader)['browse.artwork'], familyDetails, appStyle(bridge), this._appearance?.metrics(),
+        );
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
         if (membership?.current()) this._viewingTitle = {
             page: this._currentPage, membership, entryId: WebOSBackHandler.resolveState(history.state)?.entryId,
