@@ -1,0 +1,241 @@
+/* Cinematic Details uses one edge-to-edge artwork plane and a safe-area content grid. */
+.details-page[data-style=cinematic] {
+    --cinematic-scrim-direction: to right;
+    --cinematic-art-position: right center;
+    --cinematic-scrim-strength: 0.86;
+    --cinematic-still-height: 158px;
+    --cinematic-caption-height: calc(88px * var(--detail-scale));
+    gap: 18px;
+}
+
+[dir=rtl] .details-page[data-style=cinematic] {
+    --cinematic-scrim-direction: to left;
+    --cinematic-art-position: left center;
+}
+
+.high-contrast .details-page[data-style=cinematic] {
+    --cinematic-scrim-strength: 0.96;
+}
+
+.details-page[data-style=cinematic] .details-bg {
+    display: block;
+    inset: 0;
+    height: auto;
+    opacity: 1;
+    background: linear-gradient(var(--cinematic-scrim-direction), var(--bg-primary) 28%, var(--bg-input));
+}
+
+.details-page[data-style=cinematic] .details-bg::after {
+    background:
+        linear-gradient(to top, var(--bg-primary), rgba(0, 0, 0, 0.24) 32%, transparent 60%),
+        linear-gradient(to bottom, rgba(0, 0, 0, 0.68), transparent 25%),
+        linear-gradient(var(--cinematic-scrim-direction),
+            var(--bg-primary), rgba(0, 0, 0, var(--cinematic-scrim-strength)) 39%,
+            rgba(0, 0, 0, 0.66) 56%, transparent 95%);
+}
+
+.details-page[data-style=cinematic] .details-backdrop-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: var(--cinematic-art-position);
+}
+
+.details-page[data-style=cinematic] .details-content {
+    grid-template-columns: minmax(0, 1fr) 264px;
+    grid-template-areas: "summary poster";
+    grid-template-rows: minmax(0, 1fr);
+    gap: 18px 32px;
+}
+
+.details-page[data-style=cinematic][data-kind=series] .details-content {
+    grid-template-areas:
+        "summary poster"
+        "seasons seasons"
+        "episodes episodes";
+    grid-template-rows: minmax(0, 1fr) auto auto;
+}
+
+.details-page[data-style=cinematic] .details-summary {
+    width: 100%;
+    max-width: 1180px;
+    gap: 12px;
+}
+
+.details-page[data-style=cinematic][data-kind=series] .details-summary {
+    justify-content: flex-start;
+    padding-block-start: 20px;
+}
+
+.details-page[data-style=cinematic] .details-poster {
+    display: none;
+}
+
+.details-page[data-style=cinematic] .details-poster.details-poster--cover-fallback {
+    display: block;
+    align-self: center;
+    aspect-ratio: 2 / 3;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+.details-page[data-style=cinematic] .details-title {
+    font-size: calc(82px * var(--detail-scale));
+    line-height: 1.18;
+    max-height: 2.36em;
+}
+
+.details-page[data-style=cinematic][data-kind=series] .details-title {
+    font-size: calc(66px * var(--detail-scale));
+}
+
+.details-page[data-style=cinematic] .details-meta {
+    gap: 14px;
+    font-size: calc(24px * var(--detail-scale));
+}
+
+.details-page[data-style=cinematic] .details-meta > * + * {
+    padding-inline-start: 14px;
+}
+
+.details-page[data-style=cinematic] .details-plot {
+    max-width: 960px;
+    font-size: calc(27px * var(--detail-scale));
+    line-height: 1.48;
+    max-height: 5.92em;
+}
+
+.details-page[data-style=cinematic][data-kind=series] .details-plot {
+    max-height: 2.96em;
+}
+
+.details-page[data-style=cinematic] #details-actions {
+    width: 100%;
+    gap: 12px;
+}
+
+.details-page[data-style=cinematic] #details-actions button {
+    border-radius: var(--radius-md);
+    font-size: calc(22px * var(--detail-scale));
+    min-height: 68px;
+    padding-inline: 18px;
+}
+
+.details-page[data-style=cinematic] #details-actions .details-play {
+    padding-inline: 24px;
+}
+
+.details-page[data-style=cinematic] #details-actions .details-play--continue {
+    flex: 0 1 auto;
+    min-width: calc(150px * var(--detail-scale));
+    max-width: 45%;
+}
+
+.details-page[data-style=cinematic] .details-play--continue span {
+    min-width: 0;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.details-page[data-style=cinematic] #details-actions .details-reset {
+    color: var(--text-primary);
+}
+
+.details-page[data-style=cinematic] #details-actions .details-reset.focused {
+    box-shadow: none;
+}
+
+.details-page[data-style=cinematic] .details-seasons {
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.details-page[data-style=cinematic] .details-season-btn--active {
+    border-color: var(--appearance-accent-ink, var(--accent-hover));
+}
+
+.details-page[data-style=cinematic] .details-season-btn.focused {
+    border-color: var(--border-focus);
+}
+
+.details-page[data-style=cinematic] .details-episodes {
+    overflow: hidden;
+}
+
+.details-page[data-style=cinematic] .catalogue-strip {
+    grid-template-rows: calc(var(--cinematic-still-height) + var(--cinematic-caption-height));
+    gap: 16px;
+}
+
+.details-page[data-style=cinematic] .details-ep {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: var(--cinematic-still-height) minmax(0, 1fr);
+    gap: 0 12px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+}
+
+.details-page[data-style=cinematic] .details-ep::before,
+.details-page[data-style=cinematic] .details-episode-still {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: calc(100% + 24px);
+    height: 100%;
+    margin-inline: -12px;
+}
+
+.details-page[data-style=cinematic] .details-ep::before {
+    content: "";
+    background: linear-gradient(var(--cinematic-scrim-direction), var(--bg-input-focus), var(--bg-secondary));
+}
+
+.details-page[data-style=cinematic] .details-episode-still {
+    display: block;
+    object-fit: cover;
+}
+
+.details-page[data-style=cinematic] .details-ep__num,
+.details-page[data-style=cinematic] .details-ep__body,
+.details-page[data-style=cinematic] .details-ep__play {
+    grid-row: 2;
+}
+
+.details-page[data-style=cinematic] .details-ep__num {
+    min-width: 0;
+    font-size: calc(21px * var(--detail-scale));
+}
+
+.details-page[data-style=cinematic] .details-ep__title {
+    font-size: calc(22px * var(--detail-scale));
+    line-height: 1.2;
+}
+
+.details-page[data-style=cinematic] .details-ep.focused .details-ep__title {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+/* Draw the ring over the still and keep its footprint inside the card. */
+.details-page[data-style=cinematic] .details-ep.focused {
+    outline: none;
+}
+
+.details-page[data-style=cinematic] .details-ep.focused::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: var(--focus-width, 3px) solid var(--border-focus);
+    border-radius: inherit;
+    pointer-events: none;
+}
