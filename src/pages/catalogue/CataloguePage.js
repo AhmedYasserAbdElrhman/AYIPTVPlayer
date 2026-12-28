@@ -23,7 +23,7 @@ import WatchHistoryService from '../../services/WatchHistoryService.js';
 import { EVENTS } from '../../config/AppConstants.js';
 import ImageCache from '../../utils/ImageCache.js';
 
-const { BACK, SEARCH, CATEGORY, GRID, CATEGORY_SEARCH, SORT, NAV, FEATURE, STRIP } = REGION;
+const { BACK, SEARCH, CATEGORY, GRID, CATEGORY_SEARCH, SORT, NAV, FEATURE, STRIP, DRAWER_CLOSE } = REGION;
 const SHORTCUT_LABELS = new Map([
     [SHORTCUTS.favourites, 'favorites'],
     [SHORTCUTS.watched, 'watched'],
@@ -60,6 +60,7 @@ export default class CataloguePage {
         this._gridCol = 0;
         this._prev = null;
         this._inputActive = null;
+        this._focusVersion = 0;
 
         // Data
         this._categories = [];
@@ -147,7 +148,7 @@ export default class CataloguePage {
         };
     }
 
-    _applyRestoredState() {
+    _applyRestoredState(restoreFocus = true) {
         const s = this._restoreState;
         if (!s) return;
         this._restoreState = null;
@@ -189,7 +190,7 @@ export default class CataloguePage {
         }
         const region = s.region ?? CATEGORY;
         this._updateFeature();
-        this._setFocus(region, region === CATEGORY ? this._sidebarIdx : s.controlIndex);
+        if (restoreFocus) this._setFocus(region, region === CATEGORY ? this._sidebarIdx : s.controlIndex);
     }
 
     /* ═══════════════ DOM CACHE ═══════════════ */
@@ -260,8 +261,7 @@ export default class CataloguePage {
             if (!btn) return;
             const idx = this._visCatEls.indexOf(btn);
             if (idx < 0) return;
-            this._setFocus(2, idx);
-            if (e.target.closest('.cat-item__lock')) this._categorySidebar.focusLock();
+            this._setFocus(CATEGORY, idx, Boolean(e.target.closest('.cat-item__lock')));
             return this._enter();
         });
     }
@@ -269,14 +269,15 @@ export default class CataloguePage {
     _bindSearch(input, region, update) {
         if (!input) return;
         const start = () => {
+            if (region === SEARCH && this._view?.drawerOpen) return false;
             this._watchEditor();
             this._inputActive = input;
             if (this._region !== region) this._setFocus(region);
+            return true;
         };
         input.addEventListener('focus', start);
         input.addEventListener('input', () => {
-            start();
-            update(input.value);
+            if (start()) update(input.value);
         });
         input.addEventListener('blur', () => {
             if (this._inputActive === input) this._inputActive = null;
@@ -343,7 +344,7 @@ export default class CataloguePage {
         // Verify once for this visit, including before the first lock is added.
         const fresh = Boolean(access);
         const request = this._familyLoad = {};
-        const initialFocus = this._prev;
+        const focusVersion = this._focusVersion;
         const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
             this._familyLoad === request && !globalThis.document?.hidden);
         try {
@@ -353,6 +354,7 @@ export default class CataloguePage {
                 : await this._adapter.load();
             if (!current()) return;
 
+            const restoreFocus = !this._inputActive && this._focusVersion === focusVersion;
             const values = this._browse?.values ?? {};
             const styleValues = this._view ? { ...values, ['browse.sort.' + this._adapter.page]: 'provider' } : values;
             const eligible = this._view && !fresh ? eligibleCatalogueItems(categories, items, this._adapter.id) : items;
@@ -370,7 +372,7 @@ export default class CataloguePage {
             this._viewItems = this._allItems;
             if (fresh) this._activeCatId = null;
             this._renderCategories();
-            if (this._restoreState) this._applyRestoredState();
+            if (this._restoreState) this._applyRestoredState(restoreFocus);
             else {
                 const category = initialCategory({
                     preference: values['browse.startCategory.' + this._adapter.page], last: values['browse.lastCategory.' + this._adapter.page],
@@ -379,7 +381,7 @@ export default class CataloguePage {
                 this._selectCategory(category, false);
                 this._filterItems();
                 this._filterCategories();
-                if (!this._inputActive && (!this._view?.drawer || this._prev === initialFocus)) {
+                if (restoreFocus) {
                     this._setFocus(CATEGORY, this._visCatEls.findIndex(el => el.dataset.catId === this._activeCatId));
                 }
             }
@@ -603,7 +605,7 @@ export default class CataloguePage {
 
     _watchEditor() {
         // The router pushes the catalogue history entry after mount. Bind on interaction.
-        if (this._view?.drawer && !this._unwatchBack) {
+        if (!this._unwatchBack && globalThis.history?.state) {
             this._unwatchBack = WebOSBackHandler.watchPage(() => this._dismissEditor());
         }
     }
@@ -613,27 +615,26 @@ export default class CataloguePage {
         if (!view?.drawer?.hidden || !this._catEls.length || !this._accountCurrent() || document.hidden) return;
         this._closeInput();
         this._watchEditor();
-        view.drawer.hidden = view.shade.hidden = false;
-        view.chooser.setAttribute('aria-expanded', 'true');
         const active = this._visCatEls.findIndex(el => el.dataset.catId === this._activeCatId);
-        this._setFocus(CATEGORY, Math.max(0, active));
+        view.openDrawer(() => this._setFocus(CATEGORY, Math.max(0, active)));
     }
 
     _closeDrawer() {
         const view = this._view;
-        if (!view?.drawer || view.drawer.hidden) return false;
+        if (!view?.drawerOpen) return false;
         this._closeInput();
-        view.drawer.hidden = view.shade.hidden = true;
-        view.chooser.setAttribute('aria-expanded', 'false');
+        view.closeDrawer();
         view.categoryInput.value = this._categoryQ = '';
         this._setFocus(this._vlist ? GRID : CATEGORY_SEARCH);
         this._filterCategories();
+        this._prev?.focus({ preventScroll: true });
         return true;
     }
 
     _dismissEditor() {
         if (!this._inputActive) return this._closeDrawer();
         this._closeInput();
+        this._view?.syncDrawerFocus();
         return true;
     }
 
@@ -756,30 +757,24 @@ export default class CataloguePage {
     /* ═══════════════ KEY HANDLER ═══════════════ */
 
     _onKey(e) {
+        if (this._view?.handleDrawerTab(e)) return;
         const action = mapRemoteEvent(e);
         if (!action) return;
 
-        if (this._view?.drawer) {
-            if (action === RemoteActions.BACK) {
-                e.preventDefault();
-                e.stopPropagation();
-                if (e.repeat) return;
-                if (e.key === 'Escape' && this._dismissEditor()) return;
-                return WebOSBackHandler.requestBack(e);
-            }
-            if (e.repeat && action === RemoteActions.OK) {
-                e.preventDefault();
-                return;
-            }
+        if (action === RemoteActions.BACK) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.repeat) return;
+            if (e.key === 'Escape' && this._dismissEditor()) return;
+            return WebOSBackHandler.requestBack(e);
+        }
+        if (this._view?.drawer && e.repeat && action === RemoteActions.OK) {
+            e.preventDefault();
+            return;
         }
 
         // Keyboard open
         if (this._inputActive) {
-            if (action === RemoteActions.BACK) {
-                e.preventDefault();
-                this._closeInput();
-                return;
-            }
             if (action === RemoteActions.DOWN) {
                 e.preventDefault();
                 const category = this._region === CATEGORY_SEARCH || (this._view?.horizontal && !this._view.drawer);
@@ -805,14 +800,12 @@ export default class CataloguePage {
         }
 
         if (this._view) {
+            if (action !== RemoteActions.OTHER) this._view.reconcileDrawerRow();
             const horizontal = (Number(action === RemoteActions.RIGHT) - Number(action === RemoteActions.LEFT)) * (this._rtl ? -1 : 1);
             const vertical = Number(action === RemoteActions.DOWN) - Number(action === RemoteActions.UP);
             if (horizontal || vertical) return this._view.move(horizontal, vertical);
         }
         switch (action) {
-            case RemoteActions.BACK:
-                this._goBack();
-                break;
             case RemoteActions.OK: this._enter(); break;
             case RemoteActions.UP: this._up(); break;
             case RemoteActions.DOWN: this._down(); break;
@@ -900,8 +893,10 @@ export default class CataloguePage {
             this._view.categoryInput.focus();
         } else if (this._region === SORT) {
             this._cycleSort();
-        } else if (this._region === NAV || this._region === FEATURE || this._region === STRIP) {
-            this._view.target(this._region, this._controlIndex)?.click();
+        } else if (this._region >= NAV) {
+            const target = this._view.target(this._region, this._controlIndex);
+            if (target) target.click();
+            else this._setFocus(this._region, this._controlIndex);
         }
     }
 
@@ -912,8 +907,14 @@ export default class CataloguePage {
 
     /* ═══════════════ FOCUS ═══════════════ */
 
-    _setFocus(region, index) {
+    _setFocus(region, index, lock = false) {
+        if (this._view?.drawerOpen && region !== CATEGORY && region !== CATEGORY_SEARCH && region !== DRAWER_CLOSE) return;
+        this._focusVersion++;
         this._categorySidebar.clearLockFocus();
+        if (region === STRIP && this._view?.stripButtons && !this._view.target(STRIP, index)) {
+            const controls = this._view.controls();
+            [region, index] = controls[controls.length - 1];
+        }
         if (this._view && region === NAV && index == null) {
             index = this._view.nav?.findIndex(button => button.dataset.page === this._adapter.page);
         }
@@ -943,6 +944,7 @@ export default class CataloguePage {
             case 2:
                 this._sidebarIdx = Math.max(0, Math.min(index || 0, this._visCatEls.length - 1));
                 target = this._visCatEls[this._sidebarIdx];
+                if (lock) this._categorySidebar.focusLock();
                 this._view?.syncPosition();
                 break;
             case 3: {
@@ -972,6 +974,7 @@ export default class CataloguePage {
             this._prev = target;
         }
         if (region === GRID) this._updateFeature();
+        this._view?.syncDrawerFocus();
     }
 
     _scrollCat(el) {
