@@ -203,7 +203,7 @@ class LiveTVPage {
                 (!intent.sleep || validSleepCheckpoint(intent.sleep, Date.now(), true))) {
                 this._returnTune = { stream, fullscreen: intent.fullscreen, sleep: intent.sleep };
                 if (this._waitOnReturn()) this._offerReturnedTune({ reason: 'wait-for-ok' }, mayFocusReconnect);
-                else await this._resumeReturnedTune();
+                else await this._resumeReturnedTune(mayFocusReconnect);
             }
         } finally {
             if (opening.attempt === attempt) opening.attempt = null;
@@ -386,7 +386,7 @@ class LiveTVPage {
             if (this._waitOnReturn()) {
                 const status = this._autoCandidate?.resume ? this._outputDecision : { reason: 'wait-for-ok' };
                 this._offerReturnedTune(status, focusReconnect);
-            } else this._resumeReturnedTune();
+            } else this._resumeReturnedTune(focusReconnect);
             return;
         }
         if (!this._resumeLive) return;
@@ -409,7 +409,7 @@ class LiveTVPage {
         if (focusReconnect && !this._inputActive && this._el.outputAuto) this._focusTo(7, 0);
     }
 
-    async _resumeReturnedTune() {
+    async _resumeReturnedTune(focusReconnect = true) {
         const waiting = this._returnTune;
         if (globalThis.document?.hidden || !this.isAccountCurrent() || this._tuneRequest || this._familyVisibility) return;
         if (!waiting) {
@@ -422,7 +422,9 @@ class LiveTVPage {
             this._player.stopExpiredRecovery();
             return;
         }
-        const loaded = await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep, { returning: waiting });
+        const loaded = await this._requestTune(waiting.stream, false, false, waiting.fullscreen, waiting.sleep, {
+            returning: waiting, focusReconnect,
+        });
         if (loaded && waiting.fullscreen) this._goFullscreen();
         if (!this._isFS && this._region === 7 && !this._autoCandidate && !globalThis.document?.hidden) {
             this._focusTo(4, this._chIdx);
@@ -481,7 +483,7 @@ class LiveTVPage {
                 this._offerReturnedTune({ reason: 'wait-for-ok' }, restoreFocus);
                 return;
             }
-            return this._resumeReturnedTune();
+            return this._resumeReturnedTune(restoreFocus);
         }
         if (stream && (!reference || this._matchesRecoveryStream(reference, stream)) &&
             this._play(stream, false, false, s.fullscreen === true, sleep) && s.fullscreen) this._goFullscreen();
@@ -1301,7 +1303,8 @@ class LiveTVPage {
         }
         if (options.returning && this._returnTune === options.returning) {
             if (result.retryable) {
-                this._offerReturnedTune(result, this._browseInput.focus === focusAtRequest);
+                const mayFocusReconnect = options.focusReconnect && this._browseInput.focus === focusAtRequest;
+                this._offerReturnedTune(result, mayFocusReconnect);
                 return false;
             }
             this._returnTune = null;
