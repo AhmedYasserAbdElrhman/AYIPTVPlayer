@@ -109,6 +109,44 @@ for (const style of ['cinematic', 'sidebar', 'quick-browse']) {
     });
 }
 
+for (const style of ['cinematic', 'sidebar']) {
+    test(style + ' keeps the New Episodes tab focused through a verified refresh and releases it on empty', async t => {
+        const { page } = await mount(t, style);
+        const tab = page._view.tabEpisodes;
+        page._applyEpisodeResults([episode(1), episode(2)]);
+        tab.click();
+        const badge = tab.children.find(child => child.className === 'home-episode-count');
+        let finish;
+        Episodes.getNewEpisodes.mock.mockImplementation(() => [episode(2)]);
+        t.mock.method(WatchHistoryService, 'getWatchedEpisodeId', () => null);
+        t.mock.method(Series, 'getEpisodeAccess', () => new Promise(resolve => { finish = resolve; }));
+        const refresh = page._renderNewEpisodes();
+        assert.equal(tab.hidden, false);
+        assert.equal(page._prevFocused, tab);
+        assert.equal(badge.hidden, true);
+        assert.equal(page._rows[3].length, 0);
+        finish(new Map([['2', { name: 'Two' }]]));
+        await refresh;
+        assert.equal(page._prevFocused, tab);
+        assert.equal(tab.getAttribute('aria-pressed'), 'true');
+        assert.equal(badge.textContent, '1');
+
+        const changed = page._renderNewEpisodes();
+        page._els.tabFavourites.click();
+        finish(new Map([['2', { name: 'Two' }]]));
+        await changed;
+        assert.equal(page._prevFocused, page._els.tabFavourites);
+        assert.equal(tab.getAttribute('aria-pressed'), 'false');
+        tab.click();
+        const empty = page._renderNewEpisodes();
+        finish(new Map());
+        await empty;
+        assert.equal(tab.hidden, true);
+        assert.equal(badge.hidden, true);
+        assert.equal(page._prevFocused, page._els.tabFavourites);
+    });
+}
+
 test('Home uses verified episode results, watched state and preferred numerals for its series count', async t => {
     const { page, doc } = await mount(t, 'cinematic');
     doc.documentElement.lang = 'ar';

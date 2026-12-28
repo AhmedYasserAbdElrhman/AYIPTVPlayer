@@ -95,6 +95,7 @@ class HomePage {
         this._favouriteCards = [];
         this._newEpisodeCards = [];
         this._newEpisodeItems = [];
+        this._keepEpisodeTab = false;
         this._prevFocused = null; // cache for perf
         this._scrollFrame = null;
 
@@ -267,7 +268,7 @@ class HomePage {
 
     _syncTabs() {
         if (!this._view) return;
-        const episodes = !!this._newEpisodeCards.length;
+        const episodes = this._newEpisodeCards.length > 0 || this._keepEpisodeTab;
         if (!episodes) this._showEpisodes = false;
         const { tabEpisodes, showTab, controls, episodeControls } = this._view;
         if (tabEpisodes) {
@@ -1045,7 +1046,9 @@ class HomePage {
         }
         if (this._view) {
             if (this._focusRow === 3) this._pendingEpisode = this.getSettingsReturn({ focus: true }).anchor;
-            this._applyEpisodeResults([]);
+            // Clear unverified cards and the count immediately, keeping only the focused tab.
+            const tab = this._view.tabEpisodes;
+            this._applyEpisodeResults([], { keepTab: !!tab && this._prevFocused === tab });
         } else {
             this._els.newEpisodesSection.style.display = 'none';
             this._rows[3] = [];
@@ -1063,7 +1066,7 @@ class HomePage {
         }
     }
 
-    _applyEpisodeResults(results) {
+    _applyEpisodeResults(results, { keepTab = false } = {}) {
         const section = this._els.newEpisodesSection;
         const list = this._els.newEpisodesList;
         if (!section || !list) return;
@@ -1075,7 +1078,8 @@ class HomePage {
                     r.season === previous.season && r.episodeNum === previous.episodeNum &&
                     r.episodeIdx === previous.episodeIdx && r.thumbnail === previous.thumbnail;
             });
-        if (same && !results.length) return;
+        if (same && !results.length && !this._keepEpisodeTab) return;
+        this._keepEpisodeTab = keepTab;
         const focusedSeries = this._focusRow === 3 ? this._newEpisodeItems[this._focusCol]?.seriesId : undefined;
         if (!same) {
             this._newEpisodeCards.forEach(card => this._removeCard(card));
