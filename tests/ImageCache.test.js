@@ -66,3 +66,75 @@ test('a revoked image subscription cannot initiate or paint a queued transfer', 
     assert.equal(pending.length, 4);
     assert.ok(cards.every(card => !card.src));
 });
+
+test('page changes keep recent completed posters only within the current scope and cancel old work', async t => {
+    const pending = [];
+    t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => pending.push({ signal, resolve })));
+    const poster = () => ({ isConnected: true, classList: { add() {} } });
+    const finish = async i => {
+        pending[i].resolve({ ok: true, blob: async () => new Blob(['poster']) });
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    t.after(() => ImageCache.clear());
+    let eligible = true;
+    ImageCache.beginPage(() => eligible);
+    const first = poster();
+    ImageCache.load('cover', first);
+    await finish(0);
+    const old = Array.from({ length: 5 }, poster);
+    old.forEach((img, i) => ImageCache.load('old' + i, img));
+    assert.equal(pending.length, 5);
+    ImageCache.beginPage(() => eligible);
+    assert.ok(pending.slice(1).every(item => item.signal.aborted));
+    const same = poster();
+    ImageCache.load('cover', same);
+    assert.match(same.src, /^blob:/);
+    assert.equal(same.src, first.src);
+    for (let i = 1; i < 5; i++) await finish(i);
+    assert.ok(old.every(img => !img.src));
+    assert.equal(pending.length, 5);
+    eligible = false;
+    ImageCache.beginPage(() => true);
+    const other = poster();
+    ImageCache.load('cover', other);
+    assert.equal(other.src, undefined);
+    await finish(5);
+    assert.notEqual(other.src, first.src);
+    ImageCache.beginPage(null);
+    ImageCache.load('cover', poster());
+    await finish(6);
+    ImageCache.beginPage(() => true);
+    ImageCache.load('cover', poster());
+    await finish(7);
+    ImageCache.clear();
+    ImageCache.load('cover', poster());
+    await finish(8);
+});
+
+test('poster reuse across pages is bounded by recency, byte budget and age', async t => {
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(globalThis, 'fetch', async url => ({
+        ok: true, blob: async () => new Blob([url === 'big' ? new Uint8Array(4 * 1024 * 1024 + 1) : url]),
+    }));
+    t.after(() => ImageCache.clear());
+    const page = () => ImageCache.beginPage(() => true);
+    const load = async url => {
+        const img = { isConnected: true, classList: { add() {} } };
+        ImageCache.load(url, img);
+        await new Promise(resolve => setImmediate(resolve));
+        return img.src;
+    };
+    page();
+    const first = await load('oldest');
+    for (let i = 0; i < 23; i++) await load(String(i));
+    const last = await load('last');
+    const big = await load('big');
+    page();
+    assert.equal(await load('last'), last);
+    assert.notEqual(await load('oldest'), first);
+    assert.notEqual(await load('big'), big);
+    now += 120000;
+    page();
+    assert.notEqual(await load('last'), last);
+});

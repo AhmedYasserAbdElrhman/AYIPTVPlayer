@@ -109,11 +109,13 @@ const RecentCard = {
             card.dataset.itemId = item.id || '';
             card.dataset.familyProtected = 'true';
             const thumb = document.createElement('div');
-            thumb.className = 'recent-card__thumb family-protected__icon';
+            const neutral = item.maskReason === 'loading' || item.maskReason === 'unavailable';
+            thumb.className = neutral ? 'recent-card__thumb' : 'recent-card__thumb family-protected__icon';
+            if (neutral) thumb.textContent = item.maskReason === 'loading' ? '…' : '—';
             thumb.setAttribute('aria-hidden', 'true');
             const label = document.createElement('div');
             label.className = 'recent-card__info';
-            label.textContent = familyText('protectedItem');
+            label.textContent = neutral ? t(item.maskReason) : familyText('protectedItem');
             card.appendChild(thumb);
             card.appendChild(label);
             if (opts.onClick) card.addEventListener('click', () => opts.onClick(item.id));

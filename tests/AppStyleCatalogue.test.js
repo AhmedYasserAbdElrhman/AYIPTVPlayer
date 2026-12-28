@@ -180,8 +180,29 @@ test('Movies and Series mount styled controls and restore the selected title acr
         app.querySelector = selector => nodes.get(selector);
     });
 
+    await t.test('delayed Movies data preserves a header move until the user returns to the toolbar', async () => {
+        const page = new MoviesPage(layoutMetrics(), { values: {} }, undefined, 'cinematic');
+        let finish;
+        page._adapter = { ...page._adapter, load: () => new Promise(resolve => { finish = resolve; }) };
+        try {
+            await page.mount(element());
+            key('ArrowRight');
+            const header = page._prev;
+            assert.equal(page._region, REGION.NAV);
+            finish([[{ category_id: 1, category_name: 'Group One' }], [{ stream_id: 1, category_id: 1, name: 'Title' }]]);
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(page._region, REGION.NAV);
+            assert.equal(page._prev, header);
+            key('ArrowDown');
+            key('ArrowDown');
+            assert.equal(page._prev, page._view.chooser);
+        } finally {
+            page.destroy();
+        }
+    });
+
     for (const [Page, idKey] of [[MoviesPage, 'stream_id'], [SeriesPage, 'series_id']]) {
-        const page = new Page(layoutMetrics(), { values: {} }, undefined, 'cinematic');
+        const page = new Page(layoutMetrics(), { values: {}, remember() {} }, undefined, 'cinematic');
         const items = Array.from({ length: 20 }, (_, i) => ({
             [idKey]: i + 1, category_id: 1, name: 'Title ' + (i + 1), added: i + 1,
         }));
@@ -193,6 +214,25 @@ test('Movies and Series mount styled controls and restore the selected title acr
             assert.equal(container.querySelector('.media-page').dataset.catalogueStyle, 'cinematic');
             assert.equal(page._vlist.getRowCount(), 1);
             assert.equal(page._view.feature.title.textContent, 'Title 1');
+            assert.ok(page._view.chooser, 'Cinematic has an explicit category button');
+            assert.equal(page._view.drawer.hidden, true);
+            assert.equal(page._prev, page._view.chooser);
+            key('Enter');
+            assert.equal(page._view.drawer.hidden, false);
+            assert.equal(page._region, REGION.CATEGORY);
+            key('ArrowUp');
+            assert.equal(page._prev, page._view.categorySearch);
+            key('ArrowDown');
+            assert.equal(page._region, REGION.CATEGORY);
+            key('Escape');
+            assert.equal(page._view.drawer.hidden, true);
+            assert.equal(page._region, REGION.GRID);
+            key('ArrowUp');
+            assert.equal(page._prev, page._view.chooser);
+            key('ArrowRight');
+            assert.equal(page._region, REGION.SEARCH);
+            key('ArrowLeft');
+            assert.equal(page._prev, page._view.chooser);
             key('ArrowDown');
             for (let i = 0; i < 8; ++i) key('ArrowRight');
             assert.equal(page.getState().focusedId, '9');
@@ -203,10 +243,34 @@ test('Movies and Series mount styled controls and restore the selected title acr
             page._view.sort.click();
             assert.equal(page._viewItems[0].name, 'Title 20');
             assert.equal(page.getState().focusedId, '9');
+            page._view.chooser.click();
+            key('Escape');
+            assert.equal(page.getState().focusedId, '9');
+            assert.equal(page._region, REGION.GRID);
+            page._view.chooser.click();
+            key('ArrowDown');
+            const row = page._prev;
+            key('ArrowRight');
+            assert.equal(page._region, REGION.CATEGORY_SEARCH, 'jump to search from any category');
+            assert.equal(page._view.position.textContent, '2 / ' + page._visCatEls.length);
+            key('ArrowDown');
+            assert.equal(page._prev, row);
+            key('ArrowRight');
             const categoryInput = page._view.categoryInput;
+            categoryInput.value = 'not found';
+            categoryInput.dispatchEvent({ type: 'input' });
+            assert.equal(page._visCatEls.length, 0);
+            assert.equal(page._view.noCategories.hidden, false);
+            assert.equal(page._view.position.textContent, '0 / 0');
             categoryInput.value = 'Group One';
             categoryInput.dispatchEvent({ type: 'input' });
             assert.deepEqual(page._visCatEls.map(row => row.dataset.catId), ['1']);
+            key('ArrowDown');
+            key('Enter');
+            assert.equal(page._view.drawer.hidden, true);
+            assert.equal(page._activeCatId, '1');
+            assert.equal(page._view.chooser.textContent, 'Group One');
+            assert.equal(page._categoryQ, '');
             const restored = new Page(layoutMetrics(), { values: {} }, undefined, 'quick-browse');
             restored._adapter = page._adapter;
             const state = { ...page.getState(), region: 3 };
@@ -285,6 +349,7 @@ test('Movies and Series mount styled controls and restore the selected title acr
         });
 
         const group = rtl._catEls.find(row => row.dataset.catId === '1');
+        rtl._view.chooser.click();
         rtl._setFocus(2, rtl._visCatEls.indexOf(group));
         key('ArrowRight');
         assert.equal(rtl._categorySidebar.lockFocus, group);

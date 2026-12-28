@@ -49,7 +49,7 @@ import { createRetentionMaintenance, familyStorageKey } from './integrations/set
 import { createDiagnosticsActions } from './services/DiagnosticsActions.js';
 import { networkCapabilities } from './services/NetworkPreferences.js';
 import { createRetainedAccountScope } from './services/RetainedAccountScope.js';
-import { accountScope, configureAccountScope } from './services/AccountScope.js';
+import { accountScope, captureAccountGuard, configureAccountScope } from './services/AccountScope.js';
 import { createScopedViewingActions } from './services/ScopedViewingData.js';
 import { invalidateViewingWrites, viewingPrivacy } from './services/ViewingPrivacy.js';
 import { savePlayback, clearPlayback, familyRecoveryIntent, takePlayback } from './services/PlaybackRecovery.js';
@@ -454,7 +454,7 @@ export class App {
     }
 
     async _showHome(session, skipPush, settingsReturn) {
-        this._destroyCurrent();
+        this._destroyCurrent(PAGES.HOME);
         const reader = accountScope()?.bridge?.reader;
         const page = this._currentPage = new HomePage({
             appStyle: appStyle(accountScope()?.bridge),
@@ -548,7 +548,7 @@ export class App {
 
     async _showMovies(skipPush, restoreState, unavailable) {
         if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
-        this._leaveForContent();
+        this._leaveForContent(PAGES.MOVIES);
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
@@ -559,7 +559,7 @@ export class App {
 
     async _showSeries(skipPush, restoreState, unavailable) {
         if (this._playlist()) return this._showHome(XtreamAuth.getSession(), true);
-        this._leaveForContent();
+        this._leaveForContent(PAGES.SERIES);
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
@@ -710,7 +710,7 @@ export class App {
                 notificationSeriesId: itemInfo.notificationSeriesId, detailsFocus: details.detailsFocus,
             };
         }
-        this._leaveForContent();
+        this._leaveForContent(PAGES.DETAILS);
         this._currentPage = new MediaDetailsPage(browseValues(accountScope()?.bridge?.reader)['browse.artwork'], familyDetails);
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
         await this._currentPage.mount(this._container, details);
@@ -1087,15 +1087,15 @@ export class App {
         }
     }
 
-    _leaveForContent() {
+    _leaveForContent(nextPage) {
         const page = this._currentPage;
         if (page?._appStyle && page.constructor.PAGE_ID === PAGES.HOME) {
             this._homeReturn = page.getSettingsReturn({ focus: true });
         }
-        this._destroyCurrent();
+        this._destroyCurrent(nextPage);
     }
 
-    _destroyCurrent() {
+    _destroyCurrent(nextPage) {
         this._familyPrompt?.cancel({ history: false });
         this._notificationDetailsRequest?.abort();
         this._notificationDetailsRequest = null;
@@ -1103,8 +1103,12 @@ export class App {
             this._currentPage.destroy();
         }
         this._currentPage = null;
-        // Flush pending image queue from old page
-        ImageCache.clear();
+        // Reuse is opt-in. A page from another source or with family controls
+        // must never inherit the previous page's completed posters.
+        const browse = [PAGES.HOME, PAGES.MOVIES, PAGES.SERIES, PAGES.DETAILS].includes(nextPage);
+        const scope = accountScope();
+        const eligible = browse && !this._playlist() && scope?.capture() && scope.family?.status().enabled === false;
+        ImageCache.beginPage(eligible ? captureAccountGuard() : null);
     }
 }
 

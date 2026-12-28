@@ -1,6 +1,6 @@
 import { sectionHeader, featuredContent } from '../../components/BrowseLayout/StyleViews.js';
 import { EVENTS } from '../../config/AppConstants.js';
-import { documentLanguage, isRtl } from '../../i18n/formatters.js';
+import { documentLanguage, formatters, isRtl } from '../../i18n/formatters.js';
 import { translate as t } from '../../i18n/translate.js';
 import { libraryText } from '../settings/LibraryText.js';
 import { featureProjection, SORTS } from './CatalogueData.js';
@@ -59,6 +59,7 @@ export default class CatalogueView {
         if (this.horizontal) {
             page._els.selection.hidden = true;
             if (this.cinematic) {
+                this.mountDrawer(root, rail, titleControls);
                 const { root: nav, buttons } = sectionHeader(page._adapter.page, target => {
                     page._container?.dispatchEvent(new CustomEvent(EVENTS.HOME_NAVIGATE, { bubbles: true, detail: { target } }));
                 });
@@ -94,6 +95,63 @@ export default class CatalogueView {
             }
         }
         this.updateSort();
+    }
+
+    mountDrawer(root, rail, tools) {
+        const page = this.page;
+        this.chooser = button('catalogue-control catalogue-chooser', t('categories'), () => page._openDrawer());
+        this.chooser.setAttribute('aria-controls', 'sidebar');
+        this.chooser.setAttribute('aria-expanded', 'false');
+        this.chooser.setAttribute('aria-haspopup', 'dialog');
+        tools.insertBefore(this.chooser, tools.firstChild);
+        this.drawer = rail;
+        this.shade = node('div', 'catalogue-shade');
+        this.shade.addEventListener('click', () => page._closeDrawer());
+        root.append(this.shade, rail);
+        rail.setAttribute('role', 'dialog');
+        rail.setAttribute('aria-modal', 'true');
+        this.position = node('span', 'catalogue-position');
+        this.position.dir = 'ltr';
+        rail.querySelector('.livetv-sidebar__header')?.append(this.position);
+        const icon = page._els.search.parentElement.querySelector('svg')?.cloneNode?.(true);
+        if (icon) this.categorySearch.insertBefore(icon, this.categoryInput);
+        this.noCategories = node('div', 'catalogue-no-match');
+        this.noCategories.textContent = t('noCategories');
+        this.noCategories.setAttribute('role', 'status');
+        this.noCategories.hidden = true;
+        const close = button('catalogue-control catalogue-dismiss', t('back'), () => page._closeDrawer());
+        const footer = node('div', 'catalogue-drawer-footer');
+        const hint = (key, label) => {
+            const wrap = node('span', '');
+            const badge = node('kbd', '');
+            badge.textContent = key;
+            const text = node('span', '');
+            text.textContent = label;
+            wrap.append(badge, text);
+            return wrap;
+        };
+        footer.append(hint('OK', isRtl() ? 'اختيار' : 'Select'),
+            hint(isRtl() ? '←' : '→', isRtl() ? 'بحث' : 'Search'), close);
+        rail.append(this.noCategories, footer);
+        this.shade.hidden = rail.hidden = true;
+    }
+
+    syncPosition() {
+        if (!this.position || this.drawer.hidden) return;
+        const count = this.page._visCatEls.length;
+        const { number } = formatters();
+        this.position.textContent = number(count ? this.page._sidebarIdx + 1 : 0) + ' / ' + number(count);
+    }
+
+    syncChooser() {
+        if (!this.chooser) return;
+        const page = this.page;
+        const row = page._catEls.find(el => el.dataset.catId === page._activeCatId);
+        // The displayed label already accounts for masked groups. Never copy a raw provider name.
+        const button = row?.dataset.locked == null ? row : row.children[1];
+        const label = button?.children[0]?.textContent || t('categories');
+        this.chooser.textContent = label;
+        this.chooser.setAttribute('aria-label', t('categories') + ' ' + label);
     }
 
     updateSort() {
@@ -137,7 +195,7 @@ export default class CatalogueView {
     }
 
     target(region, index) {
-        if (region === CATEGORY_SEARCH) return this.categorySearch;
+        if (region === CATEGORY_SEARCH) return this.drawer?.hidden ? this.chooser : this.categorySearch;
         if (region === SORT) return this.sort;
         if (region === NAV) return this.nav?.[index];
         if (region === FEATURE) return this.feature?.root.hidden ? null : this.featureAction;
@@ -155,6 +213,17 @@ export default class CatalogueView {
         const nav = () => this.nav ? focus(NAV, this.navIndex ?? this.nav.findIndex(button => button.dataset.page === page._adapter.page)) : focus(BACK);
         const toolbar = region => focus(region, 0);
 
+        if (this.drawer && !this.drawer.hidden) {
+            if (region === CATEGORY_SEARCH) {
+                if (vertical > 0 && page._visCatEls.length) categories();
+            } else if (region === CATEGORY) {
+                if (vertical < 0 && !page._sidebarIdx) focus(CATEGORY_SEARCH);
+                else if (vertical) focus(CATEGORY, page._sidebarIdx + vertical);
+                else if (horizontal < 0) page._categorySidebar.focusLock();
+                else if (horizontal > 0 && !page._categorySidebar.clearLockFocus()) focus(CATEGORY_SEARCH);
+            }
+            return;
+        }
         switch (region) {
             case BACK:
                 if (vertical > 0 || horizontal > 0) toolbar(this.horizontal ? SEARCH : CATEGORY_SEARCH);
@@ -166,7 +235,7 @@ export default class CatalogueView {
                 break;
             case FEATURE:
                 if (vertical < 0) nav();
-                if (vertical > 0) toolbar(SEARCH);
+                if (vertical > 0) toolbar(this.chooser ? CATEGORY_SEARCH : SEARCH);
                 break;
             case CATEGORY_SEARCH:
             case SEARCH:
@@ -181,7 +250,8 @@ export default class CatalogueView {
                     else nav();
                 }
                 if (vertical > 0) {
-                    if (this.horizontal || region === CATEGORY_SEARCH) categories();
+                    if (this.chooser) grid();
+                    else if (this.horizontal || region === CATEGORY_SEARCH) categories();
                     else grid();
                 }
                 break;
@@ -213,7 +283,8 @@ export default class CatalogueView {
                     focus(GRID);
                 } else if (horizontal < 0 && !this.horizontal) categories();
                 if (vertical < 0 && page._gridRow === 0) {
-                    if (this.horizontal) categories();
+                    if (this.chooser) toolbar(CATEGORY_SEARCH);
+                    else if (this.horizontal) categories();
                     else toolbar(SEARCH);
                 } else if (vertical) {
                     page._gridRow += vertical;

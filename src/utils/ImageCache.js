@@ -1,5 +1,9 @@
 const MAX_CACHE_SIZE = 400;
 const MAX_CONCURRENT = 4;
+// Separate navigation budget. Only finished blobs survive leaving the page.
+const WARM_LIMIT = 24;
+const WARM_BYTES = 4 * 1024 * 1024;
+const WARM_AGE_MS = 120000;
 
 /** Reuse blob URLs and bound fetch concurrency. Each rendered img owns one subscription. */
 class ImageCache {
@@ -57,7 +61,7 @@ class ImageCache {
             } else if (cached) {
                 this._cache.delete(url);
                 this._cache.set(url, cached);
-                this._apply(request, cached);
+                this._apply(request, cached.objectUrl);
             } else if (shared) {
                 this._join(shared, request);
             } else if (this._activeCount < MAX_CONCURRENT) {
@@ -104,10 +108,10 @@ class ImageCache {
             objectUrl = URL.createObjectURL(blob);
             if (this._cache.size >= MAX_CACHE_SIZE) {
                 const oldest = this._cache.keys().next().value;
-                URL.revokeObjectURL(this._cache.get(oldest));
+                URL.revokeObjectURL(this._cache.get(oldest).objectUrl);
                 this._cache.delete(oldest);
             }
-            this._cache.set(url, objectUrl);
+            this._cache.set(url, { objectUrl, bytes: blob.size, created: Date.now() });
         } catch {
             // An unavailable image leaves its placeholder visible.
         } finally {
@@ -120,14 +124,34 @@ class ImageCache {
         }
     }
 
-    clear() {
+    beginPage(current) {
+        let reuse = false;
+        try { reuse = !!(current && this._ownerCurrent?.() && current()); }
+        catch { /* An unverifiable owner cannot inherit artwork. */ }
+        this._ownerCurrent = current;
         this._queue.length = 0;
         this._requests = new WeakMap();
         const transfers = [...this._inflight.values()];
         this._inflight.clear();
-        for (const objectUrl of this._cache.values()) URL.revokeObjectURL(objectUrl);
-        this._cache.clear();
         for (const transfer of transfers) transfer.controller.abort();
+
+        const now = Date.now();
+        let count = 0;
+        let remaining = WARM_BYTES;
+        for (const [url, entry] of [...this._cache].reverse()) {
+            const age = now - entry.created;
+            if (reuse && count < WARM_LIMIT && age >= 0 && age < WARM_AGE_MS && entry.bytes <= remaining) {
+                remaining -= entry.bytes;
+                count++;
+                continue;
+            }
+            URL.revokeObjectURL(entry.objectUrl);
+            this._cache.delete(url);
+        }
+    }
+
+    clear() {
+        this.beginPage(null);
     }
 }
 

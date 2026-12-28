@@ -160,8 +160,12 @@ export function homeMove(view, rows, row, col, action, activeTab, savedCol) {
         return null;
     }
     if (featured) {
-        if (row === 0 || row === 4) return delta > 0 ? [5, 0] : null;
-        if (row === 5) return delta > 0 ? (view.rail ? cards() || tab : tab) : [0, 0];
+        if (row === 0 || row === 4) {
+            if (delta < 0) return null;
+            view.lastHeader = [row, col];
+            return [5, 0];
+        }
+        if (row === 5) return delta > 0 ? (view.rail ? cards() || tab : tab) : view.lastHeader ?? [0, 0];
         if (row === 1) return delta > 0 ? cards() : [5, 0];
         return delta < 0 ? (view.rail ? [5, 0] : tab) : null;
     }

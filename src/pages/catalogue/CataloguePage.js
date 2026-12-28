@@ -1,3 +1,4 @@
+import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 import CategorySidebar from '../../components/FamilyPrompt/CategorySidebar.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyTarget } from '../../services/FamilyTargets.js';
@@ -110,6 +111,7 @@ export default class CataloguePage {
 
     destroy() {
         this._isDestroyed = true;
+        this._unwatchBack?.();
         this._view?.destroy();
         this._view = null;
         this._prev = null;
@@ -160,7 +162,7 @@ export default class CataloguePage {
                 this._sort = s.sort;
                 this._applySort();
             }
-            this._view.categoryInput.value = this._categoryQ = s.categoryQ || '';
+            this._view.categoryInput.value = this._categoryQ = this._view.drawer ? '' : s.categoryQ || '';
             this._filterCategories();
         }
         this._searchQ = s.searchQ || '';
@@ -267,6 +269,7 @@ export default class CataloguePage {
     _bindSearch(input, region, update) {
         if (!input) return;
         const start = () => {
+            this._watchEditor();
             this._inputActive = input;
             if (this._region !== region) this._setFocus(region);
         };
@@ -284,6 +287,7 @@ export default class CataloguePage {
     /* ═══════════════ DATA ═══════════════ */
 
     onBackground() {
+        this._closeDrawer();
         this._view?.clearFeature();
         if (!this._family || !this._els.contentGrid) return;
         this._familyLoad = null;
@@ -300,6 +304,7 @@ export default class CataloguePage {
             this._view.setStripEnds(0, 0);
         }
         this._activeCatId = null;
+        this._view?.syncChooser();
         this._prev = null;
         this._vlist?.destroy();
         this._vlist = null;
@@ -338,6 +343,7 @@ export default class CataloguePage {
         // Verify once for this visit, including before the first lock is added.
         const fresh = Boolean(access);
         const request = this._familyLoad = {};
+        const initialFocus = this._prev;
         const current = () => !this._isDestroyed && this._accountCurrent() && (!fresh ||
             this._familyLoad === request && !globalThis.document?.hidden);
         try {
@@ -373,7 +379,9 @@ export default class CataloguePage {
                 this._selectCategory(category, false);
                 this._filterItems();
                 this._filterCategories();
-                if (!this._inputActive) this._setFocus(CATEGORY, this._visCatEls.findIndex(el => el.dataset.catId === this._activeCatId));
+                if (!this._inputActive && (!this._view?.drawer || this._prev === initialFocus)) {
+                    this._setFocus(CATEGORY, this._visCatEls.findIndex(el => el.dataset.catId === this._activeCatId));
+                }
             }
             this._showLoading(false);
         } catch (err) {
@@ -508,6 +516,9 @@ export default class CataloguePage {
         });
         const found = this._visCatEls.indexOf(anchor);
         this._sidebarIdx = found < 0 ? 0 : found;
+        this._view.syncChooser();
+        this._view.syncPosition();
+        if (this._view.noCategories) this._view.noCategories.hidden = this._visCatEls.length > 0;
         if (this._region === CATEGORY) this._setFocus(CATEGORY, this._sidebarIdx);
     }
 
@@ -590,6 +601,42 @@ export default class CataloguePage {
 
     /* ═══════════════ CATEGORY SELECTION — O(1) via Map ═══════════════ */
 
+    _watchEditor() {
+        // The router pushes the catalogue history entry after mount. Bind on interaction.
+        if (this._view?.drawer && !this._unwatchBack) {
+            this._unwatchBack = WebOSBackHandler.watchPage(() => this._dismissEditor());
+        }
+    }
+
+    _openDrawer() {
+        const view = this._view;
+        if (!view?.drawer?.hidden || !this._catEls.length || !this._accountCurrent() || document.hidden) return;
+        this._closeInput();
+        this._watchEditor();
+        view.drawer.hidden = view.shade.hidden = false;
+        view.chooser.setAttribute('aria-expanded', 'true');
+        const active = this._visCatEls.findIndex(el => el.dataset.catId === this._activeCatId);
+        this._setFocus(CATEGORY, Math.max(0, active));
+    }
+
+    _closeDrawer() {
+        const view = this._view;
+        if (!view?.drawer || view.drawer.hidden) return false;
+        this._closeInput();
+        view.drawer.hidden = view.shade.hidden = true;
+        view.chooser.setAttribute('aria-expanded', 'false');
+        view.categoryInput.value = this._categoryQ = '';
+        this._setFocus(this._vlist ? GRID : CATEGORY_SEARCH);
+        this._filterCategories();
+        return true;
+    }
+
+    _dismissEditor() {
+        if (!this._inputActive) return this._closeDrawer();
+        this._closeInput();
+        return true;
+    }
+
     _selectCategory(catId, render = true) {
         if (this._categorySidebar.locked(catId)) {
             if (!render) catId = ALL_CATEGORIES_ID;
@@ -600,7 +647,10 @@ export default class CataloguePage {
 
     _applyCategory(catId, render) {
         if (render) this._browse?.remember(catId);
-        if (this._activeCatId === catId) return;
+        if (this._activeCatId === catId) {
+            if (render) this._closeDrawer();
+            return;
+        }
         this._activeCatId = catId;
 
         // Direct className — no classList.toggle
@@ -619,6 +669,7 @@ export default class CataloguePage {
             this._searchQ = '';
             this._els.search.value = '';
             this._filterItems();
+            this._closeDrawer();
         }
     }
 
@@ -708,6 +759,20 @@ export default class CataloguePage {
         const action = mapRemoteEvent(e);
         if (!action) return;
 
+        if (this._view?.drawer) {
+            if (action === RemoteActions.BACK) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.repeat) return;
+                if (e.key === 'Escape' && this._dismissEditor()) return;
+                return WebOSBackHandler.requestBack(e);
+            }
+            if (e.repeat && action === RemoteActions.OK) {
+                e.preventDefault();
+                return;
+            }
+        }
+
         // Keyboard open
         if (this._inputActive) {
             if (action === RemoteActions.BACK) {
@@ -717,7 +782,7 @@ export default class CataloguePage {
             }
             if (action === RemoteActions.DOWN) {
                 e.preventDefault();
-                const category = this._region === CATEGORY_SEARCH || this._view?.horizontal;
+                const category = this._region === CATEGORY_SEARCH || (this._view?.horizontal && !this._view.drawer);
                 this._closeInput();
                 if (!this._view || category) this._setFocus(CATEGORY, this._sidebarIdx);
                 else this._setFocus(this._vlist ? GRID : SEARCH);
@@ -831,6 +896,7 @@ export default class CataloguePage {
         } else if (this._region === 3) {
             this._openSelection();
         } else if (this._region === CATEGORY_SEARCH) {
+            if (this._view.drawer?.hidden) return this._openDrawer();
             this._view.categoryInput.focus();
         } else if (this._region === SORT) {
             this._cycleSort();
@@ -857,6 +923,10 @@ export default class CataloguePage {
             return this._setFocus(region === BACK ? NAV : SEARCH);
         }
         if (!this._view && region > GRID) region = SEARCH;
+        if (region === CATEGORY && this._view?.drawer?.hidden) {
+            region = CATEGORY_SEARCH;
+            index = 0;
+        }
         if (region === CATEGORY && !this._visCatEls.length) region = this._view ? CATEGORY_SEARCH : SEARCH;
         if (region === 3 && !this._vlist) region = 1;
         this._region = region;
@@ -873,6 +943,7 @@ export default class CataloguePage {
             case 2:
                 this._sidebarIdx = Math.max(0, Math.min(index || 0, this._visCatEls.length - 1));
                 target = this._visCatEls[this._sidebarIdx];
+                this._view?.syncPosition();
                 break;
             case 3: {
                 if (this._vlist) {
@@ -908,7 +979,7 @@ export default class CataloguePage {
         if (!box) return;
         const bt = box.getBoundingClientRect();
         const et = el.getBoundingClientRect();
-        if (this._view?.horizontal) {
+        if (this._view?.horizontal && !this._view.drawer) {
             if (et.left < bt.left) box.scrollLeft += et.left - bt.left;
             else if (et.right > bt.right) box.scrollLeft += et.right - bt.right;
             return;

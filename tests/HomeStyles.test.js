@@ -244,6 +244,48 @@ test('AS-A01/B01 late, duplicate, provider-denied and family-protected records n
     assert.equal(toggle.mock.callCount(), 0);
 });
 
+test('unverified Home cards show neutral status and only verified family locks get the lock label', async t => {
+    let done;
+    const media = new Promise(resolve => { done = resolve; });
+    const access = { hasLocks: type => type === 'movie', isLocked: target => target.id === '2' };
+    const { page } = await mount(t, 'cinematic', { media, family: { access } });
+    const label = index => page._recentCards[index].children[1].textContent;
+    assert.equal(label(0), 'Loading…');
+    assert.equal(label(1), 'Loading…');
+    assert.ok(page._recentCards.every(card => card.dataset.familyProtected));
+    done([{ stream_id: 2, category_id: 1 }]);
+    await tick();
+    assert.equal(label(0), 'Unavailable');
+    assert.equal(label(1), 'Protected item');
+    assert.ok(page._recentCards.every(card => card.dataset.familyProtected));
+});
+
+test('refresh removes revoked and failed Home cards from both rows without moving focus', async t => {
+    const { page, requests } = await mount(t, 'sidebar', { favourites: [movie(2).toRecentCard()] });
+    page._setFocus(2, 1);
+    page._artwork.set('movie:2', 'old-art');
+    requests[1].mock.mockImplementation(async () => [{ stream_id: 1, category_id: 1 }]);
+    page._loadCounts();
+    await tick();
+    for (const card of [page._recentCards[1], page._favouriteCards[0]]) {
+        assert.equal(card.dataset.familyProtected, 'true');
+        assert.equal(card.children[1].textContent, 'Unavailable');
+    }
+    assert.equal(page._artwork.has('movie:2'), false);
+    assert.equal(page._prevFocused, page._recentCards[1]);
+    assert.equal(page._recentCards[0].dataset.familyProtected, undefined);
+    requests[1].mock.mockImplementation(async () => { throw new Error('offline'); });
+    page._loadCounts();
+    await tick();
+    assert.equal(page._recentCards[0].children[1].textContent, 'Unavailable');
+    assert.equal(page._featured, undefined);
+    requests[1].mock.mockImplementation(async () => [{ stream_id: 2, category_id: 1 }]);
+    page._loadCounts();
+    await tick();
+    assert.equal(page._recentCards[1].dataset.familyProtected, undefined);
+    assert.equal(page._prevFocused, page._recentCards[1]);
+});
+
 test('AS-B01 hidden recent content is never read and background clears feature and pending image', async t => {
     const { page, recent, listeners } = await mount(t, 'cinematic', {
         browse: { 'home.recentCount': 0 },
@@ -330,4 +372,33 @@ test('episode refresh brings focus back to the same verified series after reorde
     t.mock.method(WatchHistoryService, 'getWatchedEpisodeId', () => null);
     await page._renderNewEpisodes();
     assert.equal(page._prevFocused.dataset.newSeriesId, '2');
+});
+
+test('Cinematic Down and Up return to the same header choice including Settings', async t => {
+    const { page, key } = await mount(t, 'cinematic');
+    for (const button of [...page._rows[0], ...page._rows[4]]) {
+        page._setFocus(page._rows[0].includes(button) ? 0 : 4,
+            page._rows[0].includes(button) ? page._rows[0].indexOf(button) : page._rows[4].indexOf(button));
+        key('ArrowDown');
+        key('ArrowUp');
+        assert.equal(page._prevFocused, button);
+    }
+});
+
+test('Cinematic pointer rotation keeps remote OK on the same control', async t => {
+    const { page, events, key } = await mount(t, 'cinematic');
+    const next = page._rows[5].at(-1);
+    next.click();
+    const afterClick = page._featured.id;
+    assert.equal(page._prevFocused, next);
+    key('Enter');
+    assert.notEqual(page._featured.id, afterClick);
+    assert.deepEqual(events, []);
+});
+
+test('Cinematic empty Home anchors a pointer-opened Live shortcut', async t => {
+    const { page } = await mount(t, 'cinematic', { history: [] });
+    page._setFocus(0, 2);
+    page._rows[5][0].click();
+    assert.equal(page._focusRow, 5);
 });

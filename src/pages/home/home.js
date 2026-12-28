@@ -67,6 +67,7 @@ class HomePage {
         this._playlistAccess = playlistAccess;
         this._family = family?.access;
         this._familyCategories = new Map();
+        this._unavailableTypes = new Set();
         this._artwork = new Map();
         this._resume = new Map();
         this._signOut = signOut;
@@ -134,7 +135,10 @@ class HomePage {
                 navigate: target => this._section(target),
                 open: () => this._activateFeature(false),
                 toggle: () => this._activateFeature(true),
-                rotate: delta => this._refreshFeature(delta),
+                rotate: delta => {
+                    this._setFocus(5, delta < 0 ? 2 : 3);
+                    this._refreshFeature(delta);
+                },
                 episodes: () => this._selectEpisodes(),
                 step: (row, delta) => this._stepRow(row ?? (this._showEpisodes ? 3 : 2), delta),
             });
@@ -157,6 +161,7 @@ class HomePage {
             this._loadGeneration = null;
             this._view.present?.(null, false);
             this._previewWarmup?.stop();
+            this._unavailableTypes.clear();
             this._familyCategories.clear();
             this._artwork.clear();
         }
@@ -734,6 +739,8 @@ class HomePage {
     async _loadCount(key, service, load, label, type, categories) {
         const target = this._els[key];
         const generation = this._loadGeneration;
+        const kind = type === 'movies' ? 'movie' : type;
+        const verifiesSaved = () => this._view && !this._playlist && !this._family?.hasLocks(kind);
         const current = () => this._accountCurrent() && target === this._els[key] && generation === this._loadGeneration;
         try {
             let length = this._scopedBrowse ? null : service.getCachedCount();
@@ -743,11 +750,8 @@ class HomePage {
                     const [items, groups] = await Promise.all([load(), categories]);
                     if (!current()) return;
                     const visible = eligibleItems(items, type, this._browse, groups ?? []);
-                    const kind = type === 'movies' ? 'movie' : type;
                     length = visible.length;
-                    if (this._view && !this._playlist && !this._family?.hasLocks(kind)) {
-                        this._verifySaved(kind, items, groups);
-                    }
+                    if (verifiesSaved()) this._verifySaved(kind, items, groups);
                     if (groups) this._attachCatalogueArt(kind, visible, groups);
                 } else {
                     ({ length } = await load());
@@ -756,7 +760,9 @@ class HomePage {
             if (!current()) return;
             target.textContent = countLabel(label, length);
         } catch {
-            if (current()) target.textContent = t('unavailable');
+            if (!current()) return;
+            target.textContent = t('unavailable');
+            if (verifiesSaved()) this._acceptMembership(kind, null);
         }
     }
 
@@ -779,13 +785,21 @@ class HomePage {
     }
 
     _acceptMembership(type, entries) {
-        this._familyCategories.set(type, entries);
+        if (entries) {
+            this._familyCategories.set(type, entries);
+            this._unavailableTypes.delete(type);
+        } else {
+            this._familyCategories.delete(type);
+            this._unavailableTypes.add(type);
+        }
         for (const [items, cards, list] of [
             [this._recentItems, this._recentCards, this._els.recentList],
             [this._favouriteItems, this._favouriteCards, this._els.favouritesList],
         ]) {
             items.forEach((item, index) => {
-                if (item.type !== type || !this._savedMedia(item)) return;
+                if (item.type !== type) return;
+                // A refresh can revoke an already visible card as well as resolve a pending one.
+                if (!this._savedMedia(item)) this._artwork.delete(item.id);
                 const previous = cards[index];
                 const card = this._createRecentCard(item, { resizeThumbnail: items === this._recentItems });
                 RecentCard.release(previous);
@@ -845,7 +859,11 @@ class HomePage {
     _activateFeature(toggle) {
         if (this._isDestroyed || this._background || !this._accountCurrent()) return;
         const item = this._featured;
-        if (!item) return toggle ? undefined : this._navigate(PAGES.LIVETV);
+        if (!item) {
+            if (toggle) return;
+            this._setFocus(5, 0);
+            return this._navigate(PAGES.LIVETV);
+        }
         if (!this._savedMedia(item)) return this._refreshFeature();
         this._setFocus(5, toggle ? 1 : 0);
         if (toggle) this._toggleFavourite(item);
@@ -937,7 +955,9 @@ class HomePage {
                     this._familyCategories.set(type, catalogue.entries);
                     this._loadRecentItems();
                 }
-            }).catch(() => { /* Keep unverified membership masked. */ });
+            }).catch(() => {
+                if (this._view && current()) this._acceptMembership(type, null);
+            });
         }
     }
 
@@ -1165,7 +1185,15 @@ class HomePage {
     _createRecentCard(item, { resizeThumbnail = false } = {}) {
         const access = this._playlist ? this._playlistAccess : this._family;
         if (this._view && !this._savedMedia(item)) {
-            return RecentCard.create({ id: item.id, familyProtected: true }, { onClick: id => this._openRecentItem(id) });
+            const entries = this._familyCategories.get(item.type);
+            const target = entries?.get(item.id.split(':')[1])?.target;
+            const channel = this._playlist?.item(item.contentId);
+            const locked = channel ? access?.isLocked(familyTarget(access, 'live', channel))
+                : target && access?.isLocked(target);
+            const pending = !this._playlist && !entries && !this._unavailableTypes.has(item.type);
+            const maskReason = locked ? 'locked' : pending ? 'loading' : 'unavailable';
+            return RecentCard.create({ id: item.id, familyProtected: true, maskReason },
+                { onClick: id => this._openRecentItem(id) });
         }
         let thumbnail = item.thumbnail || this._artwork.get(item.id);
         if (access && this._playlist) {
