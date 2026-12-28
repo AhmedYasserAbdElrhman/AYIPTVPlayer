@@ -96,6 +96,7 @@ class LiveTVPage {
         this._catIdx = 0;
         this._chIdx = 0;
         this._prev = null;
+        this._focusRevision = 0;
         this._inputActive = false;
 
         // Data
@@ -170,14 +171,13 @@ class LiveTVPage {
         await this._player.mount(this._el.playerMount, () => !this._destroyed && this._accountCurrent());
         if (this._destroyed || !this._accountCurrent()) return;
         this._el.count.textContent = t('loadingChannels');
+        this._focusTo(0, 0);
         if (this._playlist) {
             this._playlistOpening = { unavailable, selectedChannel };
             const loading = this._loadPlaylistOpening();
-            this._focusTo(0, 0);
             if (selectedChannel) await loading;
         } else {
             this._loadData(unavailable);
-            this._focusTo(0, 0);
         }
     }
 
@@ -423,7 +423,7 @@ class LiveTVPage {
         }
     }
 
-    _applyRestoredState(stream = this._streamById.get(String(this._restoreState?.playingId))) {
+    _applyRestoredState({ restoreFocus = true } = {}) {
         const s = this._restoreState;
         if (!s) return;
         this._restoreState = null;
@@ -444,9 +444,12 @@ class LiveTVPage {
         const focused = this._streamById.get(String(s.focusedId));
         const channelIndex = focused ? this._viewStreams.indexOf(focused) : -1;
         if (channelIndex >= 0) this._chIdx = channelIndex;
-        if (this._nav && s.navPage) this._navIndex = this._nav.findIndex(el => el.dataset.page === s.navPage);
-        this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : s.region === 12 ? this._navIndex ?? 1 : this._catIdx);
+        if (restoreFocus) {
+            if (this._nav && s.navPage) this._navIndex = this._nav.findIndex(el => el.dataset.page === s.navPage);
+            this._focusTo(s.region ?? 2, s.region === 4 ? this._chIdx : s.region === 12 ? this._navIndex ?? 1 : this._catIdx);
+        }
         if (s.playingId == null) return;
+        const stream = this._streamById.get(String(s.playingId));
         const reference = this._recoveryReference;
         this._recoveryReference = null;
         const sleep = this._restoreSleep;
@@ -677,6 +680,9 @@ class LiveTVPage {
         document.addEventListener('keydown', this._keyHandler);
         this._watchBack();
 
+        this._nav?.forEach((button, index) => {
+            button.addEventListener('focus', () => this._focusTo(12, index));
+        });
         this._el.back.addEventListener('click', () => this._goBack());
 
         this._el.playerMount.addEventListener('click', () => {
@@ -753,6 +759,7 @@ class LiveTVPage {
     /* ═══════════════ DATA ═══════════════ */
 
     async _loadData(unavailable) {
+        const focusRevision = this._focusRevision;
         const access = this._family ?? this._timelineAccess;
         // Verify once for this visit, including before the first lock is added.
         const fresh = !this._playlist && Boolean(access);
@@ -799,8 +806,9 @@ class LiveTVPage {
             this._el.count.textContent = countLabel('channel', this._allStreams.length);
 
             this._renderCats();
+            const restoreFocus = this._focusRevision === focusRevision && !this._inputActive;
             if (this._restoreState) {
-                await this._applyRestoredState();
+                await this._applyRestoredState({ restoreFocus });
             } else {
                 const category = initialCategory({
                     preference: values['browse.startCategory.live'], last: values['browse.lastCategory.live'],
@@ -810,7 +818,7 @@ class LiveTVPage {
                 this._filterCats();
                 this._filterCh();
                 const index = this._visCatEls.findIndex(el => el.dataset.cid === this._activeCat);
-                if (!this._inputActive) {
+                if (restoreFocus) {
                     if (this._el.category) this._focusTo(11, 0);
                     else this._focusTo(2, index);
                 }
@@ -1820,6 +1828,7 @@ class LiveTVPage {
     /* ═══════════════ FOCUS — 2 DOM writes max ═══════════════ */
 
     _focusTo(region, index) {
+        this._focusRevision++;
         this._categorySidebar.clearLockFocus();
         // Remove old
         if (this._prev) {

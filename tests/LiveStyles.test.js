@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import LiveTVPage from '../src/pages/livetv/LiveTVPage.js';
 import LiveService from '../src/api/LiveService.js';
 import { configureAccountScope } from '../src/services/AccountScope.js';
+import { fixture } from './helpers/SettingsDom.js';
 
 function pageFor(style) {
     const page = new LiveTVPage();
@@ -105,6 +106,56 @@ test('fresh compact entry waits for a deliberate channel selection before reques
     assert.equal(page._region, 11);
     assert.equal(page._guide.select.mock.calls.at(-1).arguments[0], null);
 });
+
+for (const entry of ['initial', 'restored']) {
+    for (const input of ['English D-pad', 'Arabic D-pad', 'pointer focus', 'untouched focus']) {
+        test('delayed ' + entry + ' Live catalogue respects ' + input, async t => {
+            const page = new LiveTVPage();
+            const { app, doc, key } = fixture(t, { beforeCleanup: () => page.destroy() });
+            const select = app.querySelector;
+            app.querySelector = selector => {
+                const node = select.call(app, selector);
+                node.prepend = (...children) => node.append(...children);
+                return node;
+            };
+            page._appStyle = 'cinematic';
+            if (input === 'Arabic D-pad') doc.documentElement.lang = 'ar';
+            let deliver;
+            const pending = new Promise(resolve => { deliver = resolve; });
+            const stream = { stream_id: 1, category_id: 4, name: 'Synthetic channel' };
+            page._xtreamLive = {
+                getCategories: async () => [{ category_id: 4, category_name: 'Synthetic category' }],
+                getStreams: () => pending,
+            };
+            t.mock.method(page._player, 'mount', async () => {});
+            t.mock.method(page, '_setupImgObserver', () => {});
+            t.mock.method(page, '_renderCh', () => {});
+            const load = t.mock.method(page, '_loadData');
+            const state = entry === 'restored' ? { activeCat: '4', region: 12, navPage: 'series' } : undefined;
+            await page.mount(app, state);
+            const movies = page._nav.find(button => button.dataset.page === 'movies');
+            if (input === 'pointer focus') {
+                movies.focus();
+                assert.equal(doc.activeElement, movies);
+            } else if (input !== 'untouched focus') {
+                key(input === 'Arabic D-pad' ? 'ArrowLeft' : 'ArrowRight');
+                assert.equal(page._prev, movies);
+            }
+
+            deliver([stream]);
+            assert.ok(await load.mock.calls[0].result);
+            assert.deepEqual(page._viewStreams, [stream]);
+            assert.equal(page._activeCat, state?.activeCat ?? '__all__');
+            const expected = input !== 'untouched focus' ? movies
+                : state ? page._nav.find(button => button.dataset.page === state.navPage) : page._el.category;
+            assert.equal(page._prev?.dataset.page, expected.dataset.page);
+            assert.equal(page._prev, expected);
+            assert.ok(expected.className.includes(' focused'));
+            if (input === 'pointer focus') assert.equal(doc.activeElement, movies);
+            assert.equal(page._playingId, null);
+        });
+    }
+}
 
 test('inline arrows hand a locked entry to its actual drawer row before checking the PIN', async t => {
     const page = pageFor('quick-browse');
