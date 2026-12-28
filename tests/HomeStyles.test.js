@@ -18,7 +18,7 @@ const movie = id => new WatchHistoryEntry({
 });
 const episode = id => ({ seriesId: String(id), seriesName: 'Series ' + id, season: 1, episodeNum: 2 });
 
-async function mount(t, appStyle, { history = [movie(1), movie(2)], favourites = [], media, ...options } = {}) {
+async function mount(t, appStyle, { history = [movie(1), movie(2)], favourites = [], media, verifyMovies, ...options } = {}) {
     let page;
     const { app, doc, key, listeners } = fixture(t, { beforeCleanup: () => page?.destroy() });
     const events = [];
@@ -38,8 +38,11 @@ async function mount(t, appStyle, { history = [movie(1), movie(2)], favourites =
     const requests = [];
     for (const [service, method] of [[Movies, 'getStreams'], [Live, 'getStreams'], [Series, 'getSeries']]) {
         requests.push(t.mock.method(service, 'getCategories', async () => [{ category_id: 1 }, { category_id: 2 }]));
-        requests.push(t.mock.method(service, method, async () => service === Movies ?
-            media ?? [1, 2, 3].map(stream_id => ({ stream_id, category_id: 1 })) : []));
+        requests.push(t.mock.method(service, method, async (_category, fresh) => {
+            if (service !== Movies) return [];
+            if (fresh && verifyMovies) return verifyMovies();
+            return media ?? [1, 2, 3].map(stream_id => ({ stream_id, category_id: 1 }));
+        }));
     }
     page = new HomePage({ appStyle, browse: {}, ...options });
     await page.mount(app, {});
@@ -259,6 +262,53 @@ test('unverified Home cards show neutral status and only verified family locks g
     assert.equal(label(1), 'Protected item');
     assert.ok(page._recentCards.every(card => card.dataset.familyProtected));
 });
+
+for (const locale of ['en', 'ar']) {
+    test('same-page foreground retry shows the current membership status in both saved rows (' + locale + ')', async t => {
+        const checks = [];
+        const verifyMovies = () => new Promise((resolve, reject) => checks.push({ resolve, reject }));
+        const item = movie(1);
+        const access = { hasLocks: type => type === 'movie', isLocked: () => false };
+        const { page, doc } = await mount(t, 'cinematic', {
+            verifyMovies, family: { access }, history: [item], favourites: [item.toRecentCard()],
+        });
+        doc.documentElement.lang = locale;
+        const denied = () => Object.assign(new Error('Synthetic membership denial'), { statusCode: 403 });
+        const labels = locale === 'ar' ? { pending: 'جارٍ التحميل…', unavailable: 'غير متاح' }
+            : { pending: 'Loading…', unavailable: 'Unavailable' };
+        const cards = () => [page._recentCards[0], page._favouriteCards[0]];
+        const expectMasked = label => {
+            for (const card of cards()) {
+                assert.equal(card.dataset.familyProtected, 'true');
+                assert.equal(card.children[1].textContent, label);
+                assert.equal(card.children[0].children.length, 0);
+            }
+            assert.equal(page._featured, undefined);
+        };
+
+        checks[0].reject(denied());
+        await tick();
+        expectMasked(labels.unavailable);
+
+        page.onForeground();
+        expectMasked(labels.pending);
+        page.onForeground();
+        const streams = [{ stream_id: 1, category_id: 1 }];
+        checks[1].resolve(streams);
+        await tick();
+        expectMasked(labels.pending);
+        checks[2].reject(denied());
+        await tick();
+        expectMasked(labels.unavailable);
+
+        page.onForeground();
+        expectMasked(labels.pending);
+        checks[3].resolve(streams);
+        await tick();
+        assert.ok(cards().every(card => !card.dataset.familyProtected));
+        assert.equal(page._view.feature.title.textContent, item.name);
+    });
+}
 
 test('refresh removes revoked and failed Home cards from both rows without moving focus', async t => {
     const { page, requests } = await mount(t, 'sidebar', { favourites: [movie(2).toRecentCard()] });
