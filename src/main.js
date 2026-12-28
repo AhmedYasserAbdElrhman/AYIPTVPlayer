@@ -1077,11 +1077,8 @@ export class App {
     }
 }
 
-// Keep the combined storage and lifecycle mode gated until approved for activation.
-const RETENTION_ENABLED = false;
-export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.meta.env?.VITE_SETTINGS_MODULE === '1',
-    verifyCatchup, playlists = import.meta.env?.VITE_SETTINGS_PLAYLISTS === '1' } = {}) {
-    const verified = enabled && mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
+export function createApp(mediaTracks, { verifyCatchup } = {}) {
+    const verified = mediaTracks?.verified === true && typeof mediaTracks.createAdapter === 'function';
     const mediaCapabilities = {};
     if (verified) {
         const ids = ['audio.language', 'audio.description', 'captions.mode', 'captions.language', 'captions.sdh',
@@ -1098,11 +1095,11 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
         }
     }
     let app;
-    const scope = enabled ? createRetainedAccountScope({
-        playlistOptions: playlists ? {
+    const scope = createRetainedAccountScope({
+        playlistOptions: {
             sessionActive: () => XtreamAuth.isAuthenticated() && !XtreamAuth.isExpired(),
             changed: change => app._onPlaylistChanged(change),
-        } : undefined,
+        },
         settingsOptions: { capabilities: {
             ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
@@ -1110,6 +1107,6 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
             'guide.catchup': typeof verifyCatchup === 'function',
             'notifications.enabled': true, 'notifications.check': true,
         } },
-    }) : null;
+    });
     return app = new App(scope, verified ? (video, facts) => mediaTracks.createAdapter(video, facts) : undefined, verifyCatchup);
 }

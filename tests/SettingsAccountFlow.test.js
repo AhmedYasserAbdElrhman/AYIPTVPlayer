@@ -628,7 +628,7 @@ test('motion, margins and density copy as visual IDs and reset only the recipien
     for (const [id, value] of Object.entries(visual)) assert.equal(returned.reader.getSnapshot().saved[id], value);
 });
 
-test('media composition imports without booting the default app and registers only demonstrated capabilities', async t => {
+test('default app composition enables scoped Settings and playlists and registers only demonstrated media capabilities', async t => {
     const { register } = await import('node:module');
     register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
     const previous = { document: globalThis.document, localStorage: globalThis.localStorage };
@@ -647,7 +647,8 @@ test('media composition imports without booting the default app and registers on
     const adapter = { verified: true };
     const createAdapter = t.mock.fn(() => adapter);
     const app = createApp({ verified: true, createAdapter,
-        capabilities: { 'audio.language': ['ar'], 'captions.size': true } }, { enabled: true });
+        capabilities: { 'audio.language': ['ar'], 'captions.size': true } });
+    assert.ok(app._scope?.playlists?.management);
     assert.equal(app._scope.settingsOptions.capabilities['captions.size'], undefined);
     const video = {};
     const facts = { live: true, requestedTransport: 'hls' };

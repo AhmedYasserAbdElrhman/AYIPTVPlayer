@@ -19,12 +19,12 @@ A viewer could see **Continue episode 8** and still start at 0:00. [Details](src
 
 ## Verify a change
 
-Run from the repository root with Node.js 20 and the project dependencies installed. The build command below uses a separate output directory and leaves existing TV packages alone.
+Run from the repository root with Node.js 20 and the project dependencies installed. Settings and Playlist Sources are included by default. Xtream remains the initial source, and importing a playlist is an explicit user action. No feature flags or .env file are required. The build command below uses a separate output directory and leaves existing TV packages alone.
 
 ```sh
 node --test tests/AccountRetention.test.js tests/HomePage.test.js tests/PlaybackPreferences.test.js tests/PlayerPage.test.js tests/ViewingPrivacy.test.js
 node --test tests/*.test.js
-VITE_SETTINGS_MODULE=1 VITE_SETTINGS_PLAYLISTS=1 npm exec -- vite build --outDir output/verify-resume
+npm exec -- vite build --outDir output/verify-resume
 ```
 
 **Original playback-position verification on 26 December 2026.** All 221 focused tests and 645 total tests passed on Node.js 20.12.2. The default, Settings-only and Settings with playlists builds succeeded. The [account fixture](tests/AccountRetention.test.js) reproduces a two-second replay hiding a 19-minute position, verifies the precise seek on OK and covers restart, deletion, privacy, quota failure and changed data. [Home tests](tests/HomePage.test.js) cover English and Arabic confirmation, deferral and backgrounding during dialog load.
@@ -33,7 +33,7 @@ VITE_SETTINGS_MODULE=1 VITE_SETTINGS_PLAYLISTS=1 npm exec -- vite build --outDir
 
 ## If the prompt is missing again
 
-1. Check the account’s recovery marker, privacy choices and active provider. Use synthetic data to reproduce a missing offer. Keep scoped Settings enabled on upgraded devices. Avoid clearing storage, deleting the marker, signing out or downgrading to force a retry.
+1. Check the account’s recovery marker, privacy choices and active provider. Use synthetic data to reproduce a missing offer. Use a reader compatible with scoped storage on upgraded devices. Avoid clearing storage, deleting the marker, signing out or downgrading to force a retry.
 2. Check the exact key from [WatchHistoryEntry.getProgressKey()](src/models/WatchHistoryEntry.js), including the series, season and episode ID. Check age, duration and completion against the rules above.
 3. If the saved time is present, inspect `PlayerPage._prepareResume()` and [VideoPlayer.onSeekReady()](src/components/VideoPlayer/VideoPlayer.js). Check the Ask setting, paused startup recovery and whether the current video’s seekable ranges contain the saved second.
 4. Record counts and comparison results only. Keep personal titles, credentials, stream URLs, raw storage and Inspector links out of reports.
