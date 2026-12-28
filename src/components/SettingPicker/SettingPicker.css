@@ -90,6 +90,7 @@
     background: var(--bg-secondary);
     border: 2px solid var(--appearance-outline, #83859c);
     border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-lg);
 }
 
 .setting-picker__body {
@@ -145,10 +146,30 @@
     align-items: center;
     justify-content: space-between;
     gap: 20px;
+    border-color: var(--border);
+}
+
+.high-contrast .setting-picker__options:not(.choice-stepper) .settings-control {
+    border-color: var(--appearance-outline, #a8a8ba);
 }
 
 .setting-picker__options:not(.choice-stepper) [aria-pressed="true"] {
     background: rgba(var(--appearance-accent-rgb, 108, 92, 231), .19);
+}
+
+.setting-picker__options .settings-control:disabled {
+    flex-wrap: wrap;
+    column-gap: 24px;
+    row-gap: 4px;
+    color: var(--text-secondary);
+    background: var(--bg-secondary);
+    opacity: 1;
+}
+
+.setting-picker__unavailable {
+    font-size: .82em;
+    font-weight: var(--weight-400, 400);
+    color: var(--text-secondary);
 }
 
 .setting-picker__options:not(.choice-stepper) [aria-pressed="true"]::after {
@@ -178,6 +199,7 @@
     align-items: center;
     justify-content: center;
     gap: 14px;
+    min-width: min(168px, 100%);
     padding-inline: 28px;
     color: #fff;
     border-color: var(--appearance-outline, #83859c);
@@ -191,16 +213,13 @@
 
 .high-contrast .setting-picker__keep { border-color: var(--appearance-outline, #a8a8ba); }
 
-.setting-picker__keep::before {
+.setting-picker--stepped .setting-picker__keep::before {
     content: 'OK';
     border: 2px solid #ffffff90;
     padding: 3px 8px;
     border-radius: var(--radius-sm);
     font-size: .72em;
 }
-
-.setting-picker__back::before { content: '↩'; }
-.setting-picker[dir="rtl"] .setting-picker__back::before { transform: scaleX(-1); }
 
 /* The Settings page supplies the same grid cell as its normal section pane. */
 .setting-picker--inline {
@@ -245,8 +264,9 @@
     order: -1;
     display: grid;
     align-items: center;
-    grid-template-columns: 86px minmax(0, 1fr) 86px;
-    border-radius: 22px;
+    grid-template-columns: clamp(56px, 5vw, 86px) minmax(0, 1fr) clamp(56px, 5vw, 86px);
+    border: 2px solid var(--border);
+    border-radius: var(--radius-lg);
     background: var(--bg-input);
     color: var(--text-primary);
     text-align: center;
@@ -255,13 +275,13 @@
     font-weight: var(--weight-600, 600);
 }
 
-.choice-stepper__bar span { padding-block: 20px; }
+.choice-stepper__bar span { padding: 16px 8px; }
 
 .choice-stepper__arrow {
     display: grid;
     place-items: center;
     width: 100%;
-    min-height: 112px;
+    min-height: clamp(68px, 10vh, 104px);
     height: 100%;
     cursor: pointer;
     border: none;
@@ -289,8 +309,8 @@
 .choice-stepper .settings-control {
     flex: 1 1 0;
     position: relative;
-    min-height: 76px;
-    padding: 22px 2px 8px;
+    min-height: 64px;
+    padding: 20px 6px 8px;
     background: none;
     text-align: center;
     font-size: calc(22px * var(--settings-scale));
@@ -309,9 +329,15 @@
     border-radius: var(--radius-full);
 }
 
-.choice-stepper .settings-control[aria-pressed="true"] { color: var(--appearance-accent-ink, #c2baff); }
+.choice-stepper .settings-control[aria-pressed="true"] {
+    color: var(--appearance-accent-ink, #c2baff);
+    font-weight: var(--weight-700, 700);
+}
 .choice-stepper [aria-pressed="true"]::before { background: currentColor; height: 9px; }
-.setting-picker .choice-stepper .settings-control:focus { outline: none; }
+.setting-picker .choice-stepper .settings-control:focus {
+    outline: none;
+    color: var(--text-primary);
+}
 .choice-stepper .settings-control:hover { text-decoration: underline; }
 
 .setting-picker .setting-picker__timer {
@@ -370,10 +396,10 @@
     .setting-picker--sample { column-gap: 24px; }
     .setting-picker__panel { padding: 20px; }
     .setting-picker__actions { margin-top: 12px; padding-top: 12px; }
+    .setting-picker__actions .settings-control { min-width: min(136px, 100%); }
     .choice-stepper:not(:empty) { margin-top: 20px; gap: 8px; }
     .choice-stepper__bar { grid-template-columns: 60px minmax(0, 1fr) 60px; }
     .choice-stepper__bar span { padding-block: 12px; }
-    .choice-stepper__arrow { min-height: 76px; }
     .choice-stepper .settings-control { min-height: 54px; padding-top: 18px; }
     .setting-picker .setting-picker__timer { gap: 10px; padding: 6px; }
 }

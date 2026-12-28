@@ -30,7 +30,8 @@ export default class SettingPicker {
 
     /**
      * inline mounts choices beside the existing rail, pausing the other children of the host.
-     * items: [{ value, label }]. detail can be a function read after the template loads.
+     * items: [{ value, label, unavailable? }], with a visible reason for unavailable choices.
+     * detail can be a function read after the template loads.
      * Omit confirm for a read-only dialog with one dismiss action.
      * toggle and selected implement multi-selection. Arrows move focus without changing selection.
      * preview is synchronous and reversible. An optional sample element sits beside the dialog.
@@ -76,8 +77,9 @@ export default class SettingPicker {
         host.append(this.root);
         document.addEventListener('keydown', this.keydown, true);
         document.addEventListener('focusin', this.focusin);
-        this._focus(this.choices.find(choice => choice.value === this.value)?.button ||
-            (options.toggle ? this.choices[0]?.button : null) || this.cancel);
+        const available = this.choices.filter(({ button }) => !button.disabled);
+        this._focus(available.find(choice => choice.value === this.value)?.button ||
+            (options.toggle ? available[0]?.button : null) || this.cancel);
         return true;
     }
 
@@ -85,18 +87,26 @@ export default class SettingPicker {
         const { options } = this;
         const stepped = options.inline && this.hasChoice && options.items.length > 1 && options.items.length <= MAX_STEPS &&
             !options.actionChoices && !options.toggle && !options.requirePreview && options.confirmOnChoice !== false &&
-            options.items.some(item => item.value === this.value);
+            options.items.some(item => item.value === this.value) && !options.items.some(item => item.unavailable);
         if (options.inline) {
             this.root.classList.add('setting-picker--inline');
             if (options.sample) this.root.classList.add('setting-picker--sample');
             if (stepped) this.root.classList.add('setting-picker--stepped');
         }
-        this.choices = (options.items || []).map(({ label, value, marker }) => {
+        this.choices = (options.items || []).map(({ label, value, marker, unavailable }) => {
             const button = this._button(label, () => {
                 if (this._select(value) && options.actionChoices) this._confirm();
             });
             button.setAttribute('aria-pressed', String(options.selected ? options.selected(value) : value === this.value));
-            if (stepped && marker) {
+            if (unavailable) {
+                button.disabled = true;
+                button.removeAttribute('aria-pressed');
+                button.setAttribute('aria-disabled', 'true');
+                const reason = document.createElement('small');
+                reason.className = 'setting-picker__unavailable';
+                reason.textContent = unavailable;
+                button.append(reason);
+            } else if (stepped && marker) {
                 button.textContent = marker;
                 button.setAttribute('aria-label', label);
             }
@@ -145,9 +155,8 @@ export default class SettingPicker {
             stepper ? [this.keep, this.cancel] : [this.cancel, this.keep];
         actions.append(...controls);
         this.buttons.push(...controls);
-        if (stepper) {
+        if (options.inline && options.confirm && !options.actionChoices) {
             this.keep.classList.add('setting-picker__keep');
-            this.cancel.classList.add('setting-picker__back');
         }
         if (options.requirePreview) this.keep.setAttribute('aria-disabled', 'true');
         if (!options.inline && timed) {
@@ -182,6 +191,8 @@ export default class SettingPicker {
 
     _select(value) {
         if (this.busy || this.committed) return false;
+        const target = this.choices.find(choice => choice.value === value);
+        if (!target || target.button.getAttribute('aria-disabled') === 'true') return false;
         if (this.options.toggle) {
             this.options.toggle(value);
             for (const choice of this.choices) {
@@ -206,7 +217,9 @@ export default class SettingPicker {
         }
         this.value = value;
         this.stepper?.update(value);
-        for (const choice of this.choices) choice.button.setAttribute('aria-pressed', String(choice.value === value));
+        for (const choice of this.choices) {
+            if (!choice.button.disabled) choice.button.setAttribute('aria-pressed', String(choice.value === value));
+        }
         this.keep.textContent = this.options.confirmLabel || this.t('keep');
         if (!this.previewing) this.status.textContent = '';
         return true;
@@ -228,7 +241,8 @@ export default class SettingPicker {
 
     async _confirm() {
         if (this.busy || this.committed ||
-            (this.options.requirePreview && !this.previewing)) return;
+            (this.options.requirePreview && !this.previewing) ||
+            this.choices.some(({ button, value }) => value === this.value && button.disabled)) return;
         this.busy = true;
         this.keep.setAttribute('aria-disabled', 'true');
         clearTimeout(this.timer);

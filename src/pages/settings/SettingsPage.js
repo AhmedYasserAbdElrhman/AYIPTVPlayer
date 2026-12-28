@@ -35,10 +35,11 @@ const TEXT = {
     'section.typography': ['Text', 'النص'],
     'section.live': ['Live TV', 'البث المباشر'],
     'settings.live.output.name': ['Live output', 'صيغة البث المباشر'],
-    'settings.live.output.help': ['Applies the next time you tune a channel. Direct MPEG-TS requires TV verification.', 'يُطبَّق عند ضبط القناة التالية. يتطلب بث MPEG-TS المباشر التحقق على التلفزيون.'],
+    'settings.live.output.help': ['Applies the next time you tune a channel.', 'يُطبَّق عند ضبط القناة التالية.'],
     'settings.live.output.value.auto': ['Auto', 'تلقائي'],
     'settings.live.output.value.hls': ['HLS (.m3u8)', 'HLS (.m3u8)'],
     'settings.live.output.value.ts': ['MPEG-TS (.ts)', 'MPEG-TS (.ts)'],
+    'settings.live.output.tsUnavailable': ['Unavailable on this TV', 'غير متاح على هذا التلفزيون'],
     'settings.live.openMode.name': ['Open a channel', 'فتح القناة'],
     'settings.live.openMode.help': ['Choose how a newly selected channel opens.', 'اختر طريقة عرض القناة عند اختيارها.'],
     'settings.live.openMode.value.mini': ['Preview, then fullscreen', 'معاينة ثم ملء الشاشة'],
@@ -235,6 +236,7 @@ export default class SettingsPage {
         this.location = query('.settings-page__location');
         this.layout = query('.settings-page__layout');
         this.rail = this.layout.querySelector('.settings-page__rail');
+        this.railItems = this.rail.querySelector('.settings-page__sections');
         this.pane = this.layout.querySelector('.settings-page__pane');
         this.done = query('.settings-page__done');
         this.done.addEventListener('click', () => this._back());
@@ -288,16 +290,15 @@ export default class SettingsPage {
         this.section = sections.some(section => section.id === this.section) ? this.section :
             sections[Math.max(0, Math.min(previous, sections.length - 1))]?.id;
 
-        this.rail.textContent = '';
+        this.railItems.textContent = '';
         this.sectionButtons = sections.map(({ id }) => {
             const title = this.t('section.' + id, id);
             const button = this._button(title, () => this._selectSection(id));
             button.append(settingsIcon(id));
             if (id === this.section) button.setAttribute('aria-current', 'true');
-            this.rail.append(button);
+            this.railItems.append(button);
             return button;
         });
-        this.rail.append(this.done);
         this.heading.textContent = this.section ? this.t('section.' + this.section, this.section) : '';
         this._renderRows();
         if (restoreFocus) {
@@ -537,14 +538,22 @@ export default class SettingsPage {
         let base = snapshot;
         const cueSample = captionStyleIds.includes(item.id) ? this._captionSample(snapshot.effective) : null;
         const previews = !['locale', 'media', 'privacy', 'guide', 'notifications', 'network'].includes(item.section);
+        const items = item.allowed.map(value => ({
+            value, label: this._value(item, value),
+            marker: item.id === 'text.size' && value === 100 ? this.t('settings.text.size.marker') : undefined,
+        }));
+        if (item.id === 'live.output' && !item.allowed.includes('ts')) {
+            items.push({
+                value: 'ts', label: this._value(item, 'ts'),
+                unavailable: this.t('settings.live.output.tsUnavailable'),
+            });
+        }
         await this.openPicker({
             title, detail: help, invoker: button,
             sample: cueSample ?? this._choiceSample(item),
-            items: item.allowed.map(value => ({
-                value, label: this._value(item, value),
-                marker: item.id === 'text.size' && value === 100 ? this.t('settings.text.size.marker') : undefined,
-            })),
-            value: item.allowed.includes(saved) ? saved : snapshot.effective[item.id] ?? item.defaultValue,
+            items,
+            value: item.allowed.includes(saved) ? saved :
+                item.allowed.includes(snapshot.effective[item.id]) ? snapshot.effective[item.id] : item.defaultValue,
             preview: cueSample ? value => {
                 captionStyle(cueSample.children[0], { ...snapshot.effective, [item.id]: value });
                 return { ok: true };

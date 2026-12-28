@@ -37,7 +37,7 @@ import { archiveRequest } from './services/GuidePolicy.js';
 import { capturePlaybackReference, isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
 import { createCatalog } from './settings/index.js';
-import { liveCapabilities } from './services/LiveOutputPolicy.js';
+import { liveCapabilitiesForDevice } from './services/LiveOutputPolicy.js';
 import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
@@ -1104,7 +1104,7 @@ export function createApp(mediaTracks, { enabled = RETENTION_ENABLED || import.m
             changed: change => app._onPlaylistChanged(change),
         } : undefined,
         settingsOptions: { capabilities: {
-            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilities, ...localeCapabilities,
+            ...appearanceCapabilities, ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
             'guide.mode': true, 'guide.zone': true, 'guide.offsetMinutes': true, 'guide.freshness': true,
             'guide.catchup': typeof verifyCatchup === 'function',

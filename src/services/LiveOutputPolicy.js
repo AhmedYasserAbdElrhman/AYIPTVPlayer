@@ -8,6 +8,25 @@ export const liveCapabilities = Object.freeze({
     'player.retry': true,
 });
 
+const verifiedLiveCapabilities = Object.freeze({
+    ...liveCapabilities,
+    'live.output': Object.freeze(['auto', 'hls', 'ts']),
+});
+
+export function liveCapabilitiesForDevice(deviceInfo = globalThis.PalmSystem?.deviceInfo) {
+    if (typeof deviceInfo !== 'string') return liveCapabilities;
+    try {
+        const device = JSON.parse(deviceInfo);
+        // Continuous provider MPEG-TS was verified through the app on this hardware and software.
+        if (device?.modelName === '43UQ80006LD' && device.platformVersion === '04.60.92') {
+            return verifiedLiveCapabilities;
+        }
+    } catch {
+        // Missing or unreadable device metadata leaves direct TS unavailable.
+    }
+    return liveCapabilities;
+}
+
 export function hasVerifiedLiveTs(reader) {
     return reader?.listSections?.().some(section =>
         section.items.some(item => item.id === 'live.output' && item.allowed.includes('ts'))) === true;

@@ -22,6 +22,7 @@
 .settings-page__mark {
     display: grid;
     place-items: center;
+    flex: none;
     width: 64px;
     height: 64px;
     background: var(--accent-gradient);
@@ -49,10 +50,10 @@
 .settings-page__row:not([aria-pressed])::after {
     content: '';
     flex: none;
-    width: 14px;
-    height: 14px;
-    border-block-start: 3px solid;
-    border-inline-end: 3px solid;
+    width: 12px;
+    height: 12px;
+    border-block-start: 2px solid;
+    border-inline-end: 2px solid;
     transform: rotate(45deg);
     color: var(--text-placeholder);
 }
@@ -73,11 +74,31 @@
 .settings-page__rail {
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
+    gap: 12px;
+    min-height: 0;
     padding: 14px;
     background: var(--bg-secondary);
     border: 2px solid var(--border);
     border-radius: var(--radius-xl);
+}
+
+.settings-page__sections {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.settings-page__sections::-webkit-scrollbar,
+.settings-page__rows::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+}
+
+.settings-page__sections::-webkit-scrollbar-thumb,
+.settings-page__rows::-webkit-scrollbar-thumb {
+    background: var(--appearance-outline, #83859c);
+    border-radius: var(--radius-full);
 }
 
 .settings-page__rail .settings-control {
@@ -107,16 +128,21 @@
 
 .settings-page__rail [aria-current="true"] {
     background: rgba(var(--appearance-accent-rgb, 108, 92, 231), .16);
-    color: var(--text-primary);
+    color: var(--appearance-accent-ink, #c2baff);
+    border-inline-start-color: currentColor;
     font-weight: var(--weight-700, 700);
 }
 
-.settings-page__rail [aria-current="true"] .settings-icon {
-    color: var(--appearance-accent-ink, #c2baff);
+.high-contrast .settings-page__sections { gap: 6px; }
+
+.settings-page__rail .settings-page__done {
+    min-height: calc(64px * var(--settings-scale));
+    margin-top: auto;
+    border-color: var(--appearance-outline, #83859c);
+    background: var(--bg-card);
+    color: var(--text-primary);
 }
 
-.high-contrast .settings-page__rail { gap: 6px; }
-.settings-page__done { margin-top: auto; }
 .settings-page__rail[aria-hidden="true"] { pointer-events: none; }
 .settings-page__pane[aria-hidden="true"] { display: none; }
 
@@ -143,7 +169,10 @@
     display: flex;
     align-items: center;
     gap: 28px;
+    border-color: var(--border);
 }
+
+.high-contrast .settings-page .settings-page__row { border-color: var(--appearance-outline, #a8a8ba); }
 
 .settings-page__row + .settings-control { margin-top: 12px; }
 
@@ -153,6 +182,7 @@
     flex-direction: column;
     gap: 5px;
     min-width: 0;
+    font-weight: var(--weight-600, 600);
 }
 
 .settings-page__copy small,
@@ -170,6 +200,7 @@
     text-align: end;
     color: var(--appearance-accent-ink, #c2baff);
     font-size: calc(26px * var(--settings-scale));
+    font-weight: var(--weight-500, 500);
 }
 
 .settings-page__row[aria-pressed]::after {
@@ -198,7 +229,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
-    padding: 28px;
+    padding: clamp(16px, 2.5vh, 28px);
     color: var(--text-primary);
     background: var(--bg-secondary);
     font-family: var(--font-family);
@@ -314,7 +345,7 @@
     flex-direction: column;
     justify-content: flex-end;
     gap: 8px;
-    min-height: calc(200px + 26px * var(--settings-scale));
+    min-height: clamp(140px, 23vh, 226px);
     padding: 24px 26px;
     background: linear-gradient(0deg, #080b19ef, #0c1123b0 43%, transparent 85%),
         url('./preview.svg') center / cover, var(--bg-card);
@@ -353,7 +384,8 @@
 }
 
 .settings-appearance-sample__action {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     gap: 10px;
     padding: 12px 22px;
     color: #fff;
@@ -396,13 +428,14 @@
 
     .settings-page__mark { width: 46px; height: 46px; }
     .settings-page__mark svg { width: 26px; }
-    .settings-page__layout { grid-template-columns: 23% minmax(0, 1fr); gap: 26px; }
-    .settings-page__rail { padding: 8px; }
+    .settings-page__layout { grid-template-columns: minmax(0, 24%) minmax(0, 1fr); gap: 26px; }
+    .settings-page__pane h2 { margin-bottom: 16px; }
+    .settings-page__rail { gap: 8px; padding: 8px; }
     .settings-page__rail .settings-control { gap: 12px; padding: 8px 12px; }
     .settings-page__rail .settings-icon { font-size: 22px; }
     .settings-page .settings-page__row { gap: 16px; padding: 10px 16px; }
     .settings-appearance-sample { gap: 12px; padding: 16px; }
-    .settings-appearance-sample__card { min-height: 156px; padding: 14px; }
+    .settings-appearance-sample__card { padding: 14px; }
     .settings-appearance-sample__field,
     .settings-appearance-sample__action,
     .settings-appearance-sample__prompt { gap: 8px; padding: 10px 12px; }

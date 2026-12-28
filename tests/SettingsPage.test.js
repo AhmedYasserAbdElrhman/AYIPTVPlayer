@@ -7,6 +7,7 @@ import { createCatalog } from '../src/settings/domain/definitions.js';
 
 import SettingPicker from '../src/components/SettingPicker/SettingPicker.js';
 import WebOSBackHandler from '../src/utils/WebOSBackHandler.js';
+import { liveCapabilities } from '../src/services/LiveOutputPolicy.js';
 
 test('Settings is a dedicated page with the App route ID', () => {
     assert.equal(SettingsPage.PAGE_ID, 'settings');
@@ -638,6 +639,61 @@ test('a long inline list keeps every option reachable and commits only on OK', a
     assert.equal(commit.mock.calls[0].arguments[0].values[option.id], 840);
     pop();
     assert.equal(doc.activeElement, page.rowButtons[0]);
+});
+
+test('Live output explains unavailable TS and skips it until the available choices include it', async t => {
+    const { doc, element, key, pop } = fixture(t);
+    const option = createCatalog().definitions.find(item => item.id === 'live.output');
+    for (const verified of [false, true]) {
+        doc.documentElement.lang = verified ? 'en' : 'ar';
+        const allowed = verified ? option.allowed : liveCapabilities['live.output'];
+        const reader = {
+            listSections: () => [{ id: 'live', items: [{ ...option, allowed }] }],
+            getSnapshot: () => ({
+                ready: true, effective: { [option.id]: 'auto' }, saved: {}, revisions: { account: 1 },
+            }),
+            subscribe: () => () => {},
+        };
+        const commit = t.mock.fn(async () => ({ ok: true }));
+        const page = new SettingsPage({ reader, writer: { commit } });
+        try {
+            WebOSBackHandler.pushPageState('settings');
+            await page.mount(element());
+            key('Enter');
+            await new Promise(resolve => setImmediate(resolve));
+            const { choices, keep } = page.picker;
+            assert.deepEqual(choices.map(choice => choice.value), ['auto', 'hls', 'ts']);
+            assert.match(choices[1].label, /HLS \(\.m3u8\)/);
+            assert.match(choices[2].label, /MPEG-TS \(\.ts\)/);
+            if (verified) {
+                key('ArrowRight');
+                key('ArrowRight');
+                assert.equal(doc.activeElement, choices[2].button);
+                assert.notEqual(choices[2].button.getAttribute('aria-disabled'), 'true');
+            } else {
+                assert.equal(choices[2].button.getAttribute('aria-disabled'), 'true');
+                assert.equal(choices[2].button.children[0].textContent, 'غير متاح على هذا التلفزيون');
+                choices[2].button.click();
+                assert.equal(doc.activeElement, choices[0].button);
+                key('ArrowDown');
+                assert.equal(doc.activeElement, choices[1].button);
+                key('ArrowDown');
+                assert.notEqual(doc.activeElement, choices[2].button);
+                key('ArrowDown');
+                assert.equal(doc.activeElement, keep);
+            }
+            assert.equal(commit.mock.callCount(), 0);
+            key('Enter');
+            await new Promise(resolve => setImmediate(resolve));
+            assert.deepEqual(commit.mock.calls.map(call => call.arguments[0].values), [
+                { [option.id]: verified ? 'ts' : 'hls' },
+            ]);
+            pop();
+            assert.equal(doc.activeElement, page.rowButtons[0]);
+        } finally {
+            page.destroy();
+        }
+    }
 });
 
 test('remote focus survives returning to the rail and closing a choice without native focus events', async t => {

@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { selectLiveOutput } from '../src/services/LiveOutputPolicy.js';
+import { liveCapabilitiesForDevice, selectLiveOutput } from '../src/services/LiveOutputPolicy.js';
+
+test('the LG model and software tested with provider TS enable the third Live output choice', () => {
+    const device = { modelName: '43UQ80006LD', platformVersion: '04.60.92' };
+    const output = info => liveCapabilitiesForDevice(info)['live.output'];
+    assert.deepEqual(output(JSON.stringify(device)), ['auto', 'hls', 'ts']);
+    for (const info of [
+        null, '', 'malformed', 'null', '{}',
+        JSON.stringify({ ...device, modelName: '43UQ80006LB' }),
+        JSON.stringify({ ...device, platformVersion: '04.60.93' }),
+    ]) assert.deepEqual(output(info), ['auto', 'hls']);
+    assert.equal(selectLiveOutput({ output: 'ts', tsVerified: true, allowed: ['hls'] }).reason, 'provider-restriction');
+});
 
 test('Auto selects permitted HLS when the declared direct TS has no device evidence', () => {
     assert.deepEqual(selectLiveOutput({ declared: '.TS ', allowed: [' .M3U8 ', 'ts'] }),
