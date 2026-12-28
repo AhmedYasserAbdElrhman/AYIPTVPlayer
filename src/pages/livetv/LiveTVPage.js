@@ -188,7 +188,10 @@ class LiveTVPage {
         if (!opening || opening.attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
         const attempt = opening.attempt = {};
         try {
-            const loaded = await this._loadData(opening.unavailable, opening.inputAtOpen);
+            let mayFocusReconnect = false;
+            const loaded = await this._loadData(opening.unavailable, opening.inputAtOpen, restoreFocus => {
+                mayFocusReconnect = restoreFocus;
+            });
             if (opening.attempt !== attempt || !this.isAccountCurrent() || globalThis.document?.hidden) return;
             this._playlistOpening = null;
             if (!loaded || !opening.selectedChannel) return;
@@ -199,7 +202,7 @@ class LiveTVPage {
             if (stream && intent?.automatic && !this._familyLocked(stream) &&
                 (!intent.sleep || validSleepCheckpoint(intent.sleep, Date.now(), true))) {
                 this._returnTune = { stream, fullscreen: intent.fullscreen, sleep: intent.sleep };
-                if (this._waitOnReturn()) this._offerReturnedTune({ reason: 'wait-for-ok' });
+                if (this._waitOnReturn()) this._offerReturnedTune({ reason: 'wait-for-ok' }, mayFocusReconnect);
                 else await this._resumeReturnedTune();
             }
         } finally {
@@ -322,10 +325,11 @@ class LiveTVPage {
     }
 
     async onForeground() {
+        const focusAtReturn = this._browseInput.focus;
         const view = this._familyVisibility;
         if (!view) {
             if (this._playlistOpening) await this._loadPlaylistOpening();
-            return this._resumeForeground();
+            return this._resumeForeground(this._browseInput.focus === focusAtReturn);
         }
         if (view.checking) return;
         view.checking = true;
@@ -362,7 +366,7 @@ class LiveTVPage {
             if (playing && this._player.isActive()) this._player.setAccessPending(false);
             this._syncGuideChannel();
             if (this._playlistOpening) await this._loadPlaylistOpening();
-            this._resumeForeground();
+            this._resumeForeground(this._browseInput.focus === focusAtReturn);
         } catch {
             if (current()) this._blockFamilyChannel();
         }
@@ -374,14 +378,14 @@ class LiveTVPage {
         if (this._isFS) this._goBack();
     }
 
-    _resumeForeground() {
+    _resumeForeground(focusReconnect = true) {
         if (this._playlist && (!this.isAccountCurrent() || globalThis.document?.hidden)) return;
         this._guide?.resume();
         if (!this._player.checkSleep()) return;
         if (this._returnTune) {
             if (this._waitOnReturn()) {
                 const status = this._autoCandidate?.resume ? this._outputDecision : { reason: 'wait-for-ok' };
-                this._offerReturnedTune(status);
+                this._offerReturnedTune(status, focusReconnect);
             } else this._resumeReturnedTune();
             return;
         }
@@ -400,9 +404,9 @@ class LiveTVPage {
         return (this._liveSession || this._playlist) && this._reader?.getSnapshot().effective?.['live.onReturn'] === 'wait';
     }
 
-    _offerReturnedTune(status) {
+    _offerReturnedTune(status, focusReconnect) {
         this._setOutputInfo(status, { resume: true });
-        if (this._el.outputAuto) this._focusTo(7, 0);
+        if (focusReconnect && !this._inputActive && this._el.outputAuto) this._focusTo(7, 0);
     }
 
     async _resumeReturnedTune() {
@@ -474,8 +478,7 @@ class LiveTVPage {
             this._returnTune = { stream: target, fullscreen: s.fullscreen === true, reference, sleep, recovery: true };
             if (!this._player.restoreSleepBeforeLive(sleep, false)) return;
             if (this._waitOnReturn() || globalThis.document?.hidden) {
-                this._setOutputInfo({ reason: 'wait-for-ok' }, { resume: true });
-                if (this._el.outputAuto) this._focusTo(7, 0);
+                this._offerReturnedTune({ reason: 'wait-for-ok' }, restoreFocus);
                 return;
             }
             return this._resumeReturnedTune();
@@ -762,7 +765,7 @@ class LiveTVPage {
 
     /* ═══════════════ DATA ═══════════════ */
 
-    async _loadData(unavailable, inputAtOpen = { ...this._browseInput }) {
+    async _loadData(unavailable, inputAtOpen = { ...this._browseInput }, recordFocusEligibility) {
         const access = this._family ?? this._timelineAccess;
         // Verify once for this visit, including before the first lock is added.
         const fresh = !this._playlist && Boolean(access);
@@ -811,6 +814,7 @@ class LiveTVPage {
             this._renderCats();
             const { focus, categorySearch, channelSearch } = this._browseInput;
             const restoreFocus = focus === inputAtOpen.focus && !this._inputActive;
+            recordFocusEligibility?.(restoreFocus);
             if (this._restoreState) {
                 await this._applyRestoredState({
                     restoreFocus,
@@ -1279,6 +1283,7 @@ class LiveTVPage {
             this._el.infoName.textContent = t('noSelectedChannel');
         }
         this._setOutputInfo({ reason: 'channel-loading' }, null);
+        const focusAtRequest = this._browseInput.focus;
         let result = recovery
             ? await this._xtreamLive.getRecoveryChannel(stream.stream_id, { session, current, signal: controller.signal })
             : await this._xtreamLive.getPlaybackChannel(stream.stream_id, { session, current,
@@ -1296,7 +1301,7 @@ class LiveTVPage {
         }
         if (options.returning && this._returnTune === options.returning) {
             if (result.retryable) {
-                this._offerReturnedTune(result);
+                this._offerReturnedTune(result, this._browseInput.focus === focusAtRequest);
                 return false;
             }
             this._returnTune = null;
