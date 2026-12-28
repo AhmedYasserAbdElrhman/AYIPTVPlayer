@@ -637,6 +637,72 @@ test('hide and return leave the current episode and progress active while old ne
     assert.equal(url.mock.callCount(), 0);
 });
 
+for (const exit of ['native History Back', 'direct teardown']) {
+    test(exit + ' aborts pending next without committing the replacement episode', async t => {
+        const { register } = await import('node:module');
+        register(new URL('./helpers/AppAssetsLoader.js', import.meta.url));
+        const { App } = await import('../src/main.js');
+        const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
+        const { default: SeriesService } = await import('../src/api/SeriesService.js');
+        const { default: auth } = await import('../src/api/XtreamAuth.js');
+        const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
+        const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+        const { app, pop } = domFixture(t);
+        const { open } = await fixture();
+        const access = open();
+        await access.activate(PIN);
+        const page = new PlayerPage({ navigation, family: { access, target: series } });
+        page._seriesId = '1';
+        page._season = '1';
+        const episodes = page._episodes = [{ id: '21' }, { id: '22' }];
+        const playing = page._historyEntry = { contentId: '21', contentType: 'episode' };
+        let resolve;
+        const read = t.mock.method(SeriesService, 'getEpisodeAccess', () => new Promise(done => { resolve = done; }));
+        const verify = t.mock.method(SeriesService, 'getPlaybackEpisode', async () => ({
+            episodes, episode: episodes[1], index: 1, extension: 'mp4',
+        }));
+        const url = t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://synthetic.invalid/next.mp4');
+        const load = t.mock.method(page, '_preparePlayback', () => {});
+        const progress = t.mock.method(page, '_stopProgressTracking', () => {});
+        t.mock.method(page, '_startProgressTracking', () => {});
+
+        const next = page._nextEpisode();
+        if (exit === 'native History Back') {
+            t.mock.method(auth, 'isAuthenticated', () => true);
+            const router = new App();
+            router._container = app;
+            router._currentPage = page;
+            const restore = t.mock.method(router, '_showDetails', () => new Promise(() => {}));
+            router._bindGlobalEvents();
+            const details = { notificationSeriesId: '1', type: 'series' };
+            navigation.pushPageState('details', { itemInfo: details });
+            navigation.pushPageState('player');
+            const close = t.mock.fn();
+            navigation.pushLayer(close);
+            pop();
+            assert.equal(close.mock.callCount(), 1);
+            assert.equal(restore.mock.callCount(), 0);
+            assert.equal(read.mock.calls[0].arguments[0].signal.aborted, false);
+            pop();
+            assert.deepEqual(restore.mock.calls[0].arguments, [details, true]);
+            assert.equal(router._currentPage, page);
+            assert.equal(page.isAccountCurrent(), true);
+        } else {
+            page.destroy();
+        }
+        const aborted = read.mock.calls[0].arguments[0].signal.aborted;
+        resolve(new Map([['1', { series_id: '1', category_id: '4' }]]));
+        await next;
+        assert.equal(page._episodeIdx, 0);
+        assert.equal(page._historyEntry, playing);
+        assert.equal(verify.mock.callCount(), 0);
+        assert.equal(progress.mock.callCount(), exit === 'direct teardown' ? 1 : 0);
+        assert.equal(url.mock.callCount(), 0);
+        assert.equal(load.mock.callCount(), 0);
+        assert.equal(aborted, true);
+    });
+}
+
 test('repeated next waits on one fresh provider read and commits the verified replacement once', async t => {
     const { default: PlayerPage } = await import('../src/pages/player/PlayerPage.js');
     const { default: SeriesService } = await import('../src/api/SeriesService.js');

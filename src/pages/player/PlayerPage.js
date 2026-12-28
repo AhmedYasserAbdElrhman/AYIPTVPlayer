@@ -218,6 +218,7 @@ class PlayerPage {
         mounted?.wake?.();
         this._familyLease?.release();
         this._isDestroyed = true;
+        this._abortEpisodeSwitch();
         ++this._automationEpoch;
         this._unwatchBack?.();
         this._clearLiveStatus();
@@ -240,7 +241,9 @@ class PlayerPage {
     }
 
     onHistoryBack() {
-        return !this._navigation && this._resumeAlert.dismiss();
+        if (!this._navigation && this._resumeAlert.dismiss()) return true;
+        this._abortEpisodeSwitch();
+        return false;
     }
 
     _familyAllowed(target = this._family?.target) {
@@ -816,9 +819,14 @@ class PlayerPage {
         }
     }
 
-    _cancelNext() {
-        this._familyEpisodeRequest?.controller.abort();
+    _abortEpisodeSwitch() {
+        const request = this._familyEpisodeRequest;
         this._familyEpisodeRequest = null;
+        request?.controller.abort();
+    }
+
+    _cancelNext() {
+        this._abortEpisodeSwitch();
         ++this._automationEpoch;
         this._player.invalidateNextEpisode();
     }
