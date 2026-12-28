@@ -8,7 +8,8 @@
     box-sizing: border-box;
 }
 
-:root {
+:root,
+.settings-appearance-sample[data-scoped-appearance] {
     /* Colors */
     --bg-primary: #0a0a0f;
     --bg-secondary: #12121a;
@@ -71,6 +72,38 @@
     /* TV Safe Area */
     --safe-area-x: 60px;
     --safe-area-y: 30px;
+    --safe-area-extra-x: calc(var(--safe-area-x) - 60px);
+    --safe-area-extra-y: calc(var(--safe-area-y) - 30px);
+}
+
+/* A saved sample starts from its own system or explicit choice. */
+.settings-appearance-sample[data-scoped-appearance] {
+    --decorative-animation: initial;
+    --decorative-transition: initial;
+    --decorative-entry-opacity: initial;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root,
+    .settings-appearance-sample[data-appearance-motion="system"] {
+        --decorative-animation: none;
+        --decorative-transition: none;
+        --decorative-entry-opacity: 1;
+        --splash-icon-scale: 1;
+    }
+}
+
+:root[data-appearance-motion="reduced"],
+.settings-appearance-sample[data-appearance-motion="reduced"] {
+    --decorative-animation: none;
+    --decorative-transition: none;
+    --decorative-entry-opacity: 1;
+}
+
+:root[data-appearance-motion="normal"] {
+    --decorative-animation: initial;
+    --decorative-transition: initial;
+    --decorative-entry-opacity: initial;
 }
 
 :root.high-contrast {
@@ -219,17 +252,134 @@ body {
 }
 
 .fade-in {
-    animation: fadeIn var(--transition-slow) forwards;
+    animation: var(--decorative-animation, fadeIn var(--transition-slow) forwards);
 }
 
 .fade-in-up {
-    animation: fadeInUp 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, fadeInUp 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
 }
 
 .fade-in-down {
-    animation: fadeInDown 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, fadeInDown 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
 }
 
 .scale-in {
-    animation: scaleIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation: var(--decorative-animation, scaleIn 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards);
+}
+/* Account appearance overrides are removed before the unauthenticated view. */
+:root[data-scoped-appearance],
+.settings-appearance-sample[data-scoped-appearance] {
+    --font-family: system-ui, 'Segoe UI', 'Geeza Pro', Tahoma, Arial, sans-serif;
+    --font-size-xs: calc(12px * var(--text-scale));
+    --font-size-sm: calc(14px * var(--text-scale));
+    --font-size-md: calc(16px * var(--text-scale));
+    --font-size-lg: calc(20px * var(--text-scale));
+    --font-size-xl: calc(28px * var(--text-scale));
+    --font-size-2xl: calc(36px * var(--text-scale));
+    --font-size-3xl: calc(48px * var(--text-scale));
+    --accent: #ad9dff;
+    --accent-hover: #c6baff;
+    --appearance-accent-rgb: 152, 128, 255;
+    --appearance-button-start: #5140b4;
+    --appearance-button-end: #6236a4;
+    --accent-gradient: linear-gradient(135deg, var(--appearance-button-start), var(--appearance-button-end));
+    --appearance-accent-ink: var(--accent);
+    --appearance-progress: linear-gradient(90deg, var(--accent), var(--accent-hover));
+    --appearance-progress-track: #24242c;
+    --appearance-progress-outline: 0 0 0 2px #111111, 0 0 0 3px #f5f5f5;
+    --accent-glow: rgba(var(--appearance-accent-rgb), 0.4);
+    --appearance-surface: var(--bg-primary);
+    --appearance-card: var(--bg-card);
+    --appearance-input: var(--bg-input);
+    --appearance-label: var(--text-secondary);
+    --appearance-outline: #6c6c86;
+    --player-focus: var(--border-focus);
+}
+
+:root[data-appearance-theme="black"],
+.settings-appearance-sample[data-appearance-theme="black"] {
+    --bg-primary: #000;
+    --bg-secondary: #0b0b0d;
+    --bg-card: #151517;
+    --bg-input: #1a1a1d;
+    --bg-input-focus: #252529;
+    --border: #48484d;
+}
+
+:root[data-appearance-accent="blue"],
+.settings-appearance-sample[data-appearance-accent="blue"] {
+    --accent: #8ebcff;
+    --accent-hover: #adcfff;
+    --appearance-accent-rgb: 93, 157, 254;
+    --appearance-button-start: #2852ad;
+    --appearance-button-end: #203f85;
+}
+
+:root[data-appearance-accent="teal"],
+.settings-appearance-sample[data-appearance-accent="teal"] {
+    --accent: #75e7d0;
+    --accent-hover: #9cedde;
+    --appearance-accent-rgb: 68, 200, 175;
+    --appearance-button-start: #176254;
+    --appearance-button-end: #135248;
+}
+
+:root[data-appearance-accent="amber"],
+.settings-appearance-sample[data-appearance-accent="amber"] {
+    --accent: #ffd080;
+    --accent-hover: #ffe1a8;
+    --appearance-accent-rgb: 252, 183, 76;
+    --appearance-button-start: #845000;
+    --appearance-button-end: #714000;
+}
+
+.settings-appearance-sample[data-scoped-appearance] {
+    --weight-400: 400;
+    --weight-500: 500;
+    --weight-600: 600;
+    --weight-700: 700;
+}
+
+:root[data-appearance-weight="stronger"],
+.settings-appearance-sample[data-appearance-weight="stronger"] {
+    --weight-400: 500;
+    --weight-500: 600;
+    --weight-600: 700;
+    --weight-700: 800;
+}
+
+:root[data-appearance-focus="white"],
+.settings-appearance-sample[data-appearance-focus="white"] { --border-focus: #fff; }
+:root[data-appearance-focus="cyan"],
+.settings-appearance-sample[data-appearance-focus="cyan"] { --border-focus: #77e5ff; }
+:root[data-appearance-focus="yellow"],
+.settings-appearance-sample[data-appearance-focus="yellow"] { --border-focus: #ffeb3b; }
+
+.settings-appearance-sample[data-scoped-appearance].high-contrast,
+:root[data-scoped-appearance].high-contrast {
+    --bg-primary: #000;
+    --bg-secondary: #0b0b0b;
+    --bg-card: #161616;
+    --bg-input: #1d1d1d;
+    --bg-input-focus: #303030;
+    --accent: #f6f1da;
+    --accent-hover: #fff9df;
+    --appearance-accent-rgb: 246, 241, 218;
+    --appearance-button-start: #383838;
+    --appearance-button-end: #242424;
+    --border-focus: #ffeb3b;
+    --player-focus: #ffeb3b;
+    --text-secondary: #fff;
+    --text-placeholder: #f0f0f8;
+    --border: #86869b;
+    --appearance-outline: #a8a8ba;
+}
+
+[data-scoped-appearance] .focused {
+    outline: var(--focus-width) solid var(--border-focus);
+    outline-offset: calc(-1 * var(--focus-width));
+}
+
+[data-scoped-appearance] body {
+    font-weight: var(--weight-400, 400);
 }

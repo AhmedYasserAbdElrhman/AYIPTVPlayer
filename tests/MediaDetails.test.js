@@ -1,3 +1,4 @@
+import WebOSBackHandler from '../src/utils/WebOSBackHandler.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import MediaDetailsPage from '../src/pages/details/MediaDetailsPage.js';
@@ -21,7 +22,9 @@ function element() {
             classes.clear();
             value.split(' ').forEach(name => classes.add(name));
         },
+        get innerHTML() { return this.markup; },
         set innerHTML(html) {
+            this.markup = html;
             this.children = [];
             const id = html.match(/<button [^>]*id="([^"]+)"/)?.[1];
             if (id) this.appendChild(Object.assign(element(), { id }));
@@ -29,11 +32,16 @@ function element() {
         appendChild(child) {
             child.offsetTop = this.children.length * 80;
             child.offsetLeft = this.children.length * 140;
+            child.parent = this;
             this.children.push(child);
         },
         querySelector(selector) { return this.children.find(child => '#' + child.id === selector); },
         closest() { return this; },
         setAttribute(name, value) { this[name] = String(value); },
+        getBoundingClientRect() {
+            const left = (this.offsetLeft ?? 0) - (this.parent?.scrollLeft ?? 0);
+            return { left, right: left + (this.parent ? this.offsetWidth : this.clientWidth) };
+        },
         focus() {},
         scrollIntoView() {},
         textContent: '',
@@ -169,15 +177,19 @@ test('Continue follows the watched season and never opens the wrong episode afte
 
 test('Back from the player restores the chosen episode by ID and its scroll position', t => {
     const { page, el, press, focused } = setup(t, { 1: episodes(2), 2: episodes(10, 'S2') });
-    globalThis.history = {
-        state: { page: 'details', itemInfo: { item: page._item, type: 'series' } },
-        replaceState(state) { this.state = state; },
-    };
-    t.after(() => { delete globalThis.history; });
+    globalThis.window = { location: { href: 'https://app.invalid/' } };
+    globalThis.history = { pushState(state) { this.state = state; } };
+    WebOSBackHandler.resetNavigation();
+    WebOSBackHandler.pushPageState('details', { itemInfo: { item: page._item, type: 'series' } });
+    t.after(() => { delete globalThis.history; delete globalThis.window; });
     press('ArrowDown', 'ArrowRight', ...Array(9).fill('ArrowDown'), 'Enter');
-    const saved = history.state.itemInfo.detailsFocus;
+    assert.equal(history.state.itemInfo, undefined);
+    const savedState = history.state;
+    const saved = WebOSBackHandler.resolveState(savedState).itemInfo.detailsFocus;
     assert.equal(saved?.episodeId, 'S2-8');
     assert.equal(saved.scrollTop, el.episodes.scrollTop);
+    WebOSBackHandler.resetNavigation();
+    assert.equal(WebOSBackHandler.resolveState(savedState), null);
     page._info.episodes[2].unshift({ id: 'special' });
     page._renderSeriesDetails(page._info, saved);
     focused(el.episodes.children[9]);
@@ -246,4 +258,34 @@ test('long mixed-script titles can be read past the second line, short titles ar
     assert.equal(el.title.scrollTop, 104);
     press('Enter');
     focused(page._playBtn);
+});
+
+test('Arabic Details mirrors season arrows and scrolls long provider titles with vertical arrows', t => {
+    const { page, el, press, focused } = setup(t, { 1: episodes(3), 2: episodes(3) });
+    globalThis.document.documentElement = { lang: 'ar' };
+    page._renderSeasonTabs();
+    el.title.scrollHeight = 960;
+    el.title.clientHeight = 200;
+    el.title.textContent = 'عنوان Series 2026';
+    press('ArrowUp');
+    focused(el.title);
+    assert.equal(el.title.scrollTop, 0);
+    press('ArrowDown');
+    assert.ok(el.title.scrollTop > 0);
+    assert.equal(el.title.textContent, 'عنوان Series 2026');
+    press('Enter', 'ArrowDown', 'ArrowLeft');
+    focused(el.seasons.children[1]);
+    assert.equal(el.seasons.children[1].dataset.season, '2');
+    assert.equal(el.seasons.children[1].textContent, 'الموسم ٢');
+});
+
+test('Continue and the episode row display provider sort when episode_num is absent', t => {
+    const season = { 1: [{ id: '88', sort: 5 }] };
+    const { page, el, press, requests } = setup(t, season, { season: 1, episodeIdx: 0 });
+    globalThis.document.documentElement = { lang: 'ar' };
+    page._renderSeriesDetails(page._info);
+    assert.equal(el.episodes.children[0].children[0].textContent, '٥');
+    assert.match(el.actions.innerHTML, /الحلقة ٥/);
+    press('Enter');
+    assert.deepEqual(requests.map(({ contentId, episodeIdx }) => [contentId, episodeIdx]), [['88', 0]]);
 });

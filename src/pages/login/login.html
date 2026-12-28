@@ -20,8 +20,8 @@
                     2-2V8c0-1.11-.9-2-2-2zm0 14H3V8h18v12zM9 10v8l7-4z"/>
                 </svg>
             </div>
-            <h1 class="login-header__title">IPTV Player</h1>
-            <p class="login-header__subtitle">Enter your Xtream Codes credentials</p>
+            <h1 class="login-header__title">{{t:iptvPlayer}}</h1>
+            <p class="login-header__subtitle">{{t:enterCredentials}}</p>
         </div>
 
         <!-- Form -->
@@ -29,13 +29,13 @@
 
             <!-- Host -->
             <div class="input-group" id="group-host">
-                <label class="input-group__label" for="input-host">Server Host</label>
+                <label class="input-group__label" for="input-host">{{t:serverHost}}</label>
                 <div class="input-group__wrapper">
                     <input
                         type="text"
                         class="input-group__input focusable"
                         id="input-host"
-                        placeholder="example.com or IP address"
+                        dir="ltr" placeholder="{{t:hostExample}}"
                         data-focus-index="0"
                         inputmode="url"
                         readonly
@@ -49,18 +49,18 @@
                         <line x1="6" y1="18" x2="6.01" y2="18"/>
                     </svg>
                 </div>
-                <span class="input-group__error">Server host is required</span>
+                <span class="input-group__error">{{t:hostRequired}}</span>
             </div>
 
             <!-- Port -->
             <div class="input-group" id="group-port">
-                <label class="input-group__label" for="input-port">Port</label>
+                <label class="input-group__label" for="input-port">{{t:port}}</label>
                 <div class="input-group__wrapper">
                     <input
                         type="text"
                         class="input-group__input focusable"
                         id="input-port"
-                        placeholder="8080"
+                        dir="ltr" placeholder="8080"
                         data-focus-index="1"
                         inputmode="numeric"
                         readonly
@@ -71,18 +71,18 @@
                         <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
                     </svg>
                 </div>
-                <span class="input-group__error">Port is required</span>
+                <span class="input-group__error">{{t:portRequired}}</span>
             </div>
 
             <!-- Username -->
             <div class="input-group" id="group-username">
-                <label class="input-group__label" for="input-username">Username</label>
+                <label class="input-group__label" for="input-username">{{t:username}}</label>
                 <div class="input-group__wrapper">
                     <input
                         type="text"
                         class="input-group__input focusable"
                         id="input-username"
-                        placeholder="Your username"
+                        dir="ltr" placeholder="{{t:usernamePlaceholder}}"
                         data-focus-index="2"
                         readonly
                     >
@@ -93,18 +93,18 @@
                         <circle cx="12" cy="7" r="4"/>
                     </svg>
                 </div>
-                <span class="input-group__error">Username is required</span>
+                <span class="input-group__error">{{t:usernameRequired}}</span>
             </div>
 
             <!-- Password -->
             <div class="input-group" id="group-password">
-                <label class="input-group__label" for="input-password">Password</label>
+                <label class="input-group__label" for="input-password">{{t:password}}</label>
                 <div class="input-group__wrapper">
                     <input
                         type="password"
                         class="input-group__input focusable"
                         id="input-password"
-                        placeholder="Your password"
+                        dir="ltr" placeholder="{{t:passwordPlaceholder}}"
                         data-focus-index="3"
                         readonly
                     >
@@ -115,14 +115,14 @@
                         <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
                     </svg>
                 </div>
-                <span class="input-group__error">Password is required</span>
+                <span class="input-group__error">{{t:passwordRequired}}</span>
             </div>
 
             <!-- SSL Toggle -->
             <div class="toggle-group">
-                <span class="toggle-group__label">Use SSL (HTTPS)</span>
+                <span class="toggle-group__label" id="login-ssl-label">{{t:useSsl}}</span>
                 <div class="toggle focusable" id="toggle-ssl"
-                     data-focus-index="4" role="switch" aria-checked="false">
+                     data-focus-index="4" role="switch" aria-labelledby="login-ssl-label" aria-checked="false">
                     <div class="toggle__knob"></div>
                 </div>
             </div>
@@ -130,19 +130,19 @@
             <!-- Submit Button -->
             <button type="submit" class="login-btn focusable"
                     id="btn-login" data-focus-index="5">
-                <span class="login-btn__text">Connect</span>
+                <span class="login-btn__text">{{t:connect}}</span>
                 <div class="login-btn__spinner"></div>
             </button>
         </form>
 
         <!-- Status -->
-        <div class="login-status" id="login-status"></div>
+        <div class="login-status" id="login-status" role="status"></div>
 
         <!-- Footer -->
         <div class="login-footer">
-            <kbd>▲</kbd> <kbd>▼</kbd> navigate &nbsp;·&nbsp;
-            <kbd>OK</kbd> edit / select &nbsp;·&nbsp;
-            <kbd>Back</kbd> close keyboard
+            <kbd>▲</kbd> <kbd>▼</kbd> {{t:navigate}} &nbsp;·&nbsp;
+            <kbd>OK</kbd> {{t:selectEdit}} &nbsp;·&nbsp;
+            <kbd>{{t:back}}</kbd> {{t:closeKeyboard}}
         </div>
     </div>
 </div>

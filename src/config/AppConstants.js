@@ -7,18 +7,19 @@
 export const PAGES = {
     LOGIN: 'login',
     HOME: 'home',
+    SETTINGS: 'settings',
     LIVETV: 'livetv',
     MOVIES: 'movies',
     SERIES: 'series',
     DETAILS: 'details',
     PLAYER: 'player',
+    CATCHUP: 'catchup',
 };
 
 // Custom Events
 export const EVENTS = {
     // Login events
     LOGIN_SUCCESS: 'login:success',
-    HOME_LOGOUT: 'home:logout',
 
     // Navigation events
     HOME_NAVIGATE: 'home:navigate',

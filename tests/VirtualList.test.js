@@ -18,7 +18,7 @@ function flush(queue) {
 
 class Element extends EventTarget {
     children = [];
-    style = {};
+    style = { setProperty(name, value) { this[name] = value; } };
     dataset = {};
     className = '';
     classList = {
@@ -34,6 +34,11 @@ class Element extends EventTarget {
     appendChild(child) {
         this.children.push(child);
         child.parentElement = child.parentNode = this;
+    }
+    replaceChild(next, previous) {
+        this.children[this.children.indexOf(previous)] = next;
+        previous.parentElement = previous.parentNode = null;
+        next.parentElement = next.parentNode = this;
     }
     remove() {
         const siblings = this.parentNode.children;
@@ -136,8 +141,8 @@ function input(el, text) {
     el.dispatchEvent(new Event('input'));
 }
 
-function gridFixture(t, Page) {
-    const page = new Page();
+function gridFixture(t, Page, metrics) {
+    const page = new Page(metrics);
     page._container = new Element();
     page._els = {
         contentGrid: new Element(), gridEmpty: new Element(), itemCount: new Element(),
@@ -416,4 +421,133 @@ test('a second pointer click on the playing channel opens fullscreen and consume
     page.onHistoryBack();
     assert.equal(page.getState().fullscreen, false);
     assert.match(channel.className, /focused/);
+});
+
+test('large-text rows preserve the final short row and reject out-of-row cells', async t => {
+    const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
+    const { gridColumns, gridRow } = layoutMetrics(130);
+    const { list, container } = listFixture(t, 11, gridColumns, gridRow);
+    list.ensureRowVisible(2);
+    assert.equal(container.children[0].style.height, gridRow * 3 + 'px');
+    assert.equal(list.getColumnsInRow(2), 3);
+    assert.equal(list.getCellElement(2, 2).id, 10);
+    assert.equal(list.getItemAtGrid(0, 4), null);
+    assert.equal(list.getItemAtGrid(2, 3), null);
+});
+
+for (const Page of [MoviesPage, SeriesPage]) {
+    test(Page.PAGE_ID + ' restores by ID from a six-column state into a four-column final row', async t => {
+        const { layoutMetrics } = await import('../src/utils/LayoutMetrics.js');
+        const metrics = layoutMetrics(130, 5);
+        const page = gridFixture(t, Page, metrics);
+        page._restoreState = {
+            activeCatId: '2', gridRow: 1, gridCol: 4, focusedId: '620',
+            searchQ: 'Part 61', region: 3, scrollTop: 0,
+        };
+        page._applyRestoredState();
+        assert.equal(page._vlist._columns, 4);
+        const css = page._els.contentGrid.style;
+        assert.equal(css['--grid-columns'], '4');
+        assert.equal(css['--grid-poster-height'], metrics.gridPoster + 'px');
+        assert.equal(css['--text-scale'], '1.3');
+        assert.equal(page.getState().focusedId, '620');
+        assert.equal(page.getState().gridRow, 1);
+        assert.equal(page.getState().gridCol, 1);
+        assert.match(page._prev.className, /focused/);
+        assert.equal(String(page._prev.dataset.id), '620');
+        assert.equal(page._vlist._itemHeight, metrics.gridRow);
+
+        const reopened = gridFixture(t, Page, layoutMetrics(100, 5));
+        reopened._restoreState = page.getState();
+        reopened._applyRestoredState();
+        assert.equal(reopened._vlist._columns, 5);
+        assert.equal(reopened.getState().focusedId, '620');
+        assert.equal(reopened.getState().gridRow, 1);
+        assert.equal(reopened.getState().gridCol, 0);
+    });
+}
+
+test('row disposal releases evicted and remaining work exactly once', () => {
+    const container = new Element();
+    const releases = [];
+    const list = new VirtualList({
+        container, columns: 1, itemHeight: 100,
+        items: Array.from({ length: 100 }, (_, i) => i),
+        renderItem: id => Object.assign(new Element(), { id }),
+        disposeRow: row => releases.push(row.children[0].id),
+    });
+    const first = list.getCellElement(0, 0);
+    list.scrollToRow(50);
+    assert.equal(list.getCellElement(0, 0), null);
+    assert.ok(releases.includes(first.id));
+    const next = list.getCellElement(50, 0);
+    assert.equal(releases.includes(next.id), false);
+    list.destroy();
+    assert.ok(releases.includes(next.id));
+    assert.equal(releases.length, new Set(releases).size);
+});
+
+for (const [Page, serviceFile, getItems] of [
+    [MoviesPage, 'VodService', 'getStreams'],
+    [SeriesPage, 'SeriesService', 'getSeries'],
+]) {
+    test(Page.PAGE_ID + ' legacy catalogue retains provider groups and items', async t => {
+        const { default: service } = await import('../src/api/' + serviceFile + '.js');
+        const page = gridFixture(t, Page);
+        page._els.gridLoading = new Element();
+        const groups = [{ category_id: 2, category_name: 'Synthetic group', is_locked: 1 }];
+        const catalogue = [{ stream_id: 10, series_id: 10, name: 'Synthetic item', category_id: 2, locked: 1 }];
+        t.mock.method(service, 'getCategories', async () => groups);
+        t.mock.method(service, getItems, async () => catalogue);
+        await page._loadData();
+        assert.equal(page._categories, groups);
+        assert.equal(page._viewItems, catalogue);
+    });
+
+    test(Page.PAGE_ID + ' Back keeps sidebar focus distinct from the active category', t => {
+        const page = gridFixture(t, Page);
+        page._selectCategory('__all__', false);
+        for (const scoped of [false, true]) {
+            page._browse = scoped ? { values: {} } : undefined;
+            page._restoreState = { activeCatId: '__all__', sidebarIdx: 1, region: 2 };
+            page._applyRestoredState();
+            assert.equal(page._activeCatId, '__all__');
+            assert.equal(page._prev.dataset.catId, '2');
+        }
+        page._restoreState = { activeCatId: '__all__', sidebarIdx: 0, focusedCatId: '2', region: 2 };
+        page._applyRestoredState();
+        assert.equal(page._prev.dataset.catId, '2');
+    });
+}
+
+test('in-place updates preserve a scrolled viewport and refresh only affected visible and buffered cells', t => {
+    const container = new Element();
+    const items = Array.from({ length: 200 }, (_, i) => i);
+    const disposed = [];
+    const list = new VirtualList({
+        container, items, columns: 2, itemHeight: 100, buffer: 2,
+        renderItem: id => Object.assign(new Element(), { id }),
+        disposeRow: node => disposed.push(node),
+    });
+    t.after(() => list.destroy());
+    list.scrollToRow(20);
+    flush(idle);
+    disposed.length = 0;
+    const viewport = container.children[0];
+    const before = [list.getCellElement(18, 0), list.getCellElement(20, 1)];
+    const stable = list.getCellElement(20, 0);
+    list.updateItems(items, id => id === 36 || id === 41);
+    assert.equal(disposed.length, 2);
+    for (const cell of before) assert.ok(disposed.includes(cell));
+    assert.equal(container.children[0], viewport);
+    assert.equal(container.scrollTop, 2000);
+    assert.equal(list.getCellElement(20, 0), stable);
+    assert.notEqual(list.getCellElement(18, 0), before[0]);
+    assert.notEqual(list.getCellElement(20, 1), before[1]);
+    list.updateItems(items.slice(0, 45), () => false);
+    assert.equal(list.getCellElement(22, 1), null);
+    assert.equal(list.getCellElement(22, 0).id, 44);
+    list.updateItems(items, () => false);
+    assert.equal(list.getCellElement(22, 1).id, 45);
+    assert.equal(list.getCellElement(20, 0), stable);
 });

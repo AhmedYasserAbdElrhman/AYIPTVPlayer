@@ -2,20 +2,28 @@
  * WatchHistoryService — manages watch history persistence.
  *
  * localStorage key: 'iptv_watch_history'
- * Stores up to MAX_ENTRIES items sorted by lastWatchedAt DESC.
- *
- * Entries with saved playback progress are prioritized during truncation
- * to prevent losing "Continue" state for partially watched content.
+ * Recent views default to MAX_ENTRIES. A larger verified legacy migration
+ * keeps its entire history and later additions in the account store.
  */
 
+import { viewingPrivacy } from './ViewingPrivacy.js';
+import Settings from '../config/settings.js';
+import { accountScope } from './AccountScope.js';
+import {
+    HISTORY_RECENT_LIMIT as MAX_ENTRIES, readScopedHistoryEntry, retainsMigratedHistory, scopedHistoryEntry,
+} from './AccountMigration.js';
+import { readCollectionRecord, writeCollection } from './ScopedAccountData.js';
 import WatchHistoryEntry from '../models/WatchHistoryEntry.js';
 import PlaybackProgressService from './PlaybackProgressService.js';
 
 const STORAGE_KEY = 'iptv_watch_history';
-const MAX_ENTRIES = 50;
 
 class WatchHistoryService {
     constructor() {
+        this._cache = null;
+    }
+
+    invalidate() {
         this._cache = null;
     }
 
@@ -23,8 +31,18 @@ class WatchHistoryService {
      * Adds or updates a history entry (upsert by ID).
      * Existing entries are moved to the top with updated timestamp.
      */
-    add(entry) {
-        const history = this._load();
+    add(entry, current = () => true) {
+        if (!current() || !viewingPrivacy().history) return false;
+        const scope = accountScope();
+        const session = scope?.capture();
+        if (scope) {
+            const converted = scopedHistoryEntry(entry, session, Settings);
+            if (!converted) return false;
+            entry = new WatchHistoryEntry(converted);
+        }
+        const record = this._load(true);
+        if (!record) return false;
+        const { history, keepAll } = record;
         let addedAt = Date.now();
         let bestEntry = entry; // track the highest episode for this series
 
@@ -56,33 +74,41 @@ class WatchHistoryService {
             addedAt,
         }));
 
-        if (history.length > MAX_ENTRIES) {
+        if (!keepAll && history.length > MAX_ENTRIES) {
             this._truncatePreservingProgress(history);
         }
 
-        this._save(history);
+        return current() && (!scope || scope.isCurrent(session)) && this._save(history);
     }
 
     /**
      * Returns the most recent N entries.
      */
     getRecent(limit = MAX_ENTRIES) {
-        return this._load().slice(0, limit);
+        return this._load().history.slice(0, limit);
     }
 
     /**
      * Looks up a single entry by composite ID.
      */
     getById(id) {
-        return this._load().find(item => item.id === id) || null;
+        return this._load().history.find(item => item.id === id) || null;
+    }
+
+    // Progress can outlive the history entry when the recent list is trimmed.
+    getWatchedEpisodeId(seriesId, policy = viewingPrivacy()) {
+        const history = policy.history && this.getById('series:' + seriesId);
+        if (history?.contentId) return String(history.contentId);
+        const latest = policy.progress && PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
+        return latest?.key?.split(':')[3];
     }
 
     /**
      * Removes an entry by ID.
      */
     remove(id) {
-        const history = this._load().filter(item => item.id !== id);
-        this._save(history);
+        const record = this._load(true);
+        return record && this._save(record.history.filter(item => item.id !== id));
     }
 
     /**
@@ -137,41 +163,50 @@ class WatchHistoryService {
         }
     }
 
-    _load() {
-        if (this._cache) return this._cache;
-
+    _load(forWrite = false) {
+        const scope = accountScope();
+        if (scope) {
+            const session = scope.capture();
+            const record = readCollectionRecord('history', []);
+            if (!record) return forWrite ? null : { history: [] };
+            const verified = record.value.map(entry => readScopedHistoryEntry(entry, session));
+            if (forWrite && verified.some(entry => !entry)) return null;
+            return { history: this._entries(verified.filter(Boolean)), keepAll: retainsMigratedHistory(record.data) };
+        }
+        if (this._cache) return { history: this._cache };
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            const parsed = raw ? JSON.parse(raw) : [];
-            parsed.sort((a, b) => (b.lastWatchedAt || 0) - (a.lastWatchedAt || 0));
-            const entries = WatchHistoryEntry.fromList(parsed);
-
-            // Migrate old episode:... IDs → series:... and deduplicate
-            const seen = new Set();
-            this._cache = [];
-            for (const entry of entries) {
-                if (entry.contentType === 'episode' && entry.seriesId) {
-                    entry.id = 'series:' + entry.seriesId;
-                }
-                if (!seen.has(entry.id)) {
-                    seen.add(entry.id);
-                    this._cache.push(entry);
-                }
-            }
-        } catch (err) {
-            console.warn('[WatchHistoryService] Failed to load:', err);
+            this._cache = this._entries(raw ? JSON.parse(raw) : []);
+        } catch {
+            console.warn('[WatchHistoryService] Failed to load');
             this._cache = [];
         }
+        return { history: this._cache };
+    }
 
-        return this._cache;
+    _entries(parsed) {
+        if (!Array.isArray(parsed)) return [];
+        parsed = parsed.filter(item => item && typeof item === 'object');
+        parsed.sort((a, b) => (b.lastWatchedAt || 0) - (a.lastWatchedAt || 0));
+        const entries = WatchHistoryEntry.fromList(parsed);
+        const seen = new Set();
+        return entries.filter(entry => {
+            if (entry.contentType === 'episode' && entry.seriesId) entry.id = 'series:' + entry.seriesId;
+            if (seen.has(entry.id)) return false;
+            seen.add(entry.id);
+            return true;
+        });
     }
 
     _save(history) {
+        if (accountScope()) return writeCollection('history', history.map(({ url, thumbnail, ...entry }) => entry));
         this._cache = history;
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
-        } catch (err) {
-            console.error('[WatchHistoryService] Failed to save:', err);
+            return true;
+        } catch {
+            console.error('[WatchHistoryService] Failed to save');
+            return false;
         }
     }
 }

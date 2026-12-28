@@ -1,5 +1,3 @@
-import Cache from './cache.js';
-
 /**
  * Fetches data using a Cache instance with standardised semantics:
  * - If not forceRefresh and a non-expired entry exists → return cached.
@@ -9,22 +7,23 @@ import Cache from './cache.js';
  * so that the cached value matches what callers expect to receive.
  *
  * @template T
- * @param {Cache} cache
+ * @param {import('./cache.js').default} cache
  * @param {string} key
- * @param {() => Promise<T>} fetchFn
- * @param {{ forceRefresh?: boolean, ttl?: number }} [options]
+ * @param {(signal?: AbortSignal) => Promise<T>} fetchFn
+ * @param {{ forceRefresh?: boolean, ttl?: number, readTTL?: number,
+ *           shareRefresh?: boolean, current?: () => boolean }} [options]
  * @returns {Promise<T>}
  */
 export async function fetchWithCache(cache, key, fetchFn, options = {}) {
     const { forceRefresh = false, ttl } = options;
 
     if (!forceRefresh) {
-        const cached = cache.get(key);
+        const cached = cache.get(key, options.readTTL);
         // Cache.get returns null when missing/expired; empty arrays/objects are preserved.
         if (cached !== null) {
             return cached;
         }
     }
 
-    return cache.load(key, fetchFn, forceRefresh, ttl);
+    return cache.load(key, fetchFn, forceRefresh, ttl, options);
 }

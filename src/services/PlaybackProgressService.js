@@ -1,3 +1,9 @@
+import { viewingPrivacy } from './ViewingPrivacy.js';
+import { PROGRESS_MAX_AGE_MS } from './PlaybackPolicy.js';
+import { accountScope } from './AccountScope.js';
+import { readCollection, writeCollection } from './ScopedAccountData.js';
+import { takeLegacyViewingRecovery } from './LegacyViewingRecovery.js';
+
 /**
  * PlaybackProgressService — tracks playback position for VOD content.
  *
@@ -12,12 +18,20 @@
 const STORAGE_KEY = 'iptv_playback_progress';
 const MIN_SAVE_INTERVAL = 5000;
 const COMPLETION_THRESHOLD = 95;
-const STALE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 class PlaybackProgressService {
     constructor() {
         this._cache = null;
         this._lastSaveTime = {};
+    }
+
+    invalidate() {
+        this._cache = null;
+        this._lastSaveTime = {};
+    }
+
+    takeLegacyRecovery() {
+        return takeLegacyViewingRecovery('progress');
     }
 
     /**
@@ -26,13 +40,16 @@ class PlaybackProgressService {
      * @param {number} currentTime — seconds
      * @param {number} duration — seconds
      */
-    save(entryId, currentTime, duration) {
+    save(entryId, currentTime, duration, current = () => true) {
+        if (!current() || !viewingPrivacy().progress) return false;
+        this._syncThrottle();
         const now = Date.now();
         if (this._lastSaveTime[entryId] && (now - this._lastSaveTime[entryId]) < MIN_SAVE_INTERVAL) {
             return;
         }
 
-        const progress = this._load();
+        const progress = this._load(true);
+        if (!progress) return false;
         const percentage = duration > 0 ? Math.floor((currentTime / duration) * 100) : 0;
 
         // Don't overwrite with a lower position (e.g. user replayed from beginning)
@@ -52,8 +69,9 @@ class PlaybackProgressService {
             };
         }
 
-        this._save(progress);
+        if (!this._save(progress)) return false;
         this._lastSaveTime[entryId] = now;
+        return true;
     }
 
     /**
@@ -64,9 +82,12 @@ class PlaybackProgressService {
         const data = progress[entryId];
         if (!data) return null;
 
-        if (Date.now() - data.updatedAt > STALE_MS) {
-            delete progress[entryId];
-            this._save(progress);
+        if (Date.now() - data.updatedAt > PROGRESS_MAX_AGE_MS) {
+            // Scoped reads never rewrite a collection as a side effect of rendering.
+            if (!accountScope()) {
+                delete progress[entryId];
+                this._save(progress);
+            }
             return null;
         }
 
@@ -77,7 +98,8 @@ class PlaybackProgressService {
      * Clears progress for a single entry.
      */
     clear(entryId) {
-        const progress = this._load();
+        const progress = this._load(true);
+        if (!progress) return false;
         delete progress[entryId];
         this._save(progress);
     }
@@ -85,25 +107,29 @@ class PlaybackProgressService {
     /**
      * Force-saves without throttle (used on player exit).
      */
-    saveImmediate(entryId, currentTime, duration) {
+    saveImmediate(entryId, currentTime, duration, current = () => true) {
+        if (!current() || !viewingPrivacy().progress) return false;
+        this._syncThrottle();
         this._lastSaveTime[entryId] = 0;
-        this.save(entryId, currentTime, duration);
+        return this.save(entryId, currentTime, duration, current);
     }
 
     /**
      * Returns the most recently updated progress entry
      * whose key starts with the given prefix (e.g. "episode:{seriesId}:").
-     * No stale filter — used as fallback for reconstructing resume state.
+     * Ignores expired entries in the scoped account store.
      * Returns { key, ...data } or null if none found.
      */
     getLatestByPrefix(prefix) {
         const progress = this._load();
         let best = null;
         let bestKey = null;
+        const staleBefore = accountScope() ? Date.now() - PROGRESS_MAX_AGE_MS : -Infinity;
 
         for (const key of Object.keys(progress)) {
             if (!key.startsWith(prefix)) continue;
             const data = progress[key];
+            if (data.updatedAt < staleBefore) continue;
             if (!best || data.updatedAt > best.updatedAt) {
                 best = data;
                 bestKey = key;
@@ -115,14 +141,22 @@ class PlaybackProgressService {
 
     // ─── Private ───────────────────────────────────────────────
 
-    _load() {
+    _syncThrottle() {
+        const session = accountScope()?.capture();
+        if (session === this._throttleSession) return;
+        this._throttleSession = session;
+        this._lastSaveTime = {};
+    }
+
+    _load(forWrite = false) {
+        if (accountScope()) return readCollection('progress', {}, forWrite ? null : {});
         if (this._cache) return this._cache;
 
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
             this._cache = raw ? JSON.parse(raw) : {};
         } catch (err) {
-            console.warn('[PlaybackProgressService] Failed to load:', err);
+            console.warn('[PlaybackProgressService] Failed to load');
             this._cache = {};
         }
 
@@ -130,11 +164,14 @@ class PlaybackProgressService {
     }
 
     _save(progress) {
+        if (accountScope()) return writeCollection('progress', progress);
         this._cache = progress;
         try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
+            return true;
         } catch (err) {
-            console.error('[PlaybackProgressService] Failed to save:', err);
+            console.error('[PlaybackProgressService] Failed to save');
+            return false;
         }
     }
 }

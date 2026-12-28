@@ -24,6 +24,7 @@ class Cache {
     /**
      * Retrieves a cached value if it exists and hasn't expired.
      * @param {string} key
+     * @param {number} [ttl] - Override the lifetime of this read without discarding the last good value
      * @returns {any|null} Cached data or null if missing/expired
      * 
      * @example
@@ -32,16 +33,19 @@ class Cache {
      *     return categories; // skip API call
      * }
      */
-    get(key) {
+    get(key, ttl) {
         const entry = this._store.get(key);
 
-        if (!entry) {
+        if (!entry || this._pending.get(key)?.group) {
             this._misses++;
             return null;
         }
 
-        if (Date.now() > entry.expiresAt) {
-            this._store.delete(key);
+        const now = Date.now();
+        const expired = ttl === undefined ? now > entry.expiresAt
+            : (ttl !== Infinity && (now < entry.createdAt || now - entry.createdAt >= ttl));
+        if (expired) {
+            if (ttl === undefined) this._store.delete(key);
             this._misses++;
             return null;
         }
@@ -50,20 +54,75 @@ class Cache {
         return entry.data;
     }
 
-    // Home and a newly opened catalogue can request the same list concurrently.
-    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL) {
-        if (!forceRefresh && this._pending.has(key)) return this._pending.get(key);
+    groupIdentity(keys) {
+        const identity = this._store.get(keys[0])?.group;
+        return identity && keys.every(key => this._store.get(key)?.group === identity) ? identity : null;
+    }
 
-        const request = fetchFn();
-        this._pending.set(key, request);
-        try {
-            const data = await request;
-            // A refresh or logout may have superseded this request.
-            if (this._pending.get(key) === request) this.set(key, data, ttl);
-            return data;
-        } finally {
-            if (this._pending.get(key) === request) this._pending.delete(key);
-        }
+    lastGood(key) {
+        return this._store.get(key)?.data ?? null;
+    }
+
+    discardValue(key) {
+        this._store.delete(key);
+    }
+
+    pendingGroup(key) {
+        const pending = this._pending.get(key);
+        return pending?.group ? pending.promise : undefined;
+    }
+
+    // Ordinary reads and provider-only refreshes can share the same active transfer.
+    async load(key, fetchFn, forceRefresh = false, ttl = this._defaultTTL, { shareRefresh = false, current, publish = true } = {}) {
+        const pending = this._pending.get(key);
+        if (pending?.group) return (await pending.promise).get(key);
+        if (pending && (!forceRefresh || (shareRefresh && pending.shareRefresh))) return pending.promise;
+        pending?.controller?.abort();
+
+        const controller = current ? new AbortController() : null;
+        const invocation = { controller, shareRefresh };
+        const owns = () => this._pending.get(key) === invocation;
+        this._pending.set(key, invocation);
+        const promise = (async () => {
+            try {
+                const data = await fetchFn(controller?.signal);
+                if (current && (!owns() || !current())) throw new Error('Cache read superseded');
+                if (publish && owns()) this.set(key, data, ttl);
+                return data;
+            } finally {
+                if (owns()) this._pending.delete(key);
+            }
+        })();
+        invocation.promise = promise;
+        return promise;
+    }
+
+    // A transaction reserves all keys before fetching and publishes them in one turn.
+    async loadGroup(keys, fetchGroup, ttl, current) {
+        const existing = this._pending.get(keys[0]);
+        if (existing?.group && keys.every(key => this._pending.get(key) === existing)) return existing.promise;
+
+        const replaced = new Set(keys.map(key => this._pending.get(key)));
+        const controller = new AbortController();
+        const invocation = { controller, group: true };
+        const owns = key => this._pending.get(key) === invocation;
+        const active = () => !controller.signal.aborted && current() && keys.every(owns);
+        invocation.promise = Promise.resolve().then(async () => {
+            try {
+                if (!active()) throw new Error('Cache refresh superseded');
+                const data = await fetchGroup(controller.signal);
+                if (!active()) throw new Error('Cache refresh superseded');
+                const now = Date.now();
+                const identity = {};
+                for (const key of keys) this.set(key, data.get(key), ttl, now, identity);
+                return data;
+            } finally {
+                for (const key of keys) if (owns(key)) this._pending.delete(key);
+            }
+        });
+        for (const key of keys) this._pending.set(key, invocation);
+        for (const pending of replaced) pending?.controller?.abort();
+        return invocation.promise;
     }
 
     /**
@@ -71,17 +130,19 @@ class Cache {
      * @param {string} key
      * @param {any} data
      * @param {number} [ttl] - Custom TTL in ms, uses default if omitted
+     * @param {number} [now] - Shared observation time when storing a group
+     * @param {Object} [group] - Identity shared only by entries written together
      * 
      * @example
      * cache.set('live_categories', categories);
      * cache.set('epg_data', epgData, 60000); // 1 minute TTL
      */
-    set(key, data, ttl = this._defaultTTL) {
-        const now = Date.now();
+    set(key, data, ttl = this._defaultTTL, now = Date.now(), group) {
         this._store.set(key, {
             data,
             expiresAt: now + ttl,
             createdAt: now,
+            group,
         });
     }
 
@@ -116,8 +177,11 @@ class Cache {
      * @returns {boolean} True if entry existed and was removed
      */
     delete(key) {
+        const pending = this._pending.get(key);
         this._pending.delete(key);
-        return this._store.delete(key);
+        const deleted = this._store.delete(key);
+        pending?.controller?.abort();
+        return deleted;
     }
 
     /**
@@ -133,11 +197,11 @@ class Cache {
     deleteByPrefix(prefix) {
         let count = 0;
 
+        for (const key of this._pending.keys()) {
+            if (key.startsWith(prefix) && this.delete(key)) count++;
+        }
         for (const key of this._store.keys()) {
-            if (key.startsWith(prefix)) {
-                this._store.delete(key);
-                count++;
-            }
+            if (key.startsWith(prefix) && this.delete(key)) count++;
         }
 
         return count;
@@ -147,10 +211,12 @@ class Cache {
      * Clears all cached entries.
      */
     clear() {
+        const pending = this._pending;
+        this._pending = new Map();
         this._store.clear();
-        this._pending.clear();
         this._hits = 0;
         this._misses = 0;
+        for (const invocation of pending.values()) invocation.controller?.abort();
     }
 
     /**

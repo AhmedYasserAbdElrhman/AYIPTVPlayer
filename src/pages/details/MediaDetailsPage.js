@@ -1,3 +1,12 @@
+import { toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
+import { familyCatalogue } from '../../api/FamilyCatalogue.js';
+import { familyText } from '../../i18n/FamilyText.js';
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
+import { formatters, isRtl } from '../../i18n/formatters.js';
+import { translate as t } from '../../i18n/translate.js';
+import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
+import { viewingPrivacy } from '../../services/ViewingPrivacy.js';
+import { accountScope, captureAccountGuard } from '../../services/AccountScope.js';
 /**
  * MediaDetailsPage — shared detail page for Movies & Series.
  *
@@ -33,7 +42,10 @@ const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 class MediaDetailsPage {
     static PAGE_ID = 'details';
 
-    constructor() {
+    constructor(artwork, family) {
+        this._family = family;
+        this._artwork = artwork;
+        this._accountCurrent = captureAccountGuard();
         this._container = null;
         this._el = {};
         this._type = 'movie';   // 'movie' or 'series'
@@ -75,36 +87,138 @@ class MediaDetailsPage {
 
     async mount(container, { item, type, detailsFocus }) {
         this._container = container;
-        this._item = item;
         this._type = type;
+        if (this._family && globalThis.document?.hidden) return this.onBackground();
+        if (!this._familyAllowed()) return this._hideProtected();
+        return this._mountDetails(item, detailsFocus);
+    }
+
+    async _mountDetails(item, detailsFocus) {
+        const container = this._container;
+        const view = this._detailsView = {};
+        const current = () => this._detailsView === view && this._container === container &&
+            !this._isDestroyed && this._accountCurrent() && (!this._family || !globalThis.document?.hidden);
+        this._item = item;
         this._favItem = this._buildFavItem();
 
-        await TemplateEngine.load('pages/details/details.html', this._container);
+        await TemplateEngine.load('pages/details/details.html', container, current);
+        if (!current()) return;
+        if (!this._familyAllowed()) return this._hideProtected();
         this._cacheDom();
         this._populateInitial();
+        const access = this._family?.access;
+        if (access?.isLocked(this._family.target)) {
+            this._familyExpiry = setTimeout(() => {
+                if (!this._familyAllowed()) this._hideProtected();
+            }, access.remaining(this._family.target));
+        }
         this._bindEvents();
 
         // Focus back button initially
         this._setFocus();
 
         // Fetch full details
-        await this._loadDetails(detailsFocus);
+        await this._loadDetails(detailsFocus, current);
+    }
+
+    _familyAllowed() {
+        return !this._family || !this._familyPending && !globalThis.document?.hidden &&
+            this._family.access.allows(this._family.target);
+    }
+
+    onBackground() {
+        if (!this._family || this._isDestroyed || !this._container) return;
+        const episode = this._info?.episodes?.[this._activeSeason]?.[this._episodeIdx];
+        const detailsFocus = episode ? {
+            season: this._activeSeason, episodeId: String(episode.id), scrollTop: this._el.episodes?.scrollTop ?? 0,
+        } : this._familyPending?.detailsFocus;
+        this._familyPending = { detailsFocus };
+        this._clearDetailsView();
+        this._showAccessStatus(familyText('busy'));
+    }
+
+    async onForeground() {
+        const pending = this._familyPending;
+        if (!pending || pending.checking || this._isDestroyed) return;
+        pending.checking = true;
+        const { access, target } = this._family;
+        const current = () => this._familyPending === pending && !this._isDestroyed &&
+            this._accountCurrent() && !globalThis.document?.hidden;
+        try {
+            const catalogue = await familyCatalogue(access, target.type, current, { fresh: true });
+            if (!current()) return;
+            const entry = catalogue?.entries.get(target.id);
+            if (!entry || !access.allows(entry.target)) return this._hideProtected();
+            this._family = { ...this._family, target: entry.target };
+            this._familyPending = null;
+            this._clearDetailsView();
+            await this._mountDetails(entry.item, pending.detailsFocus);
+        } catch {
+            if (current()) this._hideProtected();
+        }
+    }
+
+    _hideProtected() {
+        if (!this._container) return;
+        this.destroy();
+        this._showAccessStatus(familyText('protectedItem'));
+    }
+
+    _showAccessStatus(label) {
+        const container = this._container;
+        const message = document.createElement('div');
+        message.className = 'player-page__live-status';
+        const title = document.createElement('p');
+        title.textContent = label;
+        const back = document.createElement('button');
+        back.textContent = t('back');
+        back.addEventListener('click', () => WebOSBackHandler.requestBack());
+        message.append(title, back);
+        container.append(message);
+        if (!globalThis.document?.hidden) back.focus();
+        this._blockedKey = event => {
+            if (event.repeat) return;
+            const action = mapRemoteEvent(event);
+            if (action !== RemoteActions.BACK && action !== RemoteActions.OK) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            WebOSBackHandler.requestBack(event);
+        };
+        document.addEventListener('keydown', this._blockedKey, true);
     }
 
     destroy() {
         this._isDestroyed = true;
+        this._familyPending = null;
+        this._clearDetailsView();
+    }
+
+    _clearDetailsView() {
+        clearTimeout(this._familyExpiry);
+        if (this._blockedKey) document.removeEventListener('keydown', this._blockedKey, true);
+        this._blockedKey = this._detailsView = null;
+        if (this._posterImage) {
+            this._posterImage.onload = this._posterImage.onerror = null;
+            this._posterImage.removeAttribute('src');
+            this._posterImage = null;
+        }
         document.removeEventListener('keydown', this._keyHandler);
+        if (this._notifyChanged) document.removeEventListener(EVENTS.EPISODES_NEW, this._notifyChanged);
         if (this._favChangedHandler) document.removeEventListener('fav:changed', this._favChangedHandler);
         this._el.actions?.removeEventListener('click', this._onActionClick);
         this._el.seasons?.removeEventListener('click', this._onSeasonClick);
         this._el.episodes?.removeEventListener('click', this._onEpisodeClick);
         this._seasonBtns = [];
         this._episodeEls = [];
+        this._item = this._info = this._favItem = this._focused = null;
+        this._favBtn = this._familyLockBtn = this._watchPosition = null;
+        this._region = 'back';
         this._playBtn = null;
         this._continueBtn = null;
         this._playSeriesBtn = null;
         this._resetBtn = null;
         this._notifyBtn = null;
+        if (this._family) this._el = {};
         if (this._container) {
             this._container.textContent = '';
         }
@@ -133,7 +247,7 @@ class MediaDetailsPage {
     _populateInitial() {
         const item = this._item;
         const cover = item.cover || item.stream_icon || '';
-        const name = item.name || 'Untitled';
+        const name = item.name || t(this._type === 'movie' ? 'movie' : 'seriesTitle');
 
         const showPlaceholder = () => {
             this._el.poster.innerHTML =
@@ -145,13 +259,13 @@ class MediaDetailsPage {
                 '<line x1="2" y1="12" x2="22" y2="12"/>' +
                 '</svg></div>';
         };
-        if (cover) {
-            const img = document.createElement('img');
+        if (cover && allowsArtwork(this._artwork, this._type)) {
+            const img = this._posterImage = document.createElement('img');
             img.decoding = 'async';
             img.onload = () => {
-                if (!this._isDestroyed) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
+                if (!this._isDestroyed && this._accountCurrent() && this._familyAllowed()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
             };
-            img.onerror = showPlaceholder;
+            img.onerror = () => { if (!this._isDestroyed && this._accountCurrent()) showPlaceholder(); };
             img.src = cover;
             img.alt = '';
             this._el.poster.appendChild(img);
@@ -183,31 +297,35 @@ class MediaDetailsPage {
             const isFav = FavouritesService.has(this._favItem.id);
             this._favBtn.classList.toggle('details-fav--active', isFav);
             const span = this._favBtn.querySelector('span');
-            if (span) span.textContent = isFav ? 'Favourited' : 'Favourite';
+            if (span) span.textContent = isFav ? t('favourited') : t('favourite');
         };
         document.addEventListener('fav:changed', this._favChangedHandler);
+        this._notifyChanged = () => this._updateNotifyButton();
+        document.addEventListener(EVENTS.EPISODES_NEW, this._notifyChanged);
     }
 
     /* ═══════════════ DATA LOADING ═══════════════ */
 
-    async _loadDetails(detailsFocus) {
+    async _loadDetails(detailsFocus, current = () => !this._isDestroyed && this._accountCurrent()) {
+        const allowed = () => current() && this._familyAllowed();
+        if (!allowed()) return;
         try {
             if (this._type === 'movie') {
                 const id = this._item.stream_id || this._item.id;
                 const full = await VodService.getInfo(id);
-                if (this._isDestroyed) return;
+                if (!allowed()) return;
                 this._info = full;
                 this._renderMovieDetails(full);
             } else {
                 const id = this._item.series_id || this._item.id;
                 const full = await SeriesService.getInfo(id);
-                if (this._isDestroyed) return;
+                if (!allowed()) return;
                 this._info = full;
                 this._renderSeriesDetails(full, detailsFocus);
             }
         } catch (err) {
-            console.error('[MediaDetailsPage] Failed to load details:', err);
-            if (this._isDestroyed) return;
+            console.error('[MediaDetailsPage] Failed to load details');
+            if (!allowed()) return;
             // Show basic info from grid item
             if (this._type === 'movie') {
                 this._renderMovieDetails({ info: this._item });
@@ -230,11 +348,12 @@ class MediaDetailsPage {
 
         // Play + fav + reset buttons
         this._el.actions.innerHTML =
-            '<button class="details-play" id="details-play">' + PLAY_SVG + ' Play</button>';
+            '<button class="details-play" id="details-play">' + PLAY_SVG + ' ' + t('play') + '</button>';
         this._playBtn = this._el.actions.querySelector('#details-play');
         this._actionIdx = 0;
         this._renderFavBtn();
         this._renderResetBtn();
+        this._renderFamilyLock();
 
         // Focus play button
         this._region = 'actions';
@@ -242,6 +361,7 @@ class MediaDetailsPage {
     }
 
     _playMovie() {
+        if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
         const item = this._item;
         const info = this._info?.info || this._info?.movie_data || {};
         const merged = { ...item, ...info };
@@ -253,7 +373,7 @@ class MediaDetailsPage {
             new CustomEvent(EVENTS.PLAY_REQUEST, {
                 detail: {
                     url,
-                    title: merged.name || item.name || 'Movie',
+                    title: merged.name || item.name || '',
                     subtitle: merged.year ? String(merged.year) : '',
                     contentId: String(item.stream_id || item.id),
                     contentType: 'movie',
@@ -275,7 +395,7 @@ class MediaDetailsPage {
         const episodes = data?.episodes || {};
         this._seasonKeys = Object.keys(episodes).sort((a, b) => Number(a) - Number(b));
         const seriesId = String(this._item.series_id || this._item.id);
-        const watched = this._resolveWatchPosition(seriesId, episodes);
+        const watched = viewingPrivacy().hideRecent ? null : this._resolveWatchPosition(seriesId, episodes);
         this._watchPosition = watched && episodes[watched.season]?.[watched.episodeIdx] ? watched : null;
 
         // Back from the player should return to the episode selected, even if the
@@ -311,7 +431,7 @@ class MediaDetailsPage {
             btn.className = key === this._activeSeason
                 ? 'details-season-btn details-season-btn--active'
                 : 'details-season-btn';
-            btn.textContent = 'Season ' + key;
+            btn.textContent = t('season', { number: formatters().digits(key) });
             btn.dataset.season = key;
             btn.setAttribute('aria-pressed', key === this._activeSeason);
 
@@ -329,8 +449,8 @@ class MediaDetailsPage {
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
         if (!episodes.length) {
             container.textContent = this._activeSeason == null
-                ? 'No episodes are available for this series.'
-                : 'No episodes are available for this season.';
+                ? t('noSeriesEpisodes')
+                : t('noSeasonEpisodes');
             return;
         }
 
@@ -341,12 +461,13 @@ class MediaDetailsPage {
             el.dataset.idx = i;
 
             const num = ep.episode_num ?? ep.sort ?? i + 1;
-            const title = ep.title || ep.name || 'Episode ' + num;
+            const title = ep.title || ep.name || t('episode', { number: formatters().digits(num) });
             const duration = ep.info?.duration || '';
 
             const numSpan = document.createElement('span');
             numSpan.className = 'details-ep__num';
-            numSpan.textContent = num;
+            numSpan.dir = 'ltr';
+            numSpan.textContent = formatters().digits(num);
 
             const body = document.createElement('div');
             body.className = 'details-ep__body';
@@ -358,7 +479,8 @@ class MediaDetailsPage {
             if (duration) {
                 const durSpan = document.createElement('span');
                 durSpan.className = 'details-ep__duration';
-                durSpan.textContent = duration;
+                durSpan.dir = 'ltr';
+                durSpan.textContent = formatters().digits(duration);
                 body.appendChild(durSpan);
             }
 
@@ -402,45 +524,46 @@ class MediaDetailsPage {
         this._resetBtn = null;
         this._el.actions.innerHTML = '';
         if (resume) {
-            const title = resume.title || resume.name || 'Episode ' + (resume.episode_num ?? this._watchPosition.episodeIdx + 1);
+            const number = resume.episode_num ?? resume.sort ?? (this._watchPosition.episodeIdx + 1);
+            const title = resume.title || resume.name || t('episode', { number: formatters().digits(number) });
             this._el.actions.innerHTML =
                 '<button class="details-play details-play--continue" id="details-continue">' +
-                PLAY_SVG + '<span>Continue · S' + _escapeHtml(this._activeSeason) + ' · <bdi>' +
+                PLAY_SVG + '<span>' + t('continue') + ' · ' +
+                _escapeHtml(t('seasonShort', { number: formatters().digits(this._activeSeason) })) + ' · <bdi>' +
                 _escapeHtml(title) + '</bdi></span></button>';
             this._continueBtn = this._el.actions.querySelector('#details-continue');
         } else if (episodes.length) {
             this._el.actions.innerHTML =
-                '<button class="details-play" id="details-play-series">' + PLAY_SVG + ' Play</button>';
+                '<button class="details-play" id="details-play-series">' + PLAY_SVG + ' ' + t('play') + '</button>';
             this._playSeriesBtn = this._el.actions.querySelector('#details-play-series');
         }
         this._renderFavBtn();
         this._renderResetBtn();
         this._renderNotifyBtn();
+        this._renderFamilyLock();
     }
 
     _playEpisode(episode) {
+        if (this._isDestroyed || !this._accountCurrent() || !this._familyAllowed()) return;
         const rawExt = episode.container_extension || 'mp4';
         const ext = SUPPORTED_EXT.has(rawExt) ? rawExt : 'mp4';
-        const url = SeriesService.getEpisodeUrl(episode.id, ext);
-        const seriesName = this._item?.name || 'Series';
-        const epTitle = episode.title || episode.name || 'Episode ' + (episode.episode_num || '');
+        const url = this._family ? undefined : SeriesService.getEpisodeUrl(episode.id, ext);
+        const seriesName = this._item?.name || this._info?.info?.name || '';
+        const epTitle = episode.title || episode.name;
         const episodes = this._info?.episodes?.[this._activeSeason] || [];
-        const state = globalThis.history?.state;
-        if (state?.page === MediaDetailsPage.PAGE_ID && state.itemInfo) {
-            const detailsFocus = this._region === 'episodes' ? {
-                episodeId: String(episode.id),
-                season: this._activeSeason,
-                scrollTop: this._el.episodes.scrollTop,
-            } : null;
-            history.replaceState({ ...state, itemInfo: { ...state.itemInfo, detailsFocus } }, '');
-        }
+        const detailsFocus = this._region === 'episodes' ? {
+            episodeId: String(episode.id), season: this._activeSeason, scrollTop: this._el.episodes.scrollTop,
+        } : null;
+        WebOSBackHandler.setDetailsFocus(detailsFocus);
 
         this._container.dispatchEvent(
             new CustomEvent(EVENTS.PLAY_REQUEST, {
                 detail: {
                     url,
                     title: seriesName,
-                    subtitle: 'S' + this._activeSeason + ' · ' + epTitle,
+                    subtitle: epTitle ? 'S' + this._activeSeason + ' · ' + epTitle : '',
+                    episodeTitle: epTitle,
+                    episodeNumber: episode.episode_num ?? episode.sort,
                     episodes,
                     episodeIdx: this._episodeIdx,
                     season: this._activeSeason,
@@ -488,14 +611,35 @@ class MediaDetailsPage {
 
     /* ═══════════════ FAVOURITES ═══════════════ */
 
+    _renderFamilyLock() {
+        if (!this._family?.prompt) return;
+        const button = this._familyLockBtn = document.createElement('button');
+        button.type = 'button';
+        button.className = 'details-fav';
+        button.textContent = familyText(this._family.access.hasLock(this._family.target) ? 'unlock' : 'lock');
+        this._el.actions.appendChild(button);
+    }
+
+    async _toggleFamilyLock() {
+        if (!this._family || !this._familyAllowed()) return;
+        const current = () => !this._isDestroyed && this._accountCurrent() && !globalThis.document?.hidden;
+        const result = await toggleFamilyLock({ ...this._family, current, invoker: this._familyLockBtn });
+        if (!result?.ok || !current()) return;
+        if (!this._familyAllowed()) {
+            this._hideProtected();
+            return;
+        }
+        this._familyLockBtn.textContent = familyText('lock');
+    }
+
     _buildFavItem() {
         const item = this._item;
         if (this._type === 'movie') {
             const id = item.stream_id || item.id;
-            return { id: 'movie:' + id, name: item.name || 'Movie', type: 'movie', thumbnail: item.stream_icon || item.cover || '', meta: '' };
+            return { id: 'movie:' + id, name: item.name || '', type: 'movie', thumbnail: item.stream_icon || item.cover || '', meta: '' };
         }
         const id = item.series_id || item.id;
-        return { id: 'series:' + id, name: item.name || 'Series', type: 'series', thumbnail: item.cover || '', meta: '' };
+        return { id: 'series:' + id, name: item.name || '', type: 'series', thumbnail: item.cover || '', meta: '' };
     }
 
     _renderFavBtn() {
@@ -504,12 +648,14 @@ class MediaDetailsPage {
         const btn = document.createElement('button');
         btn.id = 'details-fav';
         btn.className = 'details-fav' + (isFav ? ' details-fav--active' : '');
-        btn.innerHTML = FAV_SVG + '<span>' + (isFav ? 'Favourited' : 'Favourite') + '</span>';
+        btn.innerHTML = FAV_SVG + '<span>' + (isFav ? t('favourited') : t('favourite')) + '</span>';
         this._el.actions.appendChild(btn);
         this._favBtn = btn;
     }
 
     _toggleFav() {
+        if (!this._familyAllowed()) return;
+        if (this._isDestroyed || !this._accountCurrent()) return;
         if (!this._favItem) return;
         FavouritesService.toggle(this._favItem);
     }
@@ -525,17 +671,18 @@ class MediaDetailsPage {
 
     _renderResetBtn() {
         const historyId = this._getHistoryId();
-        if (!historyId) return;
+        if (!historyId || viewingPrivacy().hideRecent) return;
         if (!WatchHistoryService.getById(historyId)) return;
         const btn = document.createElement('button');
         btn.id = 'details-reset';
         btn.className = 'details-reset';
-        btn.innerHTML = RESET_SVG + '<span>Reset Progress</span>';
+        btn.innerHTML = RESET_SVG + '<span>' + t('resetProgress') + '</span>';
         this._el.actions.appendChild(btn);
         this._resetBtn = btn;
     }
 
     _resetHistory() {
+        if (this._isDestroyed || !this._accountCurrent()) return;
         const historyId = this._getHistoryId();
         WatchHistoryService.remove(historyId);
         if (this._type === 'movie') {
@@ -567,7 +714,7 @@ class MediaDetailsPage {
 
         if (!entry) {
             const latest = PlaybackProgressService.getLatestByPrefix('episode:' + seriesId + ':');
-            if (latest) {
+            if (latest && (!accountScope() || PlaybackProgressService.get(latest.key))) {
                 // Key format: episode:{seriesId}:{season}:{contentId}
                 const parts = latest.key.split(':');
                 const season = parts[2];
@@ -587,32 +734,41 @@ class MediaDetailsPage {
 
     _renderNotifyBtn() {
         if (this._type !== 'series') return;
-        const seriesId = String(this._item.series_id || this._item.id);
-        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        this._canSubscribe = subscribed || !!this._watchPosition;
-
         const btn = document.createElement('button');
         btn.id = 'details-notify';
-        let cls = 'details-notify';
-        if (subscribed) cls += ' details-notify--active';
-        if (!this._canSubscribe) cls += ' details-notify--disabled';
-        btn.className = cls;
-        btn.innerHTML = BELL_SVG + '<span>' + (subscribed ? 'Following' : 'Notify me') + '</span>';
-        if (!this._canSubscribe) {
-            btn.title = 'Watch an episode to subscribe';
-            btn.disabled = true;
-        }
+        btn.className = 'details-notify';
+        btn.innerHTML = BELL_SVG + '<span></span>';
         this._el.actions.appendChild(btn);
         this._notifyBtn = btn;
+        this._updateNotifyButton();
+    }
+
+    _updateNotifyButton() {
+        const btn = this._notifyBtn;
+        if (!btn || !this._accountCurrent()) return;
+        const seriesId = String(this._item.series_id || this._item.id);
+        const enabled = EpisodeNotificationsService.isEnabled();
+        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
+        this._canSubscribe = subscribed || enabled && (!!this._watchPosition || !!accountScope()?.retention);
+        btn.className = 'details-notify' + (subscribed ? ' details-notify--active' : '') +
+            (this._canSubscribe ? '' : ' details-notify--disabled');
+        btn.disabled = !this._canSubscribe;
+        btn.setAttribute?.('aria-pressed', String(subscribed));
+        btn.title = enabled ? this._canSubscribe ? '' : t('watchToSubscribe') : t('episodeChecksDisabled');
+        const span = btn.querySelector('span');
+        if (span) span.textContent = t(enabled ? subscribed ? 'following' : 'notifyMe' :
+            subscribed ? 'followingChecksDisabled' : 'episodeChecksDisabled');
     }
 
     _toggleNotify() {
+        if (!this._familyAllowed()) return;
+        if (!this._accountCurrent()) return;
         if (this._type !== 'series' || !this._canSubscribe || !this._notifyBtn) return;
         const seriesId = String(this._item.series_id || this._item.id);
 
         if (EpisodeNotificationsService.isSubscribed(seriesId)) {
             EpisodeNotificationsService.unsubscribe(seriesId);
-        } else {
+        } else if (EpisodeNotificationsService.isEnabled()) {
             // Baseline = episodes up to and including the last-watched one.
             // Anything after that position (existing or future) counts as "new".
             const episodes = this._info?.episodes || {};
@@ -633,18 +789,12 @@ class MediaDetailsPage {
             }
             EpisodeNotificationsService.subscribe({
                 id: seriesId,
-                name: this._item?.name || this._info?.info?.name || 'Series',
+                name: this._item?.name || this._info?.info?.name || '',
                 cover: this._item?.cover || this._info?.info?.cover || '',
             }, baselineIds);
-            console.log('[Notify] SUBSCRIBE', seriesId, 'watchPos:', pos, 'baseline size:', baselineIds.length,
-                'total episodes:', Object.values(episodes).reduce((n, l) => n + (l?.length || 0), 0));
         }
 
-        const subscribed = EpisodeNotificationsService.isSubscribed(seriesId);
-        console.log('[Notify] toggle done, subscribed =', subscribed, 'canSubscribe =', this._canSubscribe);
-        this._notifyBtn.classList.toggle('details-notify--active', subscribed);
-        const span = this._notifyBtn.querySelector('span');
-        if (span) span.textContent = subscribed ? 'Following' : 'Notify me';
+        this._updateNotifyButton();
     }
 
     /* ═══════════════ SHARED RENDERING ═══════════════ */
@@ -652,17 +802,17 @@ class MediaDetailsPage {
     _renderMeta(info) {
         const parts = [];
         if (info.year || info.releasedate || info.releaseDate) {
-            parts.push('<span>' + _escapeHtml(String(info.year || info.releasedate || info.releaseDate)) + '</span>');
+            parts.push('<span>' + _escapeHtml(formatters().digits(info.year || info.releasedate || info.releaseDate)) + '</span>');
         }
         if (info.duration) {
-            parts.push('<span>' + _escapeHtml(info.duration) + '</span>');
+            parts.push('<span>' + _escapeHtml(formatters().digits(info.duration)) + '</span>');
         }
         if (info.genre) {
-            parts.push('<span>' + _escapeHtml(info.genre) + '</span>');
+            parts.push('<bdi>' + _escapeHtml(info.genre) + '</bdi>');
         }
         if (info.rating || info.rating_5based) {
             const r = info.rating || info.rating_5based;
-            parts.push('<span class="details-rating">★ ' + _escapeHtml(String(r)) + '</span>');
+            parts.push('<span class="details-rating">★ ' + _escapeHtml(formatters().digits(r)) + '</span>');
         }
         this._el.meta.innerHTML = parts.join('');
     }
@@ -675,7 +825,7 @@ class MediaDetailsPage {
     /* ═══════════════ NAVIGATION ═══════════════ */
 
     get _actions() {
-        return [this._playBtn, this._continueBtn, this._playSeriesBtn, this._favBtn, this._resetBtn, this._notifyBtn]
+        return [this._playBtn, this._continueBtn, this._playSeriesBtn, this._favBtn, this._resetBtn, this._notifyBtn, this._familyLockBtn]
             .filter(button => button && !button.disabled);
     }
 
@@ -739,6 +889,7 @@ class MediaDetailsPage {
         if (this._region === 'actions') {
             const action = this._actions[this._actionIdx];
             if (!action) return;
+            if (action === this._familyLockBtn) return this._toggleFamilyLock();
             if (action === this._favBtn) return this._toggleFav();
             if (action === this._notifyBtn) return this._toggleNotify();
             if (action === this._resetBtn) return this._resetHistory();
@@ -787,9 +938,9 @@ class MediaDetailsPage {
         const hint = this._el.hint;
         if (this._region === 'title' || this._region === 'plot') {
             const percent = Math.round(target.scrollTop * 100 / (target.scrollHeight - target.clientHeight));
-            hint.textContent = '↑ ↓ Scroll · ' + percent + '% · OK to return';
+            hint.textContent = t('scrollProgress', { count: formatters().number(percent) });
         } else if (this._region === 'actions' && (this._canScroll('plot') || this._canScroll('title'))) {
-            hint.textContent = '↑ Read more';
+            hint.textContent = t('readMore');
         } else if (hint.textContent) {
             hint.textContent = '';
         }
@@ -799,10 +950,11 @@ class MediaDetailsPage {
         const button = this._seasonBtns[this._seasonIdx];
         if (!button) return;
         const panel = this._el.seasons;
-        const left = button.offsetLeft;
-        const right = left + button.offsetWidth;
-        if (left < panel.scrollLeft) panel.scrollLeft = left;
-        else if (right > panel.scrollLeft + panel.clientWidth) panel.scrollLeft = right - panel.clientWidth;
+        const viewport = panel.getBoundingClientRect?.();
+        const target = button.getBoundingClientRect?.();
+        if (!viewport || !target) return;
+        if (target.left < viewport.left) panel.scrollLeft += target.left - viewport.left;
+        else if (target.right > viewport.right) panel.scrollLeft += target.right - viewport.right;
     }
 
     /* ═══════════════ KEY HANDLER ═══════════════ */
@@ -829,12 +981,12 @@ class MediaDetailsPage {
 
             case RemoteActions.LEFT:
                 e.preventDefault();
-                this._navHorizontal(-1);
+                this._navHorizontal(isRtl() ? 1 : -1);
                 return;
 
             case RemoteActions.RIGHT:
                 e.preventDefault();
-                this._navHorizontal(1);
+                this._navHorizontal(isRtl() ? -1 : 1);
                 return;
 
             case RemoteActions.OK:

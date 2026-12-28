@@ -8,7 +8,7 @@
     display: flex;
     position: relative;
     overflow: hidden;
-    background: #0b0b12;
+    background: var(--appearance-surface, #0b0b12);
     contain: strict;
 }
 
@@ -19,9 +19,10 @@
     height: 1080px;
     display: flex;
     flex-direction: column;
-    padding: 32px 48px 28px;
-    opacity: 0;
-    animation: homeIn 250ms 40ms ease-out forwards;
+    padding: calc(32px + var(--safe-area-extra-y))
+        calc(48px + var(--safe-area-extra-x)) calc(28px + var(--safe-area-extra-y));
+    opacity: var(--decorative-entry-opacity, 0);
+    animation: var(--decorative-animation, homeIn 250ms 40ms ease-out forwards);
 }
 
 /* ─── Top Bar ─── */
@@ -46,7 +47,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #12121a;
+    background: var(--appearance-card, #12121a);
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     color: var(--text-secondary);
@@ -65,16 +66,16 @@
 }
 
 .livetv-topbar__title {
-    font-size: 32px;
-    font-weight: 700;
-    background: linear-gradient(135deg, #6c5ce7, #a855f7);
+    font-size: calc(32px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
+    background: var(--appearance-progress, linear-gradient(135deg, #6c5ce7, #a855f7));
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
 }
 
 .livetv-topbar__count {
-    font-size: 20px;
+    font-size: calc(20px * var(--text-scale, 1));
     color: var(--text-secondary);
 }
 
@@ -84,8 +85,8 @@
 }
 
 .livetv-topbar__time {
-    font-size: 30px;
-    font-weight: 600;
+    font-size: calc(30px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: #cccccc;
     letter-spacing: 1px;
     font-variant-numeric: tabular-nums;
@@ -108,7 +109,7 @@
     align-items: center;
     gap: 10px;
     padding: 12px 16px;
-    background: #0e0e16;
+    background: var(--appearance-input, #0e0e16);
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 10px;
     flex-shrink: 0;
@@ -131,9 +132,9 @@
     border: none;
     outline: none;
     font-family: inherit;
-    font-size: 23px;
+    font-size: calc(23px * var(--text-scale, 1));
     color: #c8c8d8;
-    caret-color: #6c5ce7;
+    caret-color: var(--appearance-accent-ink, #6c5ce7);
     min-width: 0;
     padding: 0;
 }
@@ -142,15 +143,15 @@
     color: var(--text-placeholder);
 }
 
-/* ─── Sidebar — 340px ─── */
+/* Narrow both lists by the added margin to keep the preview width. */
 
 .livetv-sidebar {
-    width: 340px;
+    width: calc(340px - var(--safe-area-extra-x));
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    background: #12121a;
+    background: var(--appearance-card, #12121a);
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 16px;
     padding: 14px 12px;
@@ -178,33 +179,33 @@
     width: 100%;
     padding: 12px 14px;
     font-family: inherit;
-    font-size: 28px;
-    font-weight: 600;
+    font-size: calc(28px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: var(--text-secondary);
     background: transparent;
     border: none;
-    border-left: 3px solid transparent;
+    border-inline-start: 3px solid transparent;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     line-height: 1.25;
 }
 
 .cat-item.focused {
     box-shadow: inset 0 0 0 3px var(--border-focus);
-    border-left-color: var(--border-focus);
+    border-inline-start-color: var(--border-focus);
     color: #e8e8f0;
-    background: rgba(108, 92, 231, 0.06);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.06);
 }
 
 .cat-item--active {
     color: #e8e8f0;
-    background: rgba(108, 92, 231, 0.08);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.08);
 }
 
 .cat-item--active.focused {
-    border-left-color: var(--border-focus);
+    border-inline-start-color: var(--border-focus);
     color: #fff;
-    background: rgba(108, 92, 231, 0.12);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.12);
 }
 
 .cat-item__name {
@@ -220,8 +221,8 @@
 }
 
 .cat-item__count {
-    margin-left: auto;
-    font-size: 21px;
+    margin-inline-start: auto;
+    font-size: calc(21px * var(--text-scale, 1));
     color: var(--text-secondary);
     flex-shrink: 0;
 }
@@ -229,7 +230,7 @@
 /* ─── Channel List — 480px ─── */
 
 .livetv-channels {
-    width: 480px;
+    width: calc(480px - var(--safe-area-extra-x));
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -253,7 +254,7 @@
 
 #category-empty {
     padding: 16px;
-    font-size: 21px;
+    font-size: calc(21px * var(--text-scale, 1));
     color: var(--text-secondary);
 }
 
@@ -269,11 +270,11 @@
     gap: 14px;
     padding: 6px 14px;
     font-family: inherit;
-    background: #12121a;
+    background: var(--appearance-card, #12121a);
     border: 3px solid rgba(255, 255, 255, 0.04);
     border-radius: 12px;
     cursor: pointer;
-    text-align: left;
+    text-align: start;
     color: inherit;
     min-width: 0;
     width: 100%;
@@ -285,7 +286,7 @@
 }
 
 .ch-card--playing {
-    border-color: rgba(108, 92, 231, 0.3);
+    border-color: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.3);
 }
 
 .ch-card--playing.focused {
@@ -298,13 +299,13 @@
 
 .ch-card__logo {
     position: relative;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: calc(18px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: var(--text-secondary);
     width: 42px;
     height: 42px;
     border-radius: 10px;
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     overflow: hidden;
     flex-shrink: 0;
     display: flex;
@@ -315,7 +316,7 @@
 .ch-card__logo img {
     position: absolute;
     inset: 0;
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -323,8 +324,8 @@
 
 .ch-card__name {
     flex: 1;
-    font-size: 24px;
-    font-weight: 600;
+    font-size: calc(24px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     color: #e8e8f0;
     white-space: normal;
     overflow: hidden;
@@ -374,7 +375,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    background: #12121a;
+    background: var(--appearance-card, #12121a);
     border: 2px solid rgba(255, 255, 255, 0.04);
     border-radius: 16px;
     padding: 28px 24px;
@@ -382,7 +383,7 @@
 
 .info-panel--active {
     justify-content: space-between;
-    border-color: rgba(108, 92, 231, 0.2);
+    border-color: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.2);
 }
 
 .info-panel__header,
@@ -407,8 +408,8 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 19px;
-    font-weight: 700;
+    font-size: calc(19px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
     color: #ff4466;
     text-transform: uppercase;
     letter-spacing: 1px;
@@ -419,7 +420,7 @@
     height: 10px;
     border-radius: 50%;
     background: #ff4466;
-    animation: livePulse 1.5s ease-in-out infinite;
+    animation: var(--decorative-animation, livePulse 1.5s ease-in-out infinite);
 }
 
 @keyframes livePulse {
@@ -435,8 +436,8 @@
 }
 
 .info-panel__name {
-    font-size: 32px;
-    font-weight: 700;
+    font-size: calc(32px * var(--text-scale, 1));
+    font-weight: var(--weight-700, 700);
     line-height: 1.25;
     height: 2.5em; /* Keep the video still when switching between one- and two-line names. */
     color: var(--text-primary);
@@ -495,7 +496,7 @@
 }
 
 .info-panel__hint {
-    font-size: 24px;
+    font-size: calc(24px * var(--text-scale, 1));
     color: var(--text-secondary);
     text-align: center;
 }
@@ -512,8 +513,8 @@
     gap: 12px;
     height: 76px;
     font-family: inherit;
-    font-size: 24px;
-    font-weight: 600;
+    font-size: calc(24px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
     border-radius: 12px;
     cursor: pointer;
     border: 2px solid rgba(255, 255, 255, 0.04);
@@ -526,13 +527,13 @@
 
 .info-panel__btn--fs {
     color: #e8e8f0;
-    background: rgba(108, 92, 231, 0.15);
-    border-color: rgba(108, 92, 231, 0.3);
+    background: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.15);
+    border-color: rgba(var(--appearance-accent-rgb, 108, 92, 231), 0.3);
 }
 
 .info-panel__btn--stop {
     color: var(--text-secondary);
-    background: #1a1a26;
+    background: var(--appearance-card, #1a1a26);
 }
 
 .info-panel__btn.focused {
@@ -553,10 +554,106 @@
     width: 100%;
     height: 100%;
     color: var(--text-secondary);
-    font-size: 22px;
+    font-size: calc(22px * var(--text-scale, 1));
 }
 
 .livetv-empty svg {
     width: 56px;
     height: 56px;
+}
+
+#live-output-status {
+    margin: 0;
+    color: var(--text-secondary);
+}
+
+#live-family-lock[hidden],
+#live-output-auto[hidden] {
+    display: none;
+}
+
+[dir="rtl"] .livetv-back svg {
+    transform: scaleX(-1);
+}
+
+.guide-summary {
+    min-width: 0;
+    font-size: calc(22px * var(--text-scale, 1));
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+}
+
+.guide-summary > div {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.guide-summary-actions,
+.guide-dialog__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.guide-summary-actions .info-panel__btn {
+    flex: 1 1 auto;
+}
+
+.guide-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .7);
+}
+
+.guide-overlay[hidden],
+.guide-summary-actions[hidden],
+.guide-summary-actions [hidden] {
+    display: none;
+}
+
+.guide-dialog {
+    width: min(960px, calc(100vw - 120px));
+    height: calc(100vh - 120px);
+    display: flex;
+    flex-direction: column;
+    padding: 24px;
+    gap: 12px;
+    border: 2px solid var(--appearance-border, #817d8f);
+    background: var(--appearance-card, #12121a);
+    color: var(--text-primary, #f4f4f7);
+    font-size: calc(24px * var(--text-scale, 1));
+}
+
+.guide-dialog header > * {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.guide-dialog :focus {
+    outline: var(--focus-width, 3px) solid var(--border-focus, #fff);
+    outline-offset: -3px;
+}
+
+.guide-programs {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    margin: 0;
+    padding: 6px;
+    list-style: none;
+}
+
+.guide-programs li {
+    padding: 12px;
+    border-block-end: 1px solid var(--appearance-border, #817d8f);
+    overflow-wrap: anywhere;
+}
+
+.guide-programs bdi {
+    display: block;
 }

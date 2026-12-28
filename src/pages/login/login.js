@@ -1,4 +1,7 @@
+import { translate } from '../../i18n/translate.js';
+import { accountScope } from '../../services/AccountScope.js';
 import Settings from '../../config/settings.js';
+import { privacyText } from '../settings/PrivacyText.js';
 import XtreamAuth from '../../api/XtreamAuth.js';
 import TemplateEngine from '../../utils/templateEngine.js';
 import { validateLogin } from './LoginValidator.js';
@@ -39,7 +42,8 @@ class LoginPage {
 
     async mount(container) {
         this._container = container;
-        await TemplateEngine.load('pages/login/login.html', this._container);
+        await TemplateEngine.load('pages/login/login.html', container, () => this._container === container);
+        if (this._container !== container) return;
 
         // Make container focusable so we can pull focus away from inputs
         this._container.setAttribute('tabindex', '-1');
@@ -47,11 +51,19 @@ class LoginPage {
 
         this._cacheDom();
         this._bindEvents();
-        this._loadSavedCredentials();
-        this._setFocus(0);
+        const ready = XtreamAuth.prepareAccountAccess();
+        const pendingErase = XtreamAuth.hasPendingErase();
+        if (pendingErase === true) this.showErasePending();
+        else if (pendingErase === null) this.showAccountStorageUnavailable();
+        else if (!ready) this.showCleanupPending();
+        else if (XtreamAuth.getRestoreError()) {
+            this._showStatus(this._getErrorMessage(XtreamAuth.getRestoreError()), 'error');
+        } else this._loadSavedCredentials();
+        this._setFocus(this._eraseRetry ? 5 : 0);
     }
 
     destroy() {
+        this._loginAttempt?.abort();
         clearTimeout(this._loginTimeout);
         document.removeEventListener('keydown', this._keyHandler);
         if (this._container) this._container.innerHTML = '';
@@ -293,6 +305,14 @@ class LoginPage {
 
     async _handleLogin() {
         if (this._isLoading) return;
+        if (this._eraseRetry) {
+            const pending = XtreamAuth.hasPendingErase();
+            // Maintenance can already have verified the purge since the retry was offered.
+            if (pending === false || XtreamAuth.retryLocalErase()) this.showEraseComplete();
+            else if (XtreamAuth.hasPendingErase() === null) this.showAccountStorageUnavailable();
+            else this.showErasePending();
+            return;
+        }
         if (!this._validate()) return;
 
         const host = this._els.host.value.trim();
@@ -302,14 +322,18 @@ class LoginPage {
         const useSSL = this._els.ssl.classList.contains('toggle--active');
 
         this._setLoading(true);
-        this._showStatus('Connecting to server…', 'loading');
+        this._showStatus(translate('authConnecting'), 'loading');
 
+        const container = this._container;
+        const attempt = this._loginAttempt = new AbortController();
+        const current = () => !!container && this._container === container && !attempt.signal.aborted;
         try {
-            const session = await XtreamAuth.login(host, port, username, password, useSSL);
-            this._showStatus('Connected successfully!', 'success');
+            const session = await XtreamAuth.login(host, port, username, password, useSSL, attempt.signal);
+            if (!current() || XtreamAuth.getSession() !== session) return;
+            this._showStatus(translate('authSuccess'), 'success');
 
             this._loginTimeout = setTimeout(() => {
-                if (!this._container) return;
+                if (!current() || XtreamAuth.getSession() !== session) return;
                 this._container.dispatchEvent(
                     new CustomEvent(EVENTS.LOGIN_SUCCESS, {
                         detail: { session },
@@ -319,9 +343,12 @@ class LoginPage {
             }, 1000);
 
         } catch (error) {
+            if (!current()) return;
             this._setLoading(false);
             this._showStatus(this._getErrorMessage(error), 'error');
             this._setFocus(5);
+        } finally {
+            if (this._loginAttempt === attempt) this._loginAttempt = null;
         }
     }
 
@@ -332,6 +359,41 @@ class LoginPage {
         this._els.button.classList.toggle('login-btn--loading', loading);
     }
 
+    showErasePending() {
+        if (!this._els.status) return;
+        this._eraseRetry = true;
+        const language = document.documentElement.lang || 'en';
+        this._els.button.querySelector('.login-btn__text').textContent = privacyText('account.eraseLocal.retry', language);
+        this._showStatus(privacyText('account.eraseLocal.pending', language), 'error');
+        this._setFocus(5);
+    }
+
+    showAccountStorageUnavailable() {
+        if (this._els.status) {
+            const language = document.documentElement.lang || 'en';
+            this._showStatus(privacyText('account.storageUnavailable', language), 'error');
+        }
+    }
+
+    showEraseUnverified() {
+        if (this._els.status) {
+            const language = document.documentElement.lang || 'en';
+            this._showStatus(privacyText('account.eraseLocal.unverified', language), 'error');
+        }
+    }
+
+    showEraseComplete() {
+        if (!this._els.status) return;
+        this._eraseRetry = false;
+        this._els.button.querySelector('.login-btn__text').textContent = translate('connect');
+        this._showStatus(privacyText('account.eraseLocal.done', document.documentElement.lang || 'en'), 'success');
+        this._setFocus(0);
+    }
+
+    showCleanupPending() {
+        if (this._els.status) this._showStatus(this._getErrorMessage(new Error('Pending sign-out cleanup')), 'error');
+    }
+
     _showStatus(message, type) {
         const s = this._els.status;
         s.textContent = message;
@@ -339,12 +401,13 @@ class LoginPage {
     }
 
     _getErrorMessage(error) {
-        return getAuthErrorMessage(error);
+        return getAuthErrorMessage(error, globalThis.document?.documentElement?.lang);
     }
 
     // ─── Saved Credentials ─────────────────────────────────────
 
     _loadSavedCredentials() {
+        if (accountScope()) return;
         const { server, credentials } = Settings;
 
         if (server.host) this._els.host.value = server.host;

@@ -1,3 +1,6 @@
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
+import { formatters } from '../../i18n/formatters.js';
+import { translate as t } from '../../i18n/translate.js';
 /**
  * MediaCard — reusable card component for Movies & Series.
  *
@@ -38,13 +41,14 @@ class MediaCard {
      * @param {'movie'|'series'} type
      * @returns {MediaCard}
      */
-    static create(item, type) {
+    static create(item, type, artwork, protectedItem = false) {
         const card = document.createElement('button');
-        card.className = 'mcard focusable';
+        card.className = protectedItem ? 'mcard focusable family-protected' : 'mcard focusable';
         card.dataset.id = item.stream_id || item.series_id || item.id || '';
-        card.dataset.type = type;
+        if (protectedItem) card.dataset.familyProtected = 'true';
+        else card.dataset.type = type;
 
-        const name = item.name || 'Untitled';
+        const name = item.name || t('untitled');
         const year = item.year || '';
         const rating = item.rating || item.rating_5based
             ? (item.rating_5based ? `★ ${item.rating_5based}` : `★ ${item.rating}`)
@@ -56,11 +60,14 @@ class MediaCard {
 
         const placeholder = document.createElement('div');
         placeholder.className = 'mcard__poster-placeholder';
-        placeholder.innerHTML = PLACEHOLDER_SVG;
+        if (protectedItem) {
+            placeholder.classList.add('family-protected__icon');
+            placeholder.setAttribute('aria-hidden', 'true');
+        } else placeholder.innerHTML = PLACEHOLDER_SVG;
         poster.appendChild(placeholder);
 
         const coverUrl = item.cover || item.stream_icon;
-        if (coverUrl) {
+        if (coverUrl && allowsArtwork(artwork, type)) {
             const img = document.createElement('img');
             img.className = 'mcard__poster-img';
             img.dataset.src = coverUrl;  // NOT img.src — lazy loaded by observer
@@ -88,13 +95,13 @@ class MediaCard {
         if (year) {
             const yearSpan = document.createElement('span');
             yearSpan.className = 'mcard__year';
-            yearSpan.textContent = year;
+            yearSpan.textContent = formatters().digits(year);
             meta.appendChild(yearSpan);
         }
         if (rating) {
             const ratingSpan = document.createElement('span');
             ratingSpan.className = 'mcard__rating';
-            ratingSpan.textContent = rating;
+            ratingSpan.textContent = formatters().digits(rating);
             meta.appendChild(ratingSpan);
         }
         info.appendChild(meta);

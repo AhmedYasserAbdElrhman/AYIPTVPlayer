@@ -37,6 +37,7 @@ class VirtualList {
      * @param {number}      opts.itemHeight  - Height of each row in px
      * @param {number}      opts.columns     - Number of columns per row
      * @param {Array}       opts.items       - Full data array
+     * @param {Function} [opts.disposeRow] Release work associated with a detached row
      * @param {Function}    opts.renderItem  - (item, index) => HTMLElement
      * @param {number}      [opts.scrollTop=0] - Restore before drawing the first rows
      * @param {number}      [opts.buffer=2]  - Extra rows to render above/below viewport
@@ -47,6 +48,7 @@ class VirtualList {
         this._columns = opts.columns;
         this._items = opts.items || [];
         this._renderItem = opts.renderItem;
+        this._disposeRow = opts.disposeRow;
         this._buffer = opts.buffer ?? 2;
 
         this._totalRows = 0;
@@ -89,13 +91,46 @@ class VirtualList {
         this._render();
     }
 
+    /** Reconcile mounted cells without detaching the viewport or cancelling unrelated image loads. */
+    updateItems(items, needsRender) {
+        const previous = this._items;
+        this._items = items;
+        const resized = items.length !== previous.length;
+        if (resized) {
+            this._cancelBuffer();
+            this._calcRows();
+        }
+        for (const [index, row] of this._nodeMap) {
+            const columns = this.getColumnsInRow(index);
+            if (row.children.length !== columns) {
+                // Drop obsolete or partial rows. _render fills any gaps in the new window.
+                this._disposeRow?.(row);
+                row.remove();
+                this._nodeMap.delete(index);
+                continue;
+            }
+            for (let col = 0; col < columns; col++) {
+                const offset = index * this._columns + col;
+                const cell = row.children[col];
+                const item = items[offset];
+                if (item === previous[offset] && !needsRender(item, cell)) continue;
+                this._disposeRow?.(cell);
+                row.replaceChild(this._renderItem(item, offset), cell);
+            }
+        }
+        if (resized) {
+            this._visibleStart = -1;
+            this._render();
+        }
+    }
+
     getRowCount() {
         return this._totalRows;
     }
 
     getItemAtGrid(row, col) {
-        const index = row * this._columns + col;
-        return index < this._items.length ? this._items[index] : null;
+        if (row < 0 || col < 0 || col >= this.getColumnsInRow(row)) return null;
+        return this._items[row * this._columns + col];
     }
 
     getColumnsInRow(row) {
@@ -181,6 +216,7 @@ class VirtualList {
         const end = Math.min(this._totalRows - 1, last + this._buffer);
         for (const [index, el] of this._nodeMap) {
             if (index < start || index > end) {
+                this._disposeRow?.(el);
                 el.remove();
                 this._nodeMap.delete(index);
             }
@@ -237,6 +273,7 @@ class VirtualList {
     _clearAll() {
         this._cancelBuffer();
         for (const [, el] of this._nodeMap) {
+            this._disposeRow?.(el);
             el.remove();
         }
         this._nodeMap.clear();

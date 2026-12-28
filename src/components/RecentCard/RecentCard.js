@@ -1,3 +1,6 @@
+import { familyText } from '../../i18n/FamilyText.js';
+import { allowsArtwork } from '../../services/BrowsePolicy.js';
+import { translate as t } from '../../i18n/translate.js';
 /**
  * RecentCard — renders a recent/favourite item card.
  *
@@ -50,6 +53,42 @@ function _resizeThumbnail(img) {
 // ─── Public API ─────────────────────────────────────────────
 
 const RecentCard = {
+    release(card) {
+        card.querySelector?.('.recent-card__thumb img')?.removeAttribute?.('src');
+    },
+
+    setThumbnail(card, thumbnail, opts = {}) {
+        if (!thumbnail || card.dataset.familyProtected || !allowsArtwork(opts.artwork, opts.type)) return;
+        const thumb = card.querySelector('.recent-card__thumb');
+        const previous = opts.replace ? thumb.querySelector('img, canvas') : null;
+        const img = document.createElement('img');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        if (opts.resizeThumbnail || opts.onLoad || previous) {
+            img.addEventListener('load', () => {
+                if (opts.current?.() === false) return img.remove();
+                if (previous) {
+                    previous.remove();
+                    img.style.opacity = '';
+                }
+                opts.onLoad?.(img);
+                if (opts.resizeThumbnail) _resizeThumbnail(img);
+            }, { once: true });
+        }
+        img.addEventListener('error', () => {
+            img.remove();
+            if (opts.crossOrigin && opts.current?.() !== false) {
+                RecentCard.setThumbnail(card, thumbnail, { ...opts, crossOrigin: false, onLoad: undefined });
+            }
+        }, { once: true });
+        if (previous) img.style.opacity = '0';
+        if (opts.cached) img.dataset.cachedArtwork = 'true';
+        if (opts.crossOrigin) img.crossOrigin = 'anonymous';
+        img.src = thumbnail;
+        thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
+    },
+
     /**
      * Creates a recent-card button element.
      * @param {Object} item
@@ -66,10 +105,25 @@ const RecentCard = {
     create(item, opts = {}) {
         const card = document.createElement('button');
         card.className = 'recent-card focusable';
+        if (item.familyProtected) {
+            card.dataset.itemId = item.id || '';
+            card.dataset.familyProtected = 'true';
+            const thumb = document.createElement('div');
+            thumb.className = 'recent-card__thumb family-protected__icon';
+            thumb.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('div');
+            label.className = 'recent-card__info';
+            label.textContent = familyText('protectedItem');
+            card.appendChild(thumb);
+            card.appendChild(label);
+            if (opts.onClick) card.addEventListener('click', () => opts.onClick(item.id));
+            return card;
+        }
         if (item.isFavourite) card.classList.add('recent-card--fav');
         card.dataset.itemId = item.id || '';
 
         const cls = _typeClass(item.type);
+        const badge = { live: 'liveBadge', movie: 'movie', series: 'seriesTitle', new: 'newBadge' }[cls];
 
         card.innerHTML =
             '<div class="recent-card__thumb">' +
@@ -80,9 +134,9 @@ const RecentCard = {
             '</svg>' +
             '</div>' +
             '<span class="recent-card__type-badge recent-card__type-badge--' + cls + '">' +
-            _escapeHtml(item.type || 'live') +
+            t(badge) +
             '</span>' +
-            '<div class="recent-card__fav" aria-label="Toggle favourite">' +
+            '<div class="recent-card__fav" aria-label="' + t('toggleFavourite') + '">' +
             '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
             '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 ' +
             '0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 ' +
@@ -95,23 +149,11 @@ const RecentCard = {
                 '</div>'
                 : '') +
             '<div class="recent-card__info">' +
-            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || 'Untitled') + '</span>' +
+            '<span class="recent-card__name" dir="auto">' + _escapeHtml(item.name || t(cls === 'new' ? 'seriesTitle' : badge)) + '</span>' +
             '<span class="recent-card__meta">' + _escapeHtml(item.meta || '') + '</span>' +
             '</div>';
 
-        if (item.thumbnail) {
-            const img = document.createElement('img');
-            img.alt = '';
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            if (opts.resizeThumbnail) {
-                img.addEventListener('load', () => _resizeThumbnail(img), { once: true });
-            }
-            img.addEventListener('error', () => img.remove(), { once: true });
-            img.src = item.thumbnail;
-            const thumb = card.querySelector('.recent-card__thumb');
-            thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
-        }
+        if (item.thumbnail) RecentCard.setThumbnail(card, item.thumbnail, { ...opts, type: item.type });
 
         if (opts.onClick) {
             card.addEventListener('click', () => opts.onClick(item.id));

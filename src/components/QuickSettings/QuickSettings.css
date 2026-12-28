@@ -1,0 +1,97 @@
+.quick-settings {
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+    display: grid;
+    align-items: end;
+    padding: var(--safe-area-y) var(--safe-area-x);
+    color: var(--text-primary, #fff);
+    background: #0007;
+}
+
+.quick-settings__card {
+    width: min(100%, 1300px);
+    max-height: calc(100vh - 2 * var(--safe-area-y));
+    overflow: auto;
+    padding: 28px 32px;
+    border: 2px solid var(--appearance-outline, #83859c);
+    border-radius: var(--radius-xl);
+    background: var(--bg-card, #151827);
+}
+
+.quick-settings__card h2 {
+    font-size: calc(36px * var(--text-scale, 1));
+    margin-block-end: 22px;
+}
+
+.quick-settings__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 24px;
+    align-items: start;
+}
+
+.quick-settings__controls {
+    display: grid;
+    gap: 10px;
+}
+
+.quick-settings__controls .settings-control {
+    min-height: 82px;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    text-align: start;
+}
+
+.quick-settings__row-value {
+    color: var(--text-secondary, #e6e6f2);
+    text-align: end;
+}
+
+.quick-settings__information {
+    min-width: 0;
+    padding: 18px 22px;
+    background: var(--bg-input, #222538);
+    border: 1px solid var(--appearance-outline, #83859c);
+    border-radius: var(--radius-lg);
+}
+
+.quick-settings__info-title {
+    margin-block-end: 8px;
+    font-size: calc(27px * var(--text-scale, 1));
+}
+
+.quick-settings__values {
+    color: var(--text-secondary, #e6e6f2);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    font-size: calc(22px * var(--text-scale, 1));
+    line-height: 1.55;
+}
+
+.quick-settings__close {
+    margin-block-start: 18px;
+}
+
+@media (max-width: 850px) {
+    .quick-settings { padding: 16px; }
+    .quick-settings__layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+.quick-settings[hidden],
+.vplayer .setting-picker[hidden] { display: none; }
+
+.quick-settings--preview {
+    background: transparent;
+}
+
+.quick-settings--preview .quick-settings__card {
+    visibility: hidden;
+}
+
+.vplayer > .setting-picker {
+    background: #0004;
+}

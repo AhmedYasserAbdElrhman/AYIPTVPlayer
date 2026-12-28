@@ -5,7 +5,7 @@
 
     <!-- Top bar -->
     <div class="details-topbar">
-        <button class="details-topbar__back" id="details-back" aria-label="Back">
+        <button class="details-topbar__back" id="details-back" aria-label="{{t:back}}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                 stroke-linejoin="round">
                 <polyline points="15 18 9 12 15 6" />
@@ -29,15 +29,15 @@
             <div id="details-actions"></div>
 
             <!-- Season tabs (series only) -->
-            <div class="details-seasons" id="details-seasons" role="group" aria-label="Seasons" style="display:none"></div>
+            <div class="details-seasons" id="details-seasons" role="group" aria-label="{{t:seasons}}" style="display:none"></div>
 
             <!-- Episode list (series only) -->
-            <div class="details-episodes" id="details-episodes" role="group" aria-label="Episodes" style="display:none"></div>
+            <div class="details-episodes" id="details-episodes" role="group" aria-label="{{t:episodes}}" style="display:none"></div>
 
             <!-- Loading spinner -->
             <div class="details-loading" id="details-loading">
                 <div class="details-loading__spinner"></div>
-                <span>Loading details…</span>
+                <span>{{t:loadingDetails}}</span>
             </div>
         </div>
     </div>

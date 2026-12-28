@@ -25,3 +25,28 @@ test('a shared poster uses one blob URL without decoding an unused bitmap', asyn
     assert.equal(fetch.mock.callCount(), 1);
     assert.equal(globalThis.createImageBitmap.mock.callCount(), 0);
 });
+
+test('canceling the final subscriber aborts the fetch and blocks late image delivery', async t => {
+    const pending = [];
+    t.mock.method(globalThis, 'fetch', (url, options) => new Promise(resolve => pending.push({ options, resolve })));
+    t.after(() => ImageCache.clear());
+    const source = 'https://example.invalid/cover.jpg';
+    const poster = () => ({ isConnected: true, classList: { add() {} } });
+    const first = poster();
+    const second = poster();
+    ImageCache.load(source, first);
+    ImageCache.load(source, second);
+    ImageCache.cancel(first);
+    assert.equal(pending[0].options?.signal.aborted, false);
+    ImageCache.cancel(second);
+    assert.equal(pending[0].options?.signal.aborted, true);
+    ImageCache.load(source, second);
+    const response = { ok: true, blob: async () => new Blob(['synthetic']) };
+    pending[0].resolve(response);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(first.src, undefined);
+    assert.equal(second.src, undefined);
+    pending[1].resolve(response);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(second.src, /^blob:/);
+});

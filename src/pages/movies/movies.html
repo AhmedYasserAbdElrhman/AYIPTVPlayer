@@ -13,14 +13,14 @@
         <!-- Top Bar -->
         <div class="media-topbar">
             <div class="media-topbar__left">
-                <button class="livetv-back" id="btn-back">
+                <button class="livetv-back" id="btn-back" aria-label="{{t:back}}">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
                         stroke-linejoin="round">
                         <polyline points="15 18 9 12 15 6" />
                     </svg>
                 </button>
-                <h1 class="media-topbar__title" id="page-title">Movies</h1>
-                <span class="media-topbar__count" id="item-count">0 items</span>
+                <h1 class="media-topbar__title" id="page-title">{{t:movies}}</h1>
+                <span class="media-topbar__count" id="item-count">{{t:itemsZero}}</span>
             </div>
             <div class="media-topbar__selection" id="grid-selection" dir="auto"></div>
             <div class="media-topbar__right">
@@ -34,7 +34,7 @@
             <!-- Categories Sidebar -->
             <div class="livetv-sidebar" id="sidebar">
                 <div class="livetv-sidebar__header">
-                    <span class="livetv-sidebar__label">Categories</span>
+                    <span class="livetv-sidebar__label">{{t:categories}}</span>
                 </div>
                 <div class="livetv-sidebar__list" id="category-list"></div>
             </div>
@@ -48,7 +48,7 @@
                         <circle cx="11" cy="11" r="8" />
                         <line x1="21" y1="21" x2="16.65" y2="16.65" />
                     </svg>
-                    <input type="text" id="grid-search" placeholder="Search movies…" autocomplete="off" />
+                    <input type="text" id="grid-search" dir="auto" placeholder="{{t:searchMovies}}" aria-label="{{t:searchMovies}}" autocomplete="off" />
                 </div>
                 <div class="media-grid" id="content-grid"></div>
                 <div class="livetv-empty" id="grid-empty" style="display:none;">
@@ -59,11 +59,11 @@
                         <line x1="17" y1="2" x2="17" y2="22" />
                         <line x1="2" y1="12" x2="22" y2="12" />
                     </svg>
-                    <span>No items found</span>
+                    <span>{{t:noItems}}</span>
                 </div>
                 <div class="media-loading" id="grid-loading" style="display:none;">
                     <div class="media-loading__spinner"></div>
-                    <span>Loading…</span>
+                    <span>{{t:loading}}</span>
                 </div>
             </div>
 

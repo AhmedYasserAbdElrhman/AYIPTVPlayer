@@ -1,6 +1,8 @@
 import Settings from '../config/settings.js';
-import { Router } from './Router.js';
+import { Router } from './router.js';
+import { captureAccountGuard } from '../services/AccountScope.js';
 import readCatalogue from './readCatalogue.js';
+import { requestPolicy } from '../services/NetworkPreferences.js';
 
 const CATALOGUE_ACTIONS = new Set(['get_live_streams', 'get_vod_streams', 'get_series']);
 
@@ -18,10 +20,12 @@ class XtreamClient {
      * @param {Object} endpoint - Endpoint from Router.Endpoint
      * @param {Object} [options={}]
      * @param {string} [options.requestId] - Unique ID to allow aborting
+     * @param {AbortSignal} [options.signal] - View lifetime
+     * @param {boolean} [options.bypassHttpCache] - Require a fresh provider response
      * @returns {Promise<any>} Parsed JSON response
      */
     async execute(endpoint, options = {}) {
-        const urlRequest = Router.request(endpoint);
+        const urlRequest = Router.request(endpoint, options.connection);
         const catalogue = CATALOGUE_ACTIONS.has(endpoint.action) && !endpoint.params.category_id;
         return this._performRequest(urlRequest, options, catalogue);
     }
@@ -44,19 +48,37 @@ class XtreamClient {
      * @private
      */
     async _performRequest(urlRequest, options = {}, catalogue = false) {
-        const { timeout, retryAttempts, retryDelay } = Settings.api;
-        const { requestId } = options;
+        const { requestId = Symbol(), current = captureAccountGuard(), signal } = options;
+        if (signal?.aborted) throw new XtreamApiError('Request was aborted');
+        const policy = options.connection ? Settings.api : requestPolicy(Settings.api);
+        const invocation = {};
+        this.abort(requestId);
+        this._abortControllers.set(requestId, invocation);
+        const ownsRequest = () => this._abortControllers.get(requestId) === invocation;
+        const isCurrent = () => ownsRequest() && !signal?.aborted && current();
+        const onAbort = () => { if (ownsRequest()) this.abort(requestId); };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        try {
+            return await this._attemptRequest(urlRequest, {
+                catalogue, isCurrent, invocation, verifying: !!options.connection,
+                bypassHttpCache: options.bypassHttpCache, policy,
+            });
+        } finally {
+            signal?.removeEventListener('abort', onAbort);
+            if (ownsRequest()) this._abortControllers.delete(requestId);
+        }
+    }
+
+    async _attemptRequest(urlRequest, { catalogue, isCurrent, invocation, verifying, bypassHttpCache, policy }) {
+        const { timeout, retryAttempts, retryDelay } = policy;
 
         let lastError = null;
         let ispBypassed = false;
 
         for (let attempt = 0; attempt <= retryAttempts; attempt++) {
+            if (!isCurrent()) throw new XtreamApiError('Request was aborted');
             const controller = new AbortController();
-
-            if (requestId) {
-                this.abort(requestId);
-                this._abortControllers.set(requestId, controller);
-            }
+            invocation.controller = controller;
 
             const timeoutId = setTimeout(() => controller.abort(), timeout);
 
@@ -64,48 +86,50 @@ class XtreamClient {
                 const fetchOptions = {
                     ...urlRequest.toFetchOptions(),
                     signal: controller.signal,
+                    ...(bypassHttpCache && { cache: 'no-store' }),
                 };
 
                 const response = await fetch(urlRequest.url, fetchOptions);
 
                 clearTimeout(timeoutId);
-                this._abortControllers.delete(requestId);
+                if (!isCurrent() || controller.signal.aborted) throw new XtreamApiError('Request was aborted');
 
                 if (!response.ok) {
                     throw new XtreamApiError(
-                        `HTTP ${response.status}: ${response.statusText}`,
-                        response.status,
-                        urlRequest.url
+                        `HTTP ${response.status}`, response.status
                     );
                 }
 
                 const contentType = response.headers.get('content-type') || '';
                 if (contentType.includes('text/html')) {
                     const html = await response.text();
+                    if (!isCurrent()) throw new XtreamApiError('Request was aborted');
                     const bypassInfo = this._extractIspBypassInfo(html);
                     if (bypassInfo && !ispBypassed) {
                         ispBypassed = true;
-                        await this._showIspRedirectPage(html, response.url);
+                        await this._showIspRedirectPage(html, response.url, controller.signal, isCurrent);
                         attempt--;
                         continue;
                     }
-                    throw new XtreamApiError('Unexpected HTML response from server', 0, urlRequest.url);
+                    throw new XtreamApiError('Unexpected HTML response from server');
                 }
 
-                if (catalogue) return await readCatalogue(response);
-                return await response.json();
+                if (verifying && response.url && new URL(response.url).origin !== new URL(urlRequest.url).origin) {
+                    throw new XtreamApiError('Invalid server response: provider changed', 400);
+                }
+                const data = catalogue ? await readCatalogue(response) : await response.json();
+                if (!isCurrent()) throw new XtreamApiError('Request was aborted');
+                return data;
 
             } catch (error) {
                 clearTimeout(timeoutId);
-                this._abortControllers.delete(requestId);
-
-                if (error.name === 'AbortError') {
-                    throw new XtreamApiError('Request timed out or was aborted', 0, urlRequest.url);
+                if (!isCurrent() || controller.signal.aborted || error?.name === 'AbortError') {
+                    throw new XtreamApiError('Request timed out or was aborted');
                 }
 
                 lastError = error instanceof XtreamApiError
                     ? error
-                    : new XtreamApiError(error.message, 0, urlRequest.url);
+                    : new XtreamApiError('Network request failed');
 
                 // Don't retry on client errors (4xx)
                 if (lastError.statusCode >= 400 && lastError.statusCode < 500) {
@@ -142,11 +166,14 @@ class XtreamClient {
      * Resolves once the iframe's removeRedirection() posts to the bypass
      * endpoint and the iframe signals completion via postMessage.
      * @param {string} html - Raw HTML received from the ISP
+     * @param {string} baseUrl - Response URL for the original page resources
+     * @param {AbortSignal} signal
+     * @param {() => boolean} current
      * @returns {Promise<void>}
      * @private
      */
-    _showIspRedirectPage(html, baseUrl) {
-        return new Promise((resolve) => {
+    _showIspRedirectPage(html, baseUrl, signal, current) {
+        return new Promise((resolve, reject) => {
             // Inject <base> so all relative CSS/image/JS paths resolve correctly,
             // then patch removeRedirection() to signal us via postMessage.
             const base = baseUrl ? baseUrl.replace(/\/[^/]*$/, '/') : '';
@@ -177,17 +204,25 @@ class XtreamClient {
             iframe.srcdoc = patched;
 
             overlay.appendChild(iframe);
-            document.body.appendChild(overlay);
-
-            const onMessage = (e) => {
-                if (e.data === 'isp-bypass-done') {
-                    window.removeEventListener('message', onMessage);
-                    overlay.remove();
-                    resolve();
-                }
+            const cleanup = () => {
+                window.removeEventListener('message', onMessage);
+                signal.removeEventListener('abort', onAbort);
+                overlay.remove();
             };
+            const onAbort = () => {
+                cleanup();
+                reject(new XtreamApiError('Request was aborted'));
+            };
+            const onMessage = event => {
+                if (event.source !== iframe.contentWindow || event.data !== 'isp-bypass-done') return;
+                if (!current()) return onAbort();
+                cleanup();
+                resolve();
+            };
+            if (signal.aborted || !current()) return onAbort();
             window.addEventListener('message', onMessage);
-
+            signal.addEventListener('abort', onAbort, { once: true });
+            document.body.appendChild(overlay);
             console.warn('[XtreamClient] ISP quota redirect — showing TE page in iframe');
         });
     }
@@ -199,7 +234,7 @@ class XtreamClient {
     abort(requestId) {
         const controller = this._abortControllers.get(requestId);
         if (controller) {
-            controller.abort();
+            controller.controller?.abort();
             this._abortControllers.delete(requestId);
         }
     }
@@ -209,7 +244,7 @@ class XtreamClient {
      */
     abortAll() {
         for (const controller of this._abortControllers.values()) {
-            controller.abort();
+            controller.controller?.abort();
         }
         this._abortControllers.clear();
     }
@@ -231,13 +266,11 @@ class XtreamApiError extends Error {
     /**
      * @param {string} message
      * @param {number} statusCode
-     * @param {string} url
      */
-    constructor(message, statusCode = 0, url = '') {
+    constructor(message, statusCode = 0) {
         super(message);
         this.name = 'XtreamApiError';
         this.statusCode = statusCode;
-        this.url = url;
     }
 }
 
