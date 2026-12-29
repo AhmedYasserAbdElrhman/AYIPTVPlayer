@@ -759,14 +759,28 @@ for (const familyEnabled of [false, true]) {
         const { default: navigation } = await import('../src/utils/WebOSBackHandler.js');
         const { default: notifications } = await import('../src/services/EpisodeNotificationsService.js');
         const { fixture: domFixture } = await import('./helpers/SettingsDom.js');
+        const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
+        const { screenStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
+        const { SCREEN_STYLE_IDS } = await import('../src/settings/index.js');
         const { app, element, pop } = domFixture(t);
-        const { open } = await fixture();
+        const { open, storage } = await fixture();
+        const bridge = createSettingsBridge({
+            session: { ...owner, styleId: 'appearance', generation: 1 }, isCurrent: () => true,
+            storage, capabilities: screenStyleCapability,
+        });
+        await bridge.initialize();
+        const saveLayout = async (id, value) => assert.ok((await bridge.writer.commit({
+            scope: 'appearance', expectedRevision: bridge.reader.getSnapshot().revisions.appearance,
+            values: { [id]: value },
+        })).ok);
+        await saveLayout(SCREEN_STYLE_IDS.seriesDetails, 'quick-browse');
+        await saveLayout(SCREEN_STYLE_IDS.movieDetails, 'cinematic');
         const access = open();
         if (familyEnabled) {
             await access.activate(PIN);
             await access.setLock({ ...series, id: '7' }, true, PIN);
         }
-        configureAccountScope({ capture: () => owner, isCurrent: () => true, family: access, dispose() {} });
+        configureAccountScope({ capture: () => owner, isCurrent: () => true, family: access, bridge, dispose: bridge.dispose });
         t.after(() => configureAccountScope(null));
         const session = {};
         t.mock.method(auth, 'getSession', () => session);
@@ -786,7 +800,7 @@ for (const familyEnabled of [false, true]) {
                 default: assert.fail(endpoint.action);
             }
         });
-        t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
+        const detailsMount = t.mock.method(MediaDetailsPage.prototype, 'mount', async () => {});
         t.mock.method(PlayerPage.prototype, 'mount', async function (_container, info) {
             this._historyEntry = info;
             this._episodes = info.episodes;
@@ -807,8 +821,11 @@ for (const familyEnabled of [false, true]) {
         router._bindGlobalEvents();
         navigation.pushPageState('home');
         await home._renderNewEpisodes();
-        await router._showDetails({ notificationSeriesId: '1', type: 'series' });
+        await router._showDetails({ notificationSeriesId: '1', type: 'movie' });
         assert.ok(router._currentPage instanceof MediaDetailsPage);
+        assert.equal(detailsMount.mock.calls.at(-1).arguments[1].type, 'series');
+        assert.equal(router._currentPage._appStyle, 'quick-browse');
+        assert.ok(bridge.reader.getSnapshot().pending.includes(SCREEN_STYLE_IDS.movieDetails));
         await router._showPlayer({
             title: 'Synthetic', contentType: 'episode', contentId: '21', seriesId: '1', season: '1',
             episodes, episodeIdx: 0,
@@ -822,9 +839,13 @@ for (const familyEnabled of [false, true]) {
         assert.equal(player._historyEntry.contentId, '21');
 
         const restore = t.mock.method(router, '_showDetails');
+        await saveLayout(SCREEN_STYLE_IDS.seriesDetails, 'cinematic');
         pop();
         await restore.mock.calls[0].result;
         assert.ok(router._currentPage instanceof MediaDetailsPage);
+        assert.equal(router._currentPage._appStyle, 'cinematic');
+        assert.equal(detailsMount.mock.calls.at(-1).arguments[1].detailsFocus.episodeId, '21');
+        assert.ok(bridge.reader.getSnapshot().pending.includes(SCREEN_STYLE_IDS.movieDetails));
         assert.deepEqual(requests.mock.calls.map(call => call.arguments[0].action), [
             'get_series_categories', 'get_series', 'get_series_categories',
             'get_series_categories', 'get_series_info', 'get_series_categories', 'get_series_info',

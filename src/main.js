@@ -41,14 +41,14 @@ import { validGuideZone } from './models/EpgEntry.js';
 import { archiveRequest } from './services/GuidePolicy.js';
 import { capturePlaybackReference, isMediaId } from './services/PlaybackReference.js';
 import Settings from './config/settings.js';
-import { createCatalog } from './settings/index.js';
+import { createCatalog, SCREEN_STYLE_IDS } from './settings/index.js';
 import { liveCapabilitiesForDevice } from './services/LiveOutputPolicy.js';
 import { captionStyleIds } from './services/CaptionCues.js';
 import { playbackCapabilities } from './services/PlaybackPolicy.js';
 import { browseCapabilities, browseValues, createBrowseVisit } from './services/BrowsePolicy.js';
 import { createLocaleAdapter, localeCapabilities } from './i18n/LocaleAdapter.js';
 import { translate } from './i18n/translate.js';
-import { appearanceCapabilities, appStyleCapability, createAppearanceAdapter } from './integrations/settings/AppearanceAdapter.js';
+import { appearanceCapabilities, appStyleCapability, createAppearanceAdapter, screenStyleCapability } from './integrations/settings/AppearanceAdapter.js';
 import { createRetentionMaintenance, familyStorageKey } from './integrations/settings/DataActions.js';
 import { createDiagnosticsActions } from './services/DiagnosticsActions.js';
 import { networkCapabilities } from './services/NetworkPreferences.js';
@@ -101,16 +101,19 @@ function legacySettings(current) {
     };
 }
 
-// Activate only this appearance field. Media defaults keep their next-load timing.
-function appStyle(bridge) {
-    const id = 'appearance.appStyle';
-    const reader = bridge?.reader;
-    if (!bridge?.appStyleEnabled) return undefined;
-    const snapshot = reader.getSnapshot();
+// Activate only this screen's layout. Media defaults keep their next-load timing.
+function appStyle(bridge, screenId) {
+    const independent = screenId && bridge?.screenStyleEnabled?.(screenId);
+    if (!independent && !bridge?.appStyleEnabled) return undefined;
+    const id = independent ? screenId : 'appearance.appStyle';
+    const reader = bridge.reader;
+    let snapshot = reader.getSnapshot();
     if (!snapshot.ready || snapshot.errors?.appearance) return 'sidebar';
-    if (snapshot.pending?.includes(id)) bridge.activatePending(id);
-    const { effective, ready } = reader.getSnapshot();
-    return ready ? effective[id] : undefined;
+    if (snapshot.pending?.includes(id)) {
+        bridge.activatePending(id);
+        snapshot = reader.getSnapshot();
+    }
+    return snapshot.ready ? snapshot.effective[id] : undefined;
 }
 
 export class App {
@@ -460,9 +463,10 @@ export class App {
 
     async _showHome(session, skipPush, settingsReturn) {
         this._destroyCurrent(PAGES.HOME);
-        const reader = accountScope()?.bridge?.reader;
+        const bridge = accountScope()?.bridge;
+        const reader = bridge?.reader;
         const page = this._currentPage = new HomePage({
-            appStyle: appStyle(accountScope()?.bridge),
+            appStyle: appStyle(bridge, SCREEN_STYLE_IDS.home),
             family: this._family(),
             playlist: this._playlist(),
             playlistAccess: this._familyForPlaylist()?.access,
@@ -527,7 +531,7 @@ export class App {
             bridge && !playlist ? () => XtreamAuth.getSession() : undefined, bridge?.activatePending, saveDefaultFit(bridge),
             this._createTrackAdapter, playlist ? undefined : visit, playlist ? undefined : this._guideContext(),
             playlist ? this._familyForPlaylist(playlist) : this._family(), playlist,
-            this._scope?.playlists?.selected().live, appStyle(bridge));
+            this._scope?.playlists?.selected().live, appStyle(bridge, SCREEN_STYLE_IDS.live));
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.LIVETV);
         await this._mountCatalogue(page, callback => page.mount(this._container, playlist ? null : restoreState,
             playlist ? null : recoveryReference, sleepCheckpoint, callback, selectedChannel), unavailable);
@@ -557,7 +561,9 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'movies', current) : undefined;
-        const page = this._currentPage = new MoviesPage(this._posterGridMetrics(), visit, this._family(), appStyle(bridge));
+        const page = this._currentPage = new MoviesPage(
+            this._posterGridMetrics(), visit, this._family(), appStyle(bridge, SCREEN_STYLE_IDS.movies),
+        );
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.MOVIES);
     }
@@ -568,7 +574,9 @@ export class App {
         const current = XtreamAuth.captureSessionGuard();
         const bridge = accountScope()?.bridge;
         const visit = bridge ? createBrowseVisit(bridge, 'series', current) : undefined;
-        const page = this._currentPage = new SeriesPage(this._posterGridMetrics(), visit, this._family(), appStyle(bridge));
+        const page = this._currentPage = new SeriesPage(
+            this._posterGridMetrics(), visit, this._family(), appStyle(bridge, SCREEN_STYLE_IDS.series),
+        );
         await this._mountCatalogue(page, callback => page.mount(this._container, restoreState, callback), unavailable);
         if (!skipPush && page === this._currentPage && current()) WebOSBackHandler.pushPageState(PAGES.SERIES);
     }
@@ -757,8 +765,10 @@ export class App {
         }
         this._leaveForContent(PAGES.DETAILS, membership);
         const bridge = accountScope()?.bridge;
+        const screenId = details.type === 'series' ? SCREEN_STYLE_IDS.seriesDetails
+            : details.type === 'movie' ? SCREEN_STYLE_IDS.movieDetails : undefined;
         this._currentPage = new MediaDetailsPage(
-            browseValues(bridge?.reader)['browse.artwork'], familyDetails, appStyle(bridge), this._appearance?.metrics(),
+            browseValues(bridge?.reader)['browse.artwork'], familyDetails, appStyle(bridge, screenId), this._appearance?.metrics(),
         );
         if (!skipPush) WebOSBackHandler.pushPageState(PAGES.DETAILS, { itemInfo: navigationInfo });
         if (membership?.current()) this._viewingTitle = {
@@ -1228,7 +1238,8 @@ export function createApp(mediaTracks, { verifyCatchup } = {}) {
             changed: change => app._onPlaylistChanged(change),
         },
         settingsOptions: { capabilities: {
-            ...appearanceCapabilities, ...appStyleCapability, ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
+            ...appearanceCapabilities, ...appStyleCapability, ...screenStyleCapability,
+            ...playbackCapabilities, ...liveCapabilitiesForDevice(), ...localeCapabilities,
             ...mediaCapabilities, ...browseCapabilities(), ...networkCapabilities,
             'guide.mode': true, 'guide.zone': true, 'guide.offsetMinutes': true, 'guide.freshness': true,
             'guide.catchup': typeof verifyCatchup === 'function',
