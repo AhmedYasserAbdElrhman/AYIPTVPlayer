@@ -1854,3 +1854,156 @@ test('embedded Live applies injected track preferences and keeps a manual choice
     }
     assert.equal(notify, null);
 });
+
+test('fullscreen recovery presents a focused retry button and reuses the media element', async t => {
+    const { page, key, node, video, load } = await mount(t, {
+        stream: { ...movie, startPaused: true },
+    });
+    const retry = node('error-retry');
+    assert.equal(retry.hidden, true);
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(retry.hidden, false);
+    assert.equal(document.activeElement, retry);
+
+    for (const arrow of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) {
+        key(arrow);
+        assert.equal(document.activeElement, retry);
+    }
+    key('Enter');
+    assert.equal(retry.hidden, true);
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(page._player._els.video, video);
+    assert.equal(video.src, movie.url);
+    assert.equal(document.activeElement, node('play-btn'));
+
+    video.error = { code: 3 };
+    video.send('error');
+    assert.equal(retry.hidden, true);
+    retry.click();
+    assert.equal(load.mock.callCount(), 2);
+});
+
+for (const outcome of ['success', 'failure', 'Back', 'replacement']) {
+    test('fullscreen retry pending admission handles ' + outcome, async t => {
+        const { page, key, node, video, load, controls } = await mount(t, {
+            stream: { ...movie, startPaused: true },
+        });
+        const player = page._player;
+        const retry = node('error-retry');
+        const play = node('play-btn');
+        const verifying = () => controls.classList.contains('vplayer--verifying-source');
+        const assignedWhileMasked = [];
+        let source = video.src;
+        Object.defineProperty(video, 'src', {
+            configurable: true,
+            get: () => source,
+            set(value) {
+                assignedWhileMasked.push(verifying());
+                source = value;
+            },
+        });
+        const focus = play.focus.bind(play);
+        const focusWhileMasked = [];
+        t.mock.method(play, 'focus', () => {
+            focusWhileMasked.push(verifying());
+            focus();
+        });
+        let settle;
+        let admissionCurrent;
+        const authorizeReopen = t.mock.fn(current => new Promise(resolve => {
+            admissionCurrent = current;
+            settle = resolve;
+        }));
+        Object.assign(player._currentInfo, { maskReopen: true, authorizeReopen });
+
+        video.error = { code: 2 };
+        video.send('error');
+        retry.click();
+        assert.equal(verifying(), true);
+        assert.equal(retry.hidden, true);
+        assert.match(node('error-text').textContent, /checking playback access/i);
+        key('ArrowUp');
+        key('Enter');
+        retry.click();
+        assert.equal(authorizeReopen.mock.callCount(), 1);
+        assert.equal(load.mock.callCount(), 1);
+        assert.deepEqual(focusWhileMasked, []);
+
+        if (outcome === 'Back') {
+            const dispatch = t.mock.method(player, '_dispatchEvent');
+            key('Escape');
+            assert.equal(dispatch.mock.calls.filter(call => call.arguments[0] === 'player:back').length, 1);
+            assert.equal(admissionCurrent(), false);
+        } else if (outcome === 'replacement') {
+            player.load({ mode: 'fullscreen', url: 'https://example.invalid/replacement.mp4', startPaused: true });
+            assert.equal(admissionCurrent(), false);
+        }
+        settle(outcome === 'failure' ? { reason: 'catalogue-unavailable', retryable: true } : { allowed: true });
+        await Promise.resolve();
+
+        if (outcome === 'success') {
+            assert.equal(verifying(), false);
+            assert.equal(load.mock.callCount(), 2);
+            assert.equal(retry.hidden, true);
+            assert.equal(document.activeElement, play);
+            assert.deepEqual(assignedWhileMasked, [true]);
+            assert.deepEqual(focusWhileMasked, [false]);
+        } else if (outcome === 'failure') {
+            assert.equal(verifying(), true);
+            assert.equal(load.mock.callCount(), 1);
+            assert.equal(retry.hidden, false);
+            assert.equal(document.activeElement, retry);
+        } else if (outcome === 'Back') {
+            assert.equal(verifying(), true);
+            assert.equal(load.mock.callCount(), 1);
+            assert.deepEqual(focusWhileMasked, []);
+        } else {
+            assert.equal(verifying(), false);
+            assert.equal(load.mock.callCount(), 2);
+            assert.equal(video.src, 'https://example.invalid/replacement.mp4');
+        }
+    });
+}
+
+test('fullscreen Live recovery preserves explicit channel and Back actions', async t => {
+    const { page, key, node, video } = await mount(t, {
+        stream: { ...movie, contentType: 'live', startPaused: true },
+    });
+    const player = page._player;
+    const dispatch = t.mock.method(player, '_dispatchEvent', () => {});
+    const retry = node('error-retry');
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(document.activeElement, retry);
+    key('ArrowLeft');
+    assert.equal(document.activeElement, retry);
+    for (const action of ['ArrowUp', 'ArrowDown', 'ChannelUp', 'ChannelDown', 'Escape']) key(action);
+    assert.deepEqual(dispatch.mock.calls.map(call => call.arguments[0]), [
+        'player:channel-up', 'player:channel-down', 'player:channel-up', 'player:channel-down', 'player:back',
+    ]);
+});
+
+for (const [language, immediate, item] of [
+    ['en', /immediately/i, /current item/i],
+    ['ar', /فورًا/, /العنصر الحالي/],
+]) {
+    test('default Video Fit help matches active item precedence in ' + language, async t => {
+        const { page, update, video, load } = await mount(t, {
+            values: {}, language, saveFit: async () => ({ ok: true }),
+        });
+        const rows = page._player._quickRows(language, () => true);
+        const defaultFit = rows.find(row => row.id === 'default');
+        const itemFit = rows.find(row => row.id === 'fit');
+
+        update({ 'player.fit': 'fill' });
+        assert.equal(video.style.objectFit, 'fill');
+        assert.equal(itemFit.confirm('cover').ok, true);
+        update({ 'player.fit': 'contain' });
+        assert.equal(video.style.objectFit, 'cover');
+        assert.equal(load.mock.callCount(), 1);
+
+        assert.match(defaultFit.detail, immediate);
+        assert.match(defaultFit.detail, item);
+    });
+}

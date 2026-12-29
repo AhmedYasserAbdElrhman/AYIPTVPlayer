@@ -629,14 +629,20 @@ class PlayerPage {
         back.type = 'button';
         back.textContent = arabic ? 'رجوع' : 'Back';
         back.addEventListener('click', () => this._goBack());
-        panel.append(message, back);
+        const card = document.createElement('div');
+        card.className = 'player-page__status-card';
+        const actions = document.createElement('div');
+        actions.className = 'player-page__status-actions';
+        actions.append(back);
+        card.append(message, actions);
+        panel.append(card);
         let auto;
         if (output.autoAvailable || output.resume) {
             auto = document.createElement('button');
             auto.type = 'button';
             auto.textContent = output.resume ? t('liveReconnect') : arabic ? 'استخدم تلقائي لهذه المرة' : 'Use Auto once';
             auto.addEventListener('click', useAuto);
-            panel.append(auto);
+            actions.append(auto);
         }
         this._rootEl.append(panel);
         (output.resume ? auto : back).focus();

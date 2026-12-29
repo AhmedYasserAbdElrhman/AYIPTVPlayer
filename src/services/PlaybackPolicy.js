@@ -16,8 +16,8 @@ const fitLabels = {
 export const videoFitText = {
     name: ['Video fit', 'ملاءمة الفيديو'],
     help: [
-        'Contain preserves the whole image. Crop to fill cuts off the edges. Stretch can distort the image.',
-        'الاحتواء يحافظ على الصورة كاملة. الملء يقتطع الحواف. التمديد قد يشوّه الصورة.',
+        'Contain preserves the whole image. Crop to fill cuts off the edges. Stretch can distort it. Fits can look alike when the video and screen have similar proportions.',
+        'الاحتواء يحافظ على الصورة كاملة. الملء يقتطع الحواف. التمديد قد يشوّه الصورة. قد تتشابه الخيارات عندما تتقارب أبعاد الفيديو والشاشة.',
     ],
     ...fitLabels,
 };

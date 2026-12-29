@@ -41,12 +41,15 @@ const STARTUP_STALL_TIMEOUT = 12000;
 
 const QUICK_TEXT = {
     title: ['Quick settings', 'إعدادات سريعة'],
-    fit: ['Fit for this item', 'الملاءمة لهذا العنصر'],
+    fit: ['Video fit for this item', 'ملاءمة الفيديو لهذا العنصر'],
     defaultFit: ['Default video fit', 'ملاءمة الفيديو الافتراضية'],
-    defaultHelp: ['Use this fit on this account unless you choose a different fit for an item.', 'استخدم هذه الملاءمة في هذا الحساب ما لم تختر ملاءمة أخرى لعنصر معيّن.'],
+    defaultHelp: [
+        'The saved default applies immediately unless you have chosen a fit for the current item.',
+        'تسري الملاءمة الافتراضية المحفوظة فورًا ما لم تختر ملاءمة خاصة بالعنصر الحالي.',
+    ],
     saveDefault: ['Save as default', 'حفظ كافتراضي'],
     information: ['Stream information', 'معلومات البث'],
-    close: ['Close', 'إغلاق'],
+    close: ['Back to playback', 'رجوع إلى التشغيل'],
     audio: ['Audio track', 'مسار الصوت'],
     captions: ['Caption track', 'مسار الترجمة'],
     trackHelp: ['This choice applies to the current item. Numbered tracks may have missing language or type information.', 'ينطبق هذا الاختيار على العنصر الحالي. قد تفتقر المسارات المرقّمة إلى معلومات اللغة أو النوع.'],
@@ -306,8 +309,11 @@ class VideoPlayer {
         this._cancelRetry();
 
         // Reset previous state
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        this._setPlaybackError();
         this._isLive = !!info.live;
+        if (this._els.errorRetry) {
+            this._els.errorRetry.textContent = this._isLive ? t('liveReconnect') : this._quickText('retry');
+        }
 
         // Apply live mode immediately if caller says it's live
         if (this._isLive) {
@@ -408,9 +414,8 @@ class VideoPlayer {
         this._liveWaiting = true;
         this._liveReconnectAction = reconnect;
         this.releaseLiveSource();
-        this._els.errorText.textContent = liveOutputLabel({ reason: 'wait-for-ok' },
-            globalThis.document?.documentElement?.lang?.startsWith('ar'));
-        this._els.errorWrap.classList.add('vplayer__error--active');
+        this._setPlaybackError(liveOutputLabel({ reason: 'wait-for-ok' },
+            globalThis.document?.documentElement?.lang?.startsWith('ar')));
         if (this._isFullscreen) {
             this.showControls();
             if (this._els.liveReconnect) {
@@ -581,7 +586,7 @@ class VideoPlayer {
         this._focusRow = 1;
         this._focusCol = this._hasNavButtons() ? 1 : 0;
         this._showOverlay();
-        this._updateFocus();
+        if (!this._focusRetry()) this._updateFocus();
     }
 
     _cacheDom() {
@@ -603,6 +608,7 @@ class VideoPlayer {
             loading: root.querySelector('.vplayer__loading'),
             errorWrap: root.querySelector('.vplayer__error'),
             errorText: root.querySelector('.vplayer__error-text'),
+            errorRetry: root.querySelector('.vplayer__error-retry'),
             liveReconnect: root.querySelector('.vplayer__live-reconnect'),
             infoButton: root.querySelector('.vplayer__info-btn'),
             quickButton: root.querySelector('.vplayer__quick-btn'),
@@ -648,7 +654,6 @@ class VideoPlayer {
         const { root, playBtn, prevBtn, nextBtn, progressTrack, infoButton, infoClose, quickButton } = this._els;
         if (infoButton && this._reader) {
             infoButton.hidden = false;
-            infoButton.textContent = this._infoText('Info', 'المعلومات');
             infoButton.setAttribute('aria-label', this._infoText('Stream information', 'معلومات البث'));
             infoButton.addEventListener('click', () => this.openStreamInformation());
             infoClose.addEventListener('click', () => this.closeStreamInformation(undefined, true));
@@ -660,6 +665,14 @@ class VideoPlayer {
         }
         this._els.nextPlay?.addEventListener('click', () => this._closeNextEpisode(true));
         this._els.nextCancel?.addEventListener('click', () => this._closeNextEpisode());
+        const { errorRetry } = this._els;
+        if (errorRetry) {
+            errorRetry.hidden = true;
+            errorRetry.addEventListener('click', () => {
+                if (!errorRetry.hidden && this._isFullscreen && !this._selectionActive && !this._information &&
+                    !this._quick?.active && !this._nextPrompt && !this._navigation?.backRepairDelay?.()) this.retryIfFailed();
+            });
+        }
         this._els.liveReconnect?.addEventListener('click', () => this._confirmLiveReturn());
         this._els.sleepBack?.addEventListener('click', () => this._dispatchEvent('player:back'));
         root.addEventListener('mousemove', () => {
@@ -740,8 +753,7 @@ class VideoPlayer {
             this._showLoading(false);
             this._retryOnOK = true;
             this._clearCaptions();
-            this._els.errorText.textContent = t('failedRetry');
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(t('failedRetry'), true);
             if (this._reader) this._afterInformationCloses(() => this._dispatchEvent('player:error', { retryable: true }));
         });
     }
@@ -826,6 +838,14 @@ class VideoPlayer {
         }
 
         if (action === RemoteActions.OK && (this._retryTimer !== null || this._reopenAttempt || this.retryIfFailed())) return;
+
+        if (this._reopenAttempt || this._els.errorRetry?.hidden === false) {
+            if (this._isLive && this._hasNavButtons()) {
+                if (action === RemoteActions.UP || action === RemoteActions.CHANNEL_UP) this._dispatchEvent('player:channel-up');
+                if (action === RemoteActions.DOWN || action === RemoteActions.CHANNEL_DOWN) this._dispatchEvent('player:channel-down');
+            }
+            return;
+        }
 
         // Show overlay on any key if hidden
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
@@ -1063,7 +1083,7 @@ class VideoPlayer {
             // Progress rAF loop only runs when overlay is visible
             const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
             if (overlayVisible) this._showOverlay();
-            this._els.errorWrap.classList.remove('vplayer__error--active');
+            this._setPlaybackError();
         } else {
             clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
@@ -1259,7 +1279,7 @@ class VideoPlayer {
         if (this._retryTimer === null && this._reopenAttempt === null) return;
         this._cancelRetry();
         this._retryOnOK = true;
-        this._els.errorText.textContent = t('pausedRetry');
+        this._setPlaybackError(t('pausedRetry'), true);
     }
 
     _cancelRetry() {
@@ -1291,7 +1311,14 @@ class VideoPlayer {
             this._maskReopen(true);
             info.onVerifySource?.(true);
         }
-        const request = this._reopenAttempt = {};
+        const request = this._reopenAttempt = { restoreFocus: this._els.errorRetry?.hidden === false };
+        if (this._els.errorText) {
+            this._setPlaybackError(this._infoText('Checking playback access…', 'جارٍ التحقق من إمكانية التشغيل…'));
+        }
+        const reloadAdmittedSource = url => {
+            if (info.maskReopen || info.onVerifySource || request.restoreFocus) this._reloadCurrentSource(count, url, request);
+            else this._reloadCurrentSource(count, url);
+        };
         const current = () => this._reopenAttempt === request && canReopen();
         const settle = decision => {
             if (!this.checkSleep() || !current()) return;
@@ -1305,15 +1332,11 @@ class VideoPlayer {
                 info.onAlternate?.(this._activeLiveOutput);
                 if (!canReopen()) return;
                 this._bindTracks(info);
-                this._reloadCurrentSource(count);
-                this._maskReopen(false);
-                info.onVerifySource?.(false);
+                reloadAdmittedSource();
                 return;
             }
             if (!useAlternate && (this._isLive ? decision.format : decision.allowed === true)) {
-                this._reloadCurrentSource(count, decision.url);
-                this._maskReopen(false);
-                info.onVerifySource?.(false);
+                reloadAdmittedSource(decision.url);
                 return;
             }
             if (['family-protected', 'channel-unavailable'].includes(decision.reason) && !decision.retryable && info.onAccessDenied) {
@@ -1328,8 +1351,7 @@ class VideoPlayer {
             const reason = useAlternate && !decision.reason ? t('playbackError') :
                 liveOutputLabel({ reason: failure }, globalThis.document?.documentElement?.lang?.startsWith('ar'));
             const prompt = retryable ? this._infoText(' Press OK to retry.', ' اضغط OK لإعادة المحاولة.') : '';
-            this._els.errorText.textContent = reason + prompt;
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(reason + prompt, retryable);
             this._afterInformationCloses(() => this._dispatchEvent('player:error', {
                 retryable, outputFailure: decision.reason,
             }));
@@ -1339,12 +1361,18 @@ class VideoPlayer {
         admission.then(settle, () => settle({ reason: 'catalogue-unavailable', retryable: true }));
     }
 
-    _reloadCurrentSource(count, admittedUrl) {
+    _reloadCurrentSource(count, admittedUrl, admission) {
         if (count) this._infoRetries++;
         const info = this._currentInfo;
-        const restoreFocus = this._liveReleased && this._isFullscreen;
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        const restoreFocus = this._isFullscreen &&
+            (this._liveReleased || admission?.restoreFocus || this._els.errorRetry?.hidden === false);
+        this._setPlaybackError();
         this._loadSource(admittedUrl ?? this._activeLiveUrl ?? info.url);
+        if (this._currentInfo !== info) return;
+        if (admission) {
+            this._maskReopen(false);
+            info.onVerifySource?.(false);
+        }
         if (restoreFocus && this._currentInfo === info) this.showControls();
     }
 
@@ -1379,8 +1407,7 @@ class VideoPlayer {
         }
         if (this._paused) {
             this._retryOnOK = !!eligible;
-            this._els.errorText.textContent = eligible ? t('pausedRetry') : msg;
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(eligible ? t('pausedRetry') : msg, !!eligible);
             if (!eligible) this.closeQuickSettings();
             if (this._reader) this._dispatchEvent('player:interrupted');
             return;
@@ -1389,10 +1416,9 @@ class VideoPlayer {
             this._retryCount++;
             console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit}`);
 
-            this._els.errorText.textContent = t('retrying', {
+            this._setPlaybackError(t('retrying', {
                 reason: msg, attempt: formatters().number(this._retryCount), limit: formatters().number(retryLimit),
-            });
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            }));
 
             const timer = setTimeout(() => {
                 if (this._retryTimer === timer) this._retrySource();
@@ -1407,9 +1433,8 @@ class VideoPlayer {
         if (eligible && alternateEligible && status !== 401 && status !== 403 && policy !== 'manual' &&
             !this._alternateUsed && this._currentInfo.resolveAlternate && !this._information?.closing) {
             this._alternateUsed = true;
-            this._els.errorText.textContent = liveOutputLabel({ reason: 'alternate-output' },
-                globalThis.document?.documentElement?.lang?.startsWith('ar'));
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(liveOutputLabel({ reason: 'alternate-output' },
+                globalThis.document?.documentElement?.lang?.startsWith('ar')));
             const timer = setTimeout(() => {
                 if (this._retryTimer === timer) this._retrySource(true, true);
             }, RETRY_DELAY);
@@ -1421,8 +1446,7 @@ class VideoPlayer {
         this._retryOnOK = eligible > 0;
         console.warn(`[VideoPlayer] Playback failed (code ${code})`);
         if (eligible) msg += '. ' + t('retryPrompt');
-        this._els.errorText.textContent = msg;
-        this._els.errorWrap.classList.add('vplayer__error--active');
+        this._setPlaybackError(msg, this._retryOnOK);
         this._afterInformationCloses(() =>
             this._dispatchEvent('player:error', { code, message: msg, retryable: this._retryOnOK }));
     }
@@ -1487,7 +1511,7 @@ class VideoPlayer {
         if (!this.isActive() || this._retryOnOK || this._els.video.error) return;
         this._cancelRetry();
         this._tracks?.refresh();
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        this._setPlaybackError();
         // A paused metadata-only load may not emit canplay until the first OK.
         if (this._paused) this._showLoading(false);
         if (this._reader) {
@@ -1884,7 +1908,10 @@ class VideoPlayer {
             this._informationSettlement = null;
             if (!this.isActive() || this._currentInfo !== info || this._accountCurrent?.() === false) return;
             settlement.afterClose?.();
-            if (this._currentInfo === info) this._seekReadyCheck?.();
+            if (this._currentInfo === info) {
+                this._focusRetry();
+                this._seekReadyCheck?.();
+            }
         };
         // Finish outside the popstate dispatch and leave time for a paired late native Back.
         if (delay > 0) settlement.timer = setTimeout(finish, delay);
@@ -1913,7 +1940,7 @@ class VideoPlayer {
     }
 
     _infoText(english, arabic) {
-        return document.documentElement?.lang?.startsWith('ar') ? arabic : english;
+        return globalThis.document?.documentElement?.lang?.startsWith('ar') ? arabic : english;
     }
 
     getStreamInformation() {
@@ -1943,6 +1970,23 @@ class VideoPlayer {
             formatters().decimal(sample.buffer) + this._infoText(' s', ' ث'));
         rows.push(this._infoText('Retries', 'إعادات المحاولة') + ' · ' + formatters().number(sample.retries));
         return rows.join('\n');
+    }
+
+    _setPlaybackError(message = '', offerRetry = false) {
+        const { errorWrap, errorText, errorRetry } = this._els;
+        if (message) errorText.textContent = message;
+        errorWrap.classList.toggle('vplayer__error--active', !!message);
+        if (errorRetry) errorRetry.hidden = !offerRetry;
+        if (offerRetry) this._focusRetry();
+    }
+
+    _focusRetry() {
+        const { errorRetry } = this._els;
+        if (!errorRetry || errorRetry.hidden || !this.isActive() || !this._isFullscreen || this._accessPending || this._selectionActive ||
+            this._nextPrompt || this._information || this._informationSettlement || this._quick?.active ||
+            globalThis.document?.hidden || this._accountCurrent?.() === false) return false;
+        errorRetry.focus();
+        return true;
     }
 
     // ─── Loading ─────────────────────────────────────────────

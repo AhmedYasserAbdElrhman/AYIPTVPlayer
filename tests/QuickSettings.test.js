@@ -61,3 +61,11 @@ test('the modal covers retry feedback and fit preview uses a single transparent 
     assert.match(css, /\.quick-settings--preview\s*\{[^}]*background:\s*transparent/);
     assert.match(css, /\.vplayer > \.setting-picker\s*\{[^}]*background:\s*#0004/);
 });
+
+test('Quick Settings gives values independent space while allowing long choices to wrap', () => {
+    const css = readFileSync(new URL('../src/components/QuickSettings/QuickSettings.css', import.meta.url), 'utf8');
+    const value = /\.quick-settings__row-value\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    assert.match(value, /flex-shrink:\s*0\s*;/);
+    assert.match(value, /max-width:\s*50%\s*;/);
+    assert.match(value, /overflow-wrap:\s*break-word\s*;/);
+});
