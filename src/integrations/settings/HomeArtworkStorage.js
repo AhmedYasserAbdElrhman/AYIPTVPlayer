@@ -1,3 +1,5 @@
+import ImageCache from '../../utils/ImageCache.js';
+
 // A small, disposable cache of decoded previews. Provider URLs never enter storage.
 export const homeArtworkKey = ownerId => 'iptv_home_artwork.' + ownerId;
 const MAX_AGE = 24 * 60 * 60 * 1000;
@@ -151,7 +153,8 @@ export function createHomeArtworkWarmup({
             const [id, task] = pending.entries().next().value;
             try {
                 if (task.needed()) {
-                    const preview = task.image ? await encode(task.image) : await load(task.url, controller.signal);
+                    const source = ImageCache.nativeSource(task.url);
+                    const preview = task.image ? await encode(task.image) : source && await load(source, controller.signal);
                     if (preview && !controller.signal.aborted && task.needed()) task.save(preview);
                 }
             } catch { /* Native artwork remains available on cache failures. */ }

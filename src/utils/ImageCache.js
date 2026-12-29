@@ -1,14 +1,27 @@
+import { wikimediaThumbnail } from './ArtworkRequest.js';
+
 const MAX_CACHE_SIZE = 400;
 const MAX_CONCURRENT = 4;
-// Separate navigation budget. Only usable artwork survives leaving the page.
+const MISS_LIMIT = 32;
+const MISS_AGE_MS = 60000;
+// Separate navigation budget for decoded artwork.
 const WARM_LIMIT = 24;
 const WARM_BYTES = 4 * 1024 * 1024;
 const WARM_AGE_MS = 120000;
+
+// Misses need only an in-memory lookup hint. Never retain provider paths or signed URLs.
+function missKey(url) {
+    if (typeof url !== 'string' || url.length > 4096 || !/^https?:\/\/[^\s@?#\\]+$/i.test(url)) return;
+    let hash = 2166136261;
+    for (let i = 0; i < url.length; i++) hash = Math.imul(hash ^ url.charCodeAt(i), 16777619);
+    return url.length + '-' + hash;
+}
 
 /** Reuse blob URLs and bound fetch concurrency. Each rendered img owns one subscription. */
 class ImageCache {
     constructor() {
         this._cache = new Map();
+        this._misses = new Map();
         this._inflight = new Map();
         this._queue = [];
         this._requests = new WeakMap();
@@ -16,8 +29,39 @@ class ImageCache {
         this._activeCount = 0;
     }
 
-    load(url, img, current) {
-        if (!url || !img) return;
+    /** A generic provider may serve native images even when anonymous fetch fails. */
+    nativeSource(source) {
+        const thumbnail = wikimediaThumbnail(source);
+        if (thumbnail && this._recentMiss(thumbnail)) return;
+        return thumbnail ?? source;
+    }
+
+    _recentMiss(url) {
+        if (!this._misses.size) return false;
+        const key = missKey(url);
+        const timestamp = this._misses.get(key);
+        if (timestamp === undefined) return false;
+        const age = Date.now() - timestamp;
+        if (age >= 0 && age < MISS_AGE_MS) {
+            try { return !!this._ownerCurrent?.(); }
+            catch { return false; }
+        }
+        this._misses.delete(key);
+        return false;
+    }
+
+    _rememberMiss(url, response, transfer) {
+        const { status, redirected } = response;
+        if (redirected || (status !== 404 && status !== 410 && !(status === 400 && wikimediaThumbnail(url)))) return;
+        const key = missKey(url);
+        if (!key || !this._ownerCurrent?.() || ![...transfer.requests].some(item => this._current(item))) return;
+        if (this._misses.size >= MISS_LIMIT) this._misses.delete(this._misses.keys().next().value);
+        this._misses.set(key, Date.now());
+    }
+
+    load(source, img, current) {
+        if (!source || !img) return;
+        const url = wikimediaThumbnail(source) ?? source;
         this.cancel(img);
         const request = { url, img, current };
         this._requests.set(img, request);
@@ -66,6 +110,8 @@ class ImageCache {
                 this._apply(request, cached);
             } else if (shared) {
                 this._join(shared, request);
+            } else if (this._recentMiss(url)) {
+                this._apply(request);
             } else if (this._activeCount < MAX_CONCURRENT) {
                 this._queue.pop();
                 this._start(url, request);
@@ -129,7 +175,11 @@ class ImageCache {
         let entry;
         try {
             const response = await fetch(url, { signal: transfer.controller.signal });
-            if (!response.ok || transfer.controller.signal.aborted) return;
+            if (transfer.controller.signal.aborted || this._inflight.get(url) !== transfer) return;
+            if (!response.ok) {
+                this._rememberMiss(url, response, transfer);
+                return;
+            }
             const blob = await response.blob();
             if (transfer.controller.signal.aborted || this._inflight.get(url) !== transfer) return;
             const type = blob.type.split(';', 1)[0].trim();
@@ -156,6 +206,7 @@ class ImageCache {
         let reuse = false;
         try { reuse = !!(current && this._ownerCurrent?.() && current()); }
         catch { /* An unverifiable owner cannot inherit artwork. */ }
+        if (!reuse) this._misses.clear();
         this._ownerCurrent = current;
         this._queue.length = 0;
         this._requests = new WeakMap();

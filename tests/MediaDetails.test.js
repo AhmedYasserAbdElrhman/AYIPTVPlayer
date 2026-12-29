@@ -289,3 +289,12 @@ test('Continue and the episode row display provider sort when episode_num is abs
     press('Enter');
     assert.deepEqual(requests.map(({ contentId, episodeIdx }) => [contentId, episodeIdx]), [['88', 0]]);
 });
+
+test('legacy Details loads a supported Wikimedia poster size and keeps the original item', t => {
+    const { page, el } = setup(t);
+    const cover = 'https://upload.wikimedia.org/wikipedia/commons/thumb/b/bc/Test.png/300px-Test.png';
+    page._item.cover = cover;
+    page._populateInitial();
+    assert.equal(el.poster.children[0].src, cover.replace('300px-', '330px-'));
+    assert.equal(page._item.cover, cover);
+});

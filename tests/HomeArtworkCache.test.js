@@ -172,3 +172,21 @@ test('background artwork warms one missing preview at a time and cancels on depa
     await ready();
     assert.deepEqual(started, ['first', 'second']);
 });
+
+test('warm-up requests the supported thumbnail size and still matches native supplies by the original URL', async () => {
+    const url = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Synthetic.png/1200px-Synthetic.png';
+    const requests = [];
+    const saved = [];
+    let drain;
+    const warmup = createHomeArtworkWarmup({
+        schedule: callback => { drain = callback; },
+        load: async source => { requests.push(source); return preview; },
+        encode: async image => image.preview,
+    });
+    warmup.add('movie:1', url, () => true, value => saved.push(value));
+    warmup.add('movie:2', url, () => true, value => saved.push(value));
+    warmup.supply('movie:2', url, { preview: 'supplied' });
+    await drain();
+    assert.deepEqual(requests, [url.replace('1200px-', '1280px-')]);
+    assert.deepEqual(saved, [preview, 'supplied']);
+});

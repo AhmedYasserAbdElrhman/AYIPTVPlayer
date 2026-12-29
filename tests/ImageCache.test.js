@@ -259,3 +259,102 @@ test('a reused image element releases its previous cache listeners when canceled
     ImageCache.cancel(img);
     assert.deepEqual(remove.mock.calls.map(call => call.arguments[0]).sort(), ['error', 'load']);
 });
+
+test('one Wikimedia fetch serves the requested and supported thumbnail widths', async t => {
+    const requested = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Synthetic.svg/1200px-Synthetic.svg.png';
+    const supported = requested.replace('1200px-', '1280px-');
+    const fetch = mockFetch(t, async () => new Response(validGenericPoster));
+    t.after(() => ImageCache.clear());
+    const first = new DisplayPoster();
+    const other = new DisplayPoster();
+    ImageCache.load(requested, first);
+    ImageCache.load(supported, other);
+    await drain();
+    assert.deepEqual(fetch.mock.calls.map(call => call.arguments[0]), [supported]);
+    assert.match(first.src, /^blob:/);
+    assert.equal(other.src, first.src);
+});
+
+function mockFetch(t, implementation) {
+    const original = globalThis.fetch;
+    t.after(() => { globalThis.fetch = original; });
+    globalThis.fetch = t.mock.fn(implementation);
+    return globalThis.fetch;
+}
+
+const missing = 'https://example.invalid/missing.png';
+
+async function requestPoster(url = missing, current) {
+    const img = new DisplayPoster();
+    ImageCache.load(url, img, current);
+    await drain();
+    return img;
+}
+
+test('a confirmed 404 keeps the placeholder during a bounded same-owner cooldown', async t => {
+    let now = 0;
+    t.mock.method(Date, 'now', () => now);
+    const fetch = mockFetch(t, async () => ({ ok: false, status: 404 }));
+    t.after(() => ImageCache.clear());
+    ImageCache.beginPage(currentOwner);
+    await requestPoster();
+    ImageCache.beginPage(currentOwner);
+    assert.equal((await requestPoster()).style.display, 'none');
+    assert.equal(fetch.mock.callCount(), 1);
+    now += 60000;
+    await requestPoster();
+    assert.equal(fetch.mock.callCount(), 2);
+    now--;
+    await requestPoster();
+    assert.equal(fetch.mock.callCount(), 3);
+    for (let i = 0; i < 32; i++) await requestPoster(missing + i);
+    await requestPoster();
+    assert.equal(fetch.mock.callCount(), 36);
+});
+
+test('known misses cannot outlive a clear or owner change, or start without a verified owner', async t => {
+    const fetch = mockFetch(t, async () => ({ ok: false, status: 404 }));
+    t.after(() => ImageCache.clear());
+    ImageCache.clear();
+    await requestPoster();
+    await requestPoster();
+    let active = true;
+    ImageCache.beginPage(() => active);
+    await requestPoster();
+    await requestPoster();
+    assert.equal(fetch.mock.callCount(), 3);
+    active = false;
+    ImageCache.beginPage(currentOwner);
+    await requestPoster();
+    ImageCache.clear();
+    ImageCache.beginPage(currentOwner);
+    await requestPoster();
+    assert.equal(fetch.mock.callCount(), 5);
+});
+
+test('transient, redirected, private and aborted requests stay retryable', async t => {
+    let response;
+    const fetch = mockFetch(t, async () => response);
+    t.after(() => ImageCache.clear());
+    ImageCache.beginPage(currentOwner);
+    for (response of [Promise.reject(new TypeError('offline')), { ok: false, status: 429 },
+        { ok: false, status: 500 }, { ok: false, status: 404, redirected: true }]) {
+        await requestPoster();
+    }
+    response = { ok: false, status: 404 };
+    for (const url of [missing + '?v=1', missing.replace('https://', 'https://test@')]) {
+        await requestPoster(url);
+        await requestPoster(url);
+    }
+    const canceled = new DisplayPoster();
+    ImageCache.load(missing, canceled);
+    ImageCache.cancel(canceled);
+    await drain();
+    let active = true;
+    const stale = requestPoster(missing, () => active);
+    active = false;
+    await stale;
+    response = new Response(validGenericPoster);
+    assert.match((await requestPoster()).src, /^blob:/);
+    assert.equal(fetch.mock.callCount(), 11);
+});

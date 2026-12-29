@@ -1,3 +1,4 @@
+import { wikimediaThumbnail } from '../../utils/ArtworkRequest.js';
 import { createDetailsArtwork } from './DetailsArtwork.js';
 import { createEpisodeWindow } from './EpisodeWindow.js';
 import { moveInSeries, moviePercent } from './DetailsLayout.js';
@@ -299,7 +300,7 @@ class MediaDetailsPage {
                 if (!this._isDestroyed && this._accountCurrent() && this._familyAllowed()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
             };
             img.onerror = () => { if (!this._isDestroyed && this._accountCurrent()) showPlaceholder(); };
-            img.src = cover;
+            img.src = wikimediaThumbnail(cover) ?? cover;
             img.alt = '';
             this._el.poster.appendChild(img);
         } else {
