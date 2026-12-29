@@ -358,3 +358,15 @@ test('transient, redirected, private and aborted requests stay retryable', async
     assert.match((await requestPoster()).src, /^blob:/);
     assert.equal(fetch.mock.callCount(), 11);
 });
+
+test('a missing poster cannot suppress a valid poster with the same short fingerprint', async t => {
+    const absent = 'https://example.invalid/art/078a6aaee.png';
+    const valid = 'https://example.invalid/art/0572a8667.png';
+    const fetch = mockFetch(t, async url => url === absent
+        ? { ok: false, status: 404 } : new Response(validGenericPoster));
+    t.after(() => ImageCache.clear());
+    ImageCache.beginPage(currentOwner);
+    await requestPoster(absent);
+    assert.match((await requestPoster(valid)).src, /^blob:/);
+    assert.equal(fetch.mock.callCount(), 2);
+});

@@ -660,16 +660,17 @@ class LiveTVPage {
     /* ═══════════════ LAZY IMAGE OBSERVER ═══════════════ */
 
     _setupImgObserver() {
-        // Only load images when they scroll into view
-        this._imgObs = new IntersectionObserver((entries) => {
-            if (!this._imgObs || !this._accountCurrent()) return;
+        const pageScope = Symbol();
+        const current = () => this._imgObs === observer && this.isAccountCurrent();
+        const observer = new IntersectionObserver((entries) => {
+            if (!current()) return;
             for (let i = 0, n = entries.length; i < n; i++) {
                 const e = entries[i];
                 if (e.isIntersecting) {
                     const img = e.target;
                     const src = img.dataset.src;
                     if (src) {
-                        ImageCache.load(src, img);
+                        ImageCache.load(src, img, current, pageScope);
                         img.removeAttribute('data-src');
                     }
                     this._imgObs.unobserve(img);
@@ -679,6 +680,7 @@ class LiveTVPage {
             root: this._el.chList,
             rootMargin: '200px 0px',  // start loading 200px before visible
         });
+        this._imgObs = observer;
     }
 
     /* ═══════════════ EVENTS ═══════════════ */

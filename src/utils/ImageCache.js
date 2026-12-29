@@ -12,9 +12,14 @@ const WARM_AGE_MS = 120000;
 // Misses need only an in-memory lookup hint. Never retain provider paths or signed URLs.
 function missKey(url) {
     if (typeof url !== 'string' || url.length > 4096 || !/^https?:\/\/[^\s@?#\\]+$/i.test(url)) return;
+    // Pair two independent 32-bit fingerprints to avoid hiding unrelated posters on a short-key collision.
     let hash = 2166136261;
-    for (let i = 0; i < url.length; i++) hash = Math.imul(hash ^ url.charCodeAt(i), 16777619);
-    return url.length + '-' + hash;
+    let reverse = 5381;
+    for (let i = 0; i < url.length; i++) {
+        hash = Math.imul(hash ^ url.charCodeAt(i), 16777619);
+        reverse = Math.imul(reverse, 33) ^ url.charCodeAt(url.length - i - 1);
+    }
+    return url.length + '-' + hash + '-' + reverse;
 }
 
 /** Reuse blob URLs and bound fetch concurrency. Each rendered img owns one subscription. */
@@ -36,13 +41,14 @@ class ImageCache {
         return thumbnail ?? source;
     }
 
-    _recentMiss(url) {
+    _recentMiss(url, pageScope) {
         if (!this._misses.size) return false;
         const key = missKey(url);
-        const timestamp = this._misses.get(key);
-        if (timestamp === undefined) return false;
-        const age = Date.now() - timestamp;
+        const miss = this._misses.get(key);
+        if (!miss || miss.pageScope !== pageScope) return false;
+        const age = Date.now() - miss.timestamp;
         if (age >= 0 && age < MISS_AGE_MS) {
+            if (pageScope) return true; // The subscriber guard was just verified by _drain.
             try { return !!this._ownerCurrent?.(); }
             catch { return false; }
         }
@@ -54,16 +60,19 @@ class ImageCache {
         const { status, redirected } = response;
         if (redirected || (status !== 404 && status !== 410 && !(status === 400 && wikimediaThumbnail(url)))) return;
         const key = missKey(url);
-        if (!key || !this._ownerCurrent?.() || ![...transfer.requests].some(item => this._current(item))) return;
+        if (!key) return;
+        const subscriber = [...transfer.requests].find(item => this._current(item));
+        if (!subscriber || (!subscriber.pageScope && !this._ownerCurrent?.())) return;
         if (this._misses.size >= MISS_LIMIT) this._misses.delete(this._misses.keys().next().value);
-        this._misses.set(key, Date.now());
+        this._misses.set(key, { timestamp: Date.now(), pageScope: subscriber.pageScope });
     }
 
-    load(source, img, current) {
+    /** A guarded observer may pass a unique pageScope for misses without enabling warm artwork. */
+    load(source, img, current, pageScope) {
         if (!source || !img) return;
         const url = wikimediaThumbnail(source) ?? source;
         this.cancel(img);
-        const request = { url, img, current };
+        const request = { url, img, current, pageScope: current ? pageScope : undefined };
         this._requests.set(img, request);
         const shared = this._inflight.get(url);
         if (shared) this._join(shared, request);
@@ -110,7 +119,7 @@ class ImageCache {
                 this._apply(request, cached);
             } else if (shared) {
                 this._join(shared, request);
-            } else if (this._recentMiss(url)) {
+            } else if (this._recentMiss(url, request.pageScope)) {
                 this._apply(request);
             } else if (this._activeCount < MAX_CONCURRENT) {
                 this._queue.pop();
