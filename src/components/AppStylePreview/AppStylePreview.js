@@ -120,8 +120,12 @@ function details(t, screen, style, section) {
     const poster = node('span', 'tile');
     poster.dataset.scene = series ? 'night' : 'ridge';
     const info = node('div', 'main');
-    info.append(node('strong', 'program', t(series ? 'appStylePreview.seriesTitle' : 'appStylePreview.movieTitle')),
-        node('span', 'sample-progress'), sampleLabels(t, 'sample-tabs', ['play', 'favourite']));
+    const story = series ? null : node('p', 'sample-story', t('appStylePreview.story'));
+    const quickMovie = !series && style === 'quick-browse';
+    info.append(node('strong', 'program', t(series ? 'appStylePreview.seriesTitle' : 'appStylePreview.movieTitle')));
+    if (story && style === 'sidebar') info.append(story);
+    info.append(node('span', 'sample-progress'),
+        sampleLabels(t, quickMovie ? 'sample-actions' : 'sample-tabs', ['play', 'favourite']));
     summary.append(poster, info);
     const seasonKeys = ['season1', 'season2', 'season3'];
     const episodeKeys = ['episode1', 'episode2', 'episode3'];
@@ -135,7 +139,12 @@ function details(t, screen, style, section) {
         if (series) screen.append(sampleLabels(t, 'sample-tabs', seasonKeys),
             sampleLabels(t, style === 'quick-browse' ? 'sample-tabs' : 'sample-list', episodeKeys));
     }
-    if (!series) screen.append(node('span', 'sample-story', t('appStylePreview.story')));
+    if (quickMovie) {
+        const region = node('div', 'sample-story');
+        region.append(node('strong', 'sample-story-title', t('appStylePreview.storyTitle')),
+            node('p', 'sample-story-text', t('appStylePreview.story')));
+        screen.append(region);
+    } else if (story && style === 'cinematic') screen.append(story);
 }
 
 function renderScreen(t, screen, style, section) {

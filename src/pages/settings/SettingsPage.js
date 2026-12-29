@@ -128,6 +128,7 @@ const TEXT = {
     'appStylePreview.now': ['Evening news', 'أخبار المساء'],
     'appStylePreview.play': ['Play', 'تشغيل'],
     'appStylePreview.favourite': ['Favourite', 'المفضلة'],
+    'appStylePreview.storyTitle': ['Story', 'القصة'],
     'appStylePreview.story': ['An old map leads to a lost city.', 'تقود خريطة قديمة إلى مدينة مفقودة.'],
     'appStylePreview.movieTitle': ['The Lost City', 'المدينة المفقودة'],
     'appStylePreview.seriesTitle': ['Edge of the Tide', 'على حافة الموج'],

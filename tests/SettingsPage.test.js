@@ -1058,3 +1058,40 @@ for (const [state, data] of [['corrupt', '{'], ['future', '{"version":2}']]) {
         assert.equal(put.mock.callCount(), 0);
     });
 }
+
+test('the 18 screen samples have distinct miniature structures', async t => {
+    const f = await mountAppStyle(t, { independent: true });
+    const structure = node => [node.className, ...node.children.map(structure)];
+    const variants = [];
+    for (const id of SCREEN_IDS) {
+        const picker = await f.open(id);
+        const { sample } = picker.options;
+        for (const choice of picker.choices) {
+            choice.button.click();
+            variants.push(JSON.stringify(structure(sample.children[1])));
+        }
+        f.key('Escape');
+        f.pop();
+    }
+    assert.equal(new Set(variants).size, 18);
+});
+
+for (const [language, storyLabel] of [['en', 'Story'], ['ar', 'القصة']]) {
+    test('Movie Details previews show the Sidebar summary and Quick Browse story in ' + language, async t => {
+        const f = await mountAppStyle(t, { independent: true, language });
+        const picker = await f.open('appearance.screenStyle.movieDetails');
+        const { sample } = picker.options;
+        const role = node => node.className.replace('app-style-preview__', '');
+        const sidebar = sample.children[1];
+        assert.deepEqual(sidebar.children.map(role), ['sample-summary']);
+        const [poster, summary] = sidebar.children[0].children;
+        assert.equal(role(poster), 'tile');
+        assert.deepEqual(summary.children.map(role), ['program', 'sample-story', 'sample-progress', 'sample-tabs']);
+        picker.choices[2].button.click();
+        const [compact, story] = sample.children[1].children;
+        assert.equal(role(compact.children[0]), 'tile');
+        assert.equal(role(compact.children[1].children.at(-1)), 'sample-actions');
+        assert.equal(role(story), 'sample-story');
+        assert.equal(story.children[0].textContent, storyLabel);
+    });
+}
