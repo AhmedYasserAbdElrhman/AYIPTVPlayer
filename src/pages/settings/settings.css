@@ -639,3 +639,151 @@
     width: 48%;
     background: var(--appearance-outline, var(--border));
 }
+
+/* Screen layout choices retain the standard Settings rail and inline picker. */
+.settings-page__pane--screen-styles {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    column-gap: clamp(18px, 2.6vw, 50px);
+}
+
+.settings-page__pane--screen-styles h2 { grid-column: 1 / -1; }
+.settings-page__pane--screen-styles .settings-page__status { grid-area: 3 / 1 / 4 / -1; }
+.settings-page__pane--screen-styles .app-style-preview { grid-area: 2 / 2 / 3 / 3; }
+
+.settings-page .settings-page__row--screen-style {
+    min-height: calc(80px * var(--settings-scale));
+    background: var(--bg-card);
+}
+
+.settings-page .settings-page__row--screen-style:focus { background: var(--bg-input-focus); }
+.settings-page__row--screen-style .settings-page__value { max-width: 55%; }
+
+.setting-picker--screen-style h2::before {
+    content: attr(data-eyebrow);
+    display: block;
+    margin-bottom: .5em;
+    color: var(--appearance-accent-ink, #c2baff);
+    font-size: .52em;
+}
+
+.setting-picker--screen-style .screen-style-back-hint {
+    margin-inline-start: auto;
+    align-self: center;
+    color: var(--text-secondary);
+    font-size: calc(22px * var(--settings-scale));
+}
+
+.setting-picker--screen-style.screen-style-save-failed .setting-picker__status { color: var(--text-error); }
+
+.app-style-preview[data-screen] {
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+    overflow: hidden;
+}
+
+.app-style-preview__screen-name {
+    margin-inline-start: auto;
+    color: var(--text-primary);
+    text-align: end;
+}
+
+.app-style-preview__style-name { color: var(--appearance-accent-ink, #c2baff); }
+
+.app-style-preview[data-screen] .app-style-preview__screen {
+    grid-auto-rows: min-content;
+    align-content: center;
+    min-height: min(28vh, 350px);
+}
+
+.app-style-preview[data-screen="movieDetails"] .app-style-preview__screen { grid-template-columns: minmax(0, 1fr); }
+
+.app-style-preview__sample-tabs,
+.app-style-preview__sample-list,
+.app-style-preview__sample-posters,
+.app-style-preview__sample-summary {
+    display: grid;
+    min-width: 0;
+    gap: var(--preview-gap);
+}
+
+.app-style-preview__sample-tabs {
+    display: flex;
+    flex-wrap: wrap;
+}
+
+.app-style-preview__chip,
+.app-style-preview__sample-story {
+    min-width: 0;
+    padding: .42em .72em;
+    border-radius: var(--preview-radius);
+    background: var(--bg-card);
+    overflow-wrap: anywhere;
+}
+
+.app-style-preview__sample-tabs .app-style-preview__chip:first-child {
+    background: var(--accent-gradient);
+    color: white;
+}
+
+.app-style-preview__sample-posters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.app-style-preview__sample-posters .app-style-preview__tile {
+    display: flex;
+    align-items: flex-end;
+    min-height: 3.45em;
+    padding: .22em;
+}
+
+.app-style-preview[data-app-style="cinematic"] .app-style-preview__sample-posters,
+.app-style-preview[data-app-style="quick-browse"] .app-style-preview__sample-posters {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.app-style-preview__episode-badge {
+    padding: .2em;
+    border-radius: var(--preview-radius);
+    background: var(--bg-secondary);
+    font-size: .75em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.app-style-preview__sample-summary {
+    align-items: center;
+    grid-template-columns: minmax(2.6em, 28%) minmax(0, 1fr);
+    background: var(--bg-card);
+    border-radius: var(--preview-radius);
+    padding: var(--preview-gap);
+}
+
+.app-style-preview__sample-summary .app-style-preview__tile { min-height: 5em; }
+.app-style-preview[data-app-style="cinematic"] .app-style-preview__sample-summary {
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--preview-shade), var(--preview-art) center 45% / cover;
+    color: white;
+    min-height: 7em;
+}
+.app-style-preview[data-app-style="cinematic"] .app-style-preview__sample-summary .app-style-preview__tile { display: none; }
+
+.app-style-preview__sample-progress {
+    display: block;
+    height: .28em;
+    border-radius: var(--radius-full);
+    background: var(--appearance-outline, var(--border));
+}
+
+.app-style-preview__sample-progress::before {
+    content: '';
+    display: block;
+    width: 36%;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--appearance-accent-ink, #c2baff);
+}
+
+.app-style-preview[data-screen="live"][data-app-style="cinematic"] .app-style-preview__sample-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}

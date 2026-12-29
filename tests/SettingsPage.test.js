@@ -725,20 +725,21 @@ test('remote focus survives returning to the rail and closing a choice without n
 
 const APP_STYLE = 'appearance.appStyle';
 
-async function mountAppStyle(t, { language = 'en', capabilities, isCurrent, storage, setup } = {}) {
+async function mountAppStyle(t, { language = 'en', capabilities, isCurrent, storage, setup, independent = false, initialized = true } = {}) {
     let page;
     const f = fixture(t, { beforeCleanup: () => page?.destroy() });
     f.doc.documentElement.lang = language;
     const { createSettingsBridge } = await import('../src/integrations/settings/SettingsBridge.js');
-    const { appearanceCapabilities, appStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const { appearanceCapabilities, appStyleCapability, screenStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
     const bridge = createSettingsBridge({
         session: { ownerId: 'picker-owner', styleId: 'picker-record', generation: 1 },
         isCurrent: isCurrent ?? (() => true),
         storage: storage ?? { getItem: () => null },
-        capabilities: capabilities ?? { ...appearanceCapabilities, ...appStyleCapability },
+        capabilities: capabilities ?? { ...appearanceCapabilities, ...appStyleCapability,
+            ...(independent && screenStyleCapability) },
     });
     t.after(() => bridge.dispose());
-    assert.equal((await bridge.initialize()).ok, true);
+    assert.equal((await bridge.initialize()).ok, initialized);
     await setup?.(bridge);
     const writer = {
         ...bridge.writer,
@@ -750,9 +751,9 @@ async function mountAppStyle(t, { language = 'en', capabilities, isCurrent, stor
     WebOSBackHandler.pushPageState(PAGES.SETTINGS);
     page = new SettingsPage({ reader: bridge.reader, writer });
     await page.mount(f.element());
-    const row = () => page.rowButtons.find(button => button.dataset.setting === APP_STYLE);
-    const open = async () => {
-        row().click();
+    const row = (id = APP_STYLE) => page.rowButtons.find(button => button.dataset.setting === id);
+    const open = async id => {
+        row(id).click();
         await new Promise(resolve => setImmediate(resolve));
         return page.picker;
     };
@@ -907,3 +908,153 @@ test('app style conflict shows the newer saved choice and Back preserves the pen
     assert.match(f.row().children[1].textContent, /Saved for next use.*Sidebar/);
     assert.equal((await f.open()).options.sample.dataset.appStyle, 'sidebar');
 });
+
+const SCREEN_IDS = ['home', 'live', 'movies', 'series', 'movieDetails', 'seriesDetails']
+    .map(screen => 'appearance.screenStyle.' + screen);
+
+test('screen style rows show six local samples and save only the selected screen', async t => {
+    const memory = new Map();
+    const get = t.mock.fn(key => memory.get(key) ?? null);
+    const put = t.mock.fn((key, value) => memory.set(key, value));
+    const f = await mountAppStyle(t, {
+        independent: true, language: 'ar', storage: { getItem: get, setItem: put },
+    });
+    const reads = get.mock.callCount();
+    assert.equal(f.row(), undefined);
+    assert.deepEqual(f.page.rowButtons.filter(button => SCREEN_IDS.includes(button.dataset.setting))
+        .map(button => button.dataset.setting), SCREEN_IDS);
+    for (const id of SCREEN_IDS) {
+        f.row(id).focus();
+        assert.ok(f.page.screenStyleSample, 'the focused layout row has a local sample');
+        assert.equal(f.page.screenStyleSample.sample.dataset.screen, id.split('.').at(-1));
+        const picker = await f.open(id);
+        const { sample } = picker.options;
+        assert.equal(sample.dataset.screen, id.split('.').at(-1));
+        assert.equal(picker.root.dir, 'rtl');
+        f.key('ArrowLeft');
+        assert.equal(sample.dataset.appStyle, 'cinematic');
+        picker.stepper.next.click();
+        assert.equal(sample.dataset.appStyle, 'quick-browse');
+        f.key('Escape');
+        f.pop();
+        assert.equal(f.doc.activeElement, f.row(id));
+    }
+    assert.equal(get.mock.callCount(), reads);
+    assert.equal(put.mock.callCount(), 0);
+    assert.equal(f.writer.preview.mock.callCount(), 0);
+    assert.equal(f.requests(), SCREEN_IDS.length);
+    assert.deepEqual(f.popEvents, []);
+    const id = SCREEN_IDS.at(-1);
+    const picker = await f.open(id);
+    picker.choices[2].button.click();
+    f.key('Enter');
+    f.key('Enter', { repeat: true });
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    f.pop();
+    assert.equal(f.writer.commit.mock.callCount(), 1);
+    assert.deepEqual(f.bridge.reader.getSnapshot().saved, { [id]: 'quick-browse' });
+    assert.deepEqual(f.bridge.reader.getSnapshot().pending, [id]);
+    assert.equal(f.bridge.reader.getSnapshot().effective[id], 'sidebar');
+    assert.match(f.row(id).children[1].textContent, /أقسام جانبية.*تصفّح سريع/);
+    assert.equal((await f.open(id)).options.sample.dataset.appStyle, 'quick-browse');
+    f.page.onBackground();
+    f.pop();
+    assert.equal(f.doc.activeElement, f.row(id));
+});
+
+test('screen style picks can explicitly keep the inherited layout and retry at a refreshed revision', async t => {
+    const memory = new Map([['iptv_appearance.picker-record', JSON.stringify({
+        version: 1, ownerId: 'picker-owner', styleId: 'picker-record', revision: 1, legacyMigrated: true,
+        values: { [APP_STYLE]: 'cinematic' },
+    })]]);
+    const f = await mountAppStyle(t, {
+        independent: true,
+        storage: { getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value) },
+    });
+    const id = SCREEN_IDS[0];
+    const picker = await f.open(id);
+    assert.equal(picker.options.value, 'cinematic');
+    picker.choices[0].button.click();
+    const [key, content] = [...memory][0];
+    const record = JSON.parse(content);
+    memory.set(key, JSON.stringify({ ...record, revision: record.revision + 1,
+        values: { ...record.values, [id]: 'quick-browse' } }));
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(picker.status.textContent, /Settings changed.*Quick Browse/);
+    assert.equal(f.bridge.reader.getSnapshot().saved[id], 'quick-browse');
+    picker.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    f.pop();
+    assert.equal(f.bridge.reader.getSnapshot().saved[id], 'sidebar');
+    assert.equal(f.bridge.reader.getSnapshot().saved[SCREEN_IDS[1]], undefined);
+
+    const next = await f.open(SCREEN_IDS[1]);
+    assert.equal(next.options.value, 'cinematic');
+    next.keep.click();
+    await new Promise(resolve => setImmediate(resolve));
+    f.pop();
+    assert.equal(f.bridge.reader.getSnapshot().saved[SCREEN_IDS[1]], 'cinematic');
+});
+
+test('screen style preview closes during background and identity teardown', async t => {
+    const { default: TemplateEngine } = await import('../src/utils/templateEngine.js');
+    let current = true;
+    const put = t.mock.fn();
+    const f = await mountAppStyle(t, {
+        independent: true, isCurrent: () => current, storage: { getItem: () => null, setItem: put },
+    });
+    let loadPicker;
+    TemplateEngine.fetch.mock.mockImplementationOnce(() => new Promise(resolve => { loadPicker = resolve; }));
+    const opening = f.open(SCREEN_IDS[1]);
+    f.page.onBackground();
+    loadPicker('picker');
+    const picker = await opening;
+    assert.ok(!picker.root);
+    assert.equal(f.stack.length, 2);
+
+    await f.open(SCREEN_IDS[2]);
+    f.key('ArrowRight');
+    current = false;
+    f.key('Enter');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(picker.status.textContent, /Could not save/);
+    f.page.destroy();
+    assert.equal(picker.root, null);
+    assert.equal(put.mock.callCount(), 0);
+});
+
+test('screen style picker excludes unsupported choices and previews the inherited target', async t => {
+    const id = SCREEN_IDS[0];
+    const get = t.mock.fn(key => key.endsWith('picker-record') ? JSON.stringify({
+        version: 1, ownerId: 'picker-owner', styleId: 'picker-record', revision: 1, legacyMigrated: true,
+        values: { [APP_STYLE]: 'cinematic', [id]: 'quick-browse' },
+    }) : null);
+    const put = t.mock.fn();
+    const f = await mountAppStyle(t, {
+        capabilities: { [id]: ['sidebar', 'cinematic'] },
+        storage: { getItem: get, setItem: put },
+    });
+    const picker = await f.open(id);
+    assert.equal(picker.options.value, 'cinematic');
+    assert.deepEqual(picker.choices.map(choice => choice.value), ['sidebar', 'cinematic']);
+    assert.equal(f.bridge.reader.getSnapshot().saved[id], 'quick-browse');
+    f.key('Escape');
+    f.pop();
+    assert.equal(put.mock.callCount(), 0);
+});
+
+for (const [state, data] of [['corrupt', '{'], ['future', '{"version":2}']]) {
+    test('screen style has no preview or write for a ' + state + ' appearance record', async t => {
+        const put = t.mock.fn();
+        const f = await mountAppStyle(t, {
+            independent: true, initialized: false,
+            storage: { getItem: key => key.endsWith('picker-record') ? data : null, setItem: put },
+        });
+        assert.ok(f.bridge.reader.getSnapshot().errors.appearance);
+        assert.equal(f.page.screenStyleSample, null);
+        assert.ok(SCREEN_IDS.every(id => f.row(id) === undefined));
+        assert.equal(put.mock.callCount(), 0);
+    });
+}

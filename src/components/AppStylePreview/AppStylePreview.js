@@ -12,11 +12,11 @@ function node(tag, role, text) {
     return element;
 }
 
-function navigation(t) {
+function navigation(t, current = 'home') {
     const bar = node('div', 'navigation');
     for (const section of NAVIGATION) {
         const tab = node('span', 'tab', t('appStylePreview.' + section));
-        if (section === 'home') tab.classList.add(PREFIX + 'selected');
+        if (section === current) tab.classList.add(PREFIX + 'selected');
         bar.append(tab);
     }
     return bar;
@@ -81,12 +81,80 @@ const layouts = {
     },
 };
 
-/** Render a static Home miniature using local sample artwork and the inherited appearance tokens. */
-export function createAppStylePreview(translate, value) {
+function sampleLabels(t, role, labels) {
+    const group = node('div', role);
+    for (const label of labels) group.append(node('span', 'chip', t('appStylePreview.' + label)));
+    return group;
+}
+
+function live(t, screen, style) {
+    const list = sampleLabels(t, 'sample-list', ['now', 'news', 'sports']);
+    const content = node('div', 'main');
+    content.append(hero(t), sampleLabels(t, 'sample-tabs', ['guide', 'now']));
+    if (style === 'sidebar') screen.append(list, content);
+    else if (style === 'cinematic') screen.append(navigation(t, 'live'), content, list);
+    else screen.append(sampleLabels(t, 'sample-tabs', ['all', 'news', 'sports']), list, content);
+}
+
+function catalogue(t, screen, style, section) {
+    const content = node('div', 'main');
+    const posters = node('div', 'sample-posters');
+    for (const scene of ['ridge', 'night', 'lake', 'dusk', 'ridge', 'night']) {
+        const tile = node('span', 'tile');
+        tile.dataset.scene = scene;
+        if (section === 'series' && ['ridge', 'lake'].includes(scene)) {
+            tile.append(node('span', 'episode-badge', t('appStylePreview.episodes')));
+        }
+        posters.append(tile);
+    }
+    const categories = ['all', 'drama'];
+    content.append(sampleLabels(t, 'sample-tabs', ['search', ...categories]), posters);
+    if (style === 'sidebar') screen.append(sampleLabels(t, 'sample-list', categories), content);
+    else if (style === 'cinematic') screen.append(navigation(t, section), hero(t), content);
+    else screen.append(content);
+}
+
+function details(t, screen, style, section) {
+    const series = section === 'seriesDetails';
+    const summary = node('div', 'sample-summary');
+    const poster = node('span', 'tile');
+    poster.dataset.scene = series ? 'night' : 'ridge';
+    const info = node('div', 'main');
+    info.append(node('strong', 'program', t(series ? 'appStylePreview.seriesTitle' : 'appStylePreview.movieTitle')),
+        node('span', 'sample-progress'), sampleLabels(t, 'sample-tabs', ['play', 'favourite']));
+    summary.append(poster, info);
+    const seasonKeys = ['season1', 'season2', 'season3'];
+    const episodeKeys = ['episode1', 'episode2', 'episode3'];
+    if (style === 'sidebar' && series) {
+        const main = node('div', 'main');
+        main.append(summary, sampleLabels(t, 'sample-list', episodeKeys));
+        screen.append(sampleLabels(t, 'sample-list', seasonKeys), main);
+    } else {
+        if (style === 'cinematic') screen.append(navigation(t, series ? 'series' : 'movies'));
+        screen.append(summary);
+        if (series) screen.append(sampleLabels(t, 'sample-tabs', seasonKeys),
+            sampleLabels(t, style === 'quick-browse' ? 'sample-tabs' : 'sample-list', episodeKeys));
+    }
+    if (!series) screen.append(node('span', 'sample-story', t('appStylePreview.story')));
+}
+
+function renderScreen(t, screen, style, section) {
+    if (!section || section === 'home') layouts[style](t, screen);
+    else if (section === 'live') live(t, screen, style);
+    else if (section === 'movies' || section === 'series') catalogue(t, screen, style, section);
+    else details(t, screen, style, section);
+}
+
+/** Render a local screen sample using bundled artwork and inherited appearance tokens. */
+export function createAppStylePreview(translate, value, section) {
     const sample = document.createElement('figure');
     sample.className = 'settings-appearance-sample app-style-preview';
     const heading = node('span', 'heading', translate('sampleHeading'));
     heading.append(settingsIcon('preview'));
+    if (section) {
+        sample.dataset.screen = section;
+        heading.append(node('span', 'screen-name', translate('settings.appearance.screenStyle.' + section + '.name')));
+    }
     let screen = node('div', 'screen');
     const caption = node('figcaption', 'caption');
     caption.setAttribute('role', 'status');
@@ -96,11 +164,12 @@ export function createAppStylePreview(translate, value) {
         if (!Object.prototype.hasOwnProperty.call(layouts, style)) return { ok: false };
         const next = node('div', 'screen');
         next.setAttribute('aria-hidden', 'true');
-        layouts[style](translate, next);
+        renderScreen(translate, next, style, section);
         sample.replaceChild(next, screen);
         screen = next;
         sample.dataset.appStyle = style;
-        caption.textContent = translate('appStylePreview.' + style);
+        caption.textContent = section ? translate('appStylePreview.screen.' + section) + ' · ' : translate('appStylePreview.' + style);
+        if (section) caption.append(node('strong', 'style-name', translate('settings.appearance.appStyle.value.' + style)));
         return { ok: true };
     }
 
