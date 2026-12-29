@@ -1,6 +1,6 @@
 # Part 27 · Screen layout picker
 
-**IMPLEMENTED · 29 December 2026.** The Part 27 picker author owns the Settings presentation and handoff. Independent re-review of the Movie Details preview correction is pending. The isolated branch is `codex/app-style-part-27-style-picker` at `/Users/ahmadyasser/Documents/AYIPTVPlayer-app-style/parts/27-style-picker`. Implementation baseline is `5e868c7c739a4ed615d6bee2c6e35bcedaf73112`, descended from `e1a5feeaa45987b34c297203731bebe4b737fb57`. The owner approved the visual proposal and local implementation. The coordinator owns review, Git writes and integration. Assigned model was GPT‑6.2 Sol with medium reasoning effort. Metered usage and cost are unavailable.
+**IMPLEMENTED · 29 December 2026.** The Part 27 picker author owns the Settings presentation and handoff. Independent review confirmed the Movie Details correction. Re-review of the TV focus correction is pending. The isolated branch is `codex/app-style-part-27-style-picker` at `/Users/ahmadyasser/Documents/AYIPTVPlayer-app-style/parts/27-style-picker`. Implementation baseline is `5e868c7c739a4ed615d6bee2c6e35bcedaf73112`, descended from `e1a5feeaa45987b34c297203731bebe4b737fb57`. The owner approved the visual proposal and local implementation. The coordinator owns review, Git writes and integration. Assigned model was GPT‑6.2 Sol with medium reasoning effort. Metered usage and cost are unavailable.
 
 ## Changes and dependencies
 
@@ -26,6 +26,12 @@ The coordinator reports a preliminary offline browser run with 108 preview check
 Independent review of `792ece57092f2985e0321d9f1d928227ea5fccd4` found that the Movie Details Sidebar and Quick Browse previews used the same poster and summary card and the same plot row. Sidebar now places a tall poster beside a summary containing the plot, progress and playback actions. Quick Browse places the compact poster and action rail in a card above a separately labeled Story region. The story title is localized in English and Arabic. The Cinematic preview retains its navigation and feature artwork.
 
 The new mounted checks produced three intended failures before the correction. Only 17 distinct miniature structures were present across the 18 previews, and Sidebar put the plot outside its summary in both languages. All 18 structures are now distinct, and both localized Movie Details checks pass. The same focused suite passed 89/89 and the full Node suite passed 923/923 on Node v20.12.2 with zero failures, cancellations or skips. Final source whitespace check passed. The coordinator owns the corrected browser comparison and independent re-review.
+
+## AS-P01 TV focus correction
+
+Independent review of `ebf6823dd66794fd0673058ab93c6a82325a7763` found that moving from Home to Live TV could leave the Home sample visible when a TV window updated the active element without dispatching a focus event. The ordinary focus listener and the existing active-element fallback now update the miniature through the same row-memory path. A move paints once, and focus events from replaced rows cannot repaint the current sample.
+
+The regression first reproduced the stale Home sample after ArrowDown. It now verifies the Live TV sample, a normal focus event on the return to Home, one paint per move, and rejection of an event from a replaced row. On Node v20.12.2 the focused suite passed 90/90, the full suite passed 924/924, and the whitespace check passed. There were zero failures, cancellations or skips. Physical TV verification is pending.
 
 ## Rollback
 

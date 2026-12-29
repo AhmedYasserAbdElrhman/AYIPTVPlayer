@@ -1095,3 +1095,31 @@ for (const [language, storyLabel] of [['en', 'Story'], ['ar', 'القصة']]) {
         assert.equal(story.children[0].textContent, storyLabel);
     });
 }
+
+test('screen layout preview follows remote focus without a focus event', async t => {
+    const f = await mountAppStyle(t, { independent: true });
+    const home = f.row(SCREEN_IDS[0]);
+    const live = f.row(SCREEN_IDS[1]);
+    const sample = () => f.page.screenStyleSample.sample;
+    const append = t.mock.method(f.page.pane, 'append');
+    live.focus = () => { f.doc.activeElement = live; };
+    assert.equal(f.doc.activeElement, home);
+    assert.equal(sample().dataset.screen, 'home');
+
+    f.key('ArrowDown');
+    assert.equal(f.doc.activeElement, live);
+    assert.equal(f.page.rowMemory.get('appearance').id, SCREEN_IDS[1]);
+    assert.equal(sample().dataset.screen, 'live');
+    assert.equal(append.mock.callCount(), 1);
+
+    f.key('ArrowUp');
+    assert.equal(f.doc.activeElement, home);
+    assert.equal(sample().dataset.screen, 'home');
+    assert.equal(append.mock.callCount(), 2);
+
+    const oldMovies = f.row(SCREEN_IDS[2]);
+    f.page.refresh();
+    const refreshed = sample();
+    oldMovies.focus();
+    assert.equal(sample(), refreshed);
+});

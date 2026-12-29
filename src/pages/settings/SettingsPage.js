@@ -428,10 +428,7 @@ export default class SettingsPage {
             button.classList.add('settings-page__row');
             button.dataset.setting = item.id;
             if (screenStyle) button.classList.add('settings-page__row--screen-style');
-            button.addEventListener('focus', () => {
-                this._rememberRow(button);
-                if (screenStyle) this._showScreenStyle(item, value);
-            });
+            button.addEventListener('focus', () => this._rememberRow(button));
             const copy = document.createElement('span');
             copy.className = 'settings-page__copy';
             const label = document.createElement('span');
@@ -456,22 +453,22 @@ export default class SettingsPage {
             return button;
         });
         const previewItem = screenStyles.find(item => item.id === items[this.rowIndex]?.id) || screenStyles[0];
-        if (previewItem) this._showScreenStyle(previewItem, this.snapshot.effective[previewItem.id]);
+        if (previewItem) this._showScreenStyle(previewItem.id);
         this.status.textContent = items.length ? '' : this.t('unavailable');
         this.retry = null;
         if (this.failedEffect) this._showEffectRetry();
     }
 
-    _showScreenStyle(item, value) {
-        const screen = this._screenKey(item);
+    _showScreenStyle(id) {
+        const screen = this._screenKey(id);
         if (this.screenStyleSample?.sample.dataset.screen === screen) return;
         this.screenStyleSample?.sample.remove();
-        this.screenStyleSample = createAppStylePreview(this.t, value, screen);
+        this.screenStyleSample = createAppStylePreview(this.t, this.snapshot.effective[id], screen);
         this.pane.append(this.screenStyleSample.sample);
     }
 
-    _screenKey(item) {
-        return item.id.slice('appearance.screenStyle.'.length);
+    _screenKey(id) {
+        return id.slice('appearance.screenStyle.'.length);
     }
 
     _button(label, click) {
@@ -512,11 +509,14 @@ export default class SettingsPage {
     }
 
     _rememberRow(button) {
+        if (!this.root) return;
         const index = this.rowButtons.indexOf(button);
+        const id = button.dataset.setting;
         const previous = this.rowMemory.get(this.section);
-        if (index < 0 || (previous?.index === index && previous.id === button.dataset.setting)) return;
+        if (index < 0 || (previous?.index === index && previous.id === id)) return;
         this.rowIndex = index;
-        this.rowMemory.set(this.section, { id: button.dataset.setting, index });
+        this.rowMemory.set(this.section, { id, index });
+        if (button.classList.contains('settings-page__row--screen-style')) this._showScreenStyle(id);
     }
 
     _focus(button) {
@@ -679,7 +679,7 @@ export default class SettingsPage {
         let base = snapshot;
         const independent = item.consumer === 'screen-style';
         const value = this._savedStyle(item, base);
-        const { sample, show } = createAppStylePreview(this.t, value, independent ? this._screenKey(item) : undefined);
+        const { sample, show } = createAppStylePreview(this.t, value, independent ? this._screenKey(item.id) : undefined);
         const current = this.t('screenStyle.current')
             .replace('{style}', this._value(item, snapshot.effective[item.id]));
         this._rememberRow(button);
