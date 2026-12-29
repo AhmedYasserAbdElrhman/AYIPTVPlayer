@@ -38,6 +38,9 @@ const STARTUP_PROGRESS = 2; // seconds of media time, excluding seeks
 // Slow native HLS loads on LG can take more than 13s before metadata.
 const CONNECT_TIMEOUT = 25000;
 const STARTUP_STALL_TIMEOUT = 12000;
+// Release the native pause even if a decoder needs play() to complete a seek.
+const SEEK_PAUSE_LIMIT = 5000;
+const SEEK_TOLERANCE = 0.25; // seconds, allow rounded media timestamps
 
 const QUICK_TEXT = {
     title: ['Quick settings', 'إعدادات سريعة'],
@@ -108,6 +111,8 @@ class VideoPlayer {
         this._reopenAttempt = null;
         this._savedTime = 0; // position to restore after retry
         this._pendingRestoreTime = 0;
+        this._seekPause = null;
+        this._awaitingSeek = false;
         this._playRequest = null;
         this._startupTimer = null;
         this._lastPosition = 0;
@@ -126,12 +131,14 @@ class VideoPlayer {
 
         // Bind event callbacks once to avoid GC churn
         this._onPlay = () => {
-            if (!this.checkSleep() || !this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
+            if (!this.checkSleep() || !this.isActive() || this._accessPending || this._paused ||
+                this._seekPause || this._retryOnOK || this._terminalFailure) this._els.video.pause();
             else this._syncPlayState(true);
         };
         this._onPause = () => {
+            if (!this._isLive && this._els.video.paused === false && this._isWebOSHttp()) return;
             this._stopCaptionClock();
-            this._syncPlayState(false);
+            if (!this._seekPause) this._syncPlayState(false);
             this._renderCaptions();
         };
         this._onEnded = () => this._handleEnded();
@@ -154,9 +161,10 @@ class VideoPlayer {
         this._onCanPlay = () => {
             this._showLoading(false);
             if (this._reader) this._restorePosition();
+            this._checkSeekPause();
         };
         this._onPlaying = () => {
-            if (!this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) {
+            if (!this.isActive() || this._accessPending || this._paused || this._seekPause || this._retryOnOK || this._terminalFailure) {
                 this._els.video.pause();
                 return;
             }
@@ -171,10 +179,31 @@ class VideoPlayer {
             this._renderCaptions();
         };
         this._onCaptionTime = () => this._renderCaptions();
+        this._onSeeked = () => {
+            this._renderCaptions();
+            this._checkSeekPause(true);
+        };
         this._onTimeUpdate = () => {
             this._renderCaptions();
             const video = this._els.video;
             if (this._startupTimer === null || video.paused || video.seeking || video.error) return;
+            if (this._awaitingSeek) {
+                if (video.readyState < 2 || !this._hasCurrentMediaSource()) return;
+                const previous = this._seekSample;
+                const time = video.currentTime;
+                if (time === previous) return;
+                this._seekSample = time;
+                // The pre-seek clock can still tick briefly before the decoder jumps.
+                if (previous === null || time < previous ||
+                    (previous < this._savedTime && time - previous >= STARTUP_PROGRESS)) {
+                    this._progressStart = time;
+                    this._watchStartup(STARTUP_STALL_TIMEOUT);
+                    return;
+                }
+                // Off-target samples need sustained playback before replacing the recovery target.
+                if (Math.abs(previous - this._savedTime) <= SEEK_TOLERANCE ||
+                    time - this._progressStart >= STARTUP_PROGRESS) this._awaitingSeek = false;
+            }
             if (this._reader && this._pendingRestoreTime > 0 && video.currentTime > this._lastPosition &&
                 video.readyState >= 2 && this._hasCurrentMediaSource()) {
                 // Once media advances while the recovery target is unavailable, keep the new playback position.
@@ -443,7 +472,7 @@ class VideoPlayer {
     }
 
     resume() {
-        if (this._accessPending || !this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
+        if (this._seekPause || this._accessPending || !this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
         if (this._liveWaiting) return this._confirmLiveReturn();
         if (this._isLive && this._canResumeLive?.() === false) return;
         const video = this._els.video;
@@ -455,10 +484,17 @@ class VideoPlayer {
         else this._playVideo();
     }
 
+    cancelSeekResume() {
+        if (this._seekPause) this.pause();
+    }
+
     setAccessPending(pending) {
         this._accessPending = pending;
         if (!this.isActive()) return;
-        if (pending) this.cancelPendingRetry();
+        if (pending) {
+            this.cancelSeekResume();
+            this.cancelPendingRetry();
+        }
         this._setVisible(!pending);
     }
 
@@ -568,7 +604,7 @@ class VideoPlayer {
     getCurrentTime() {
         const video = this._els.video;
         // Skip progress saves while the native player reports an unconfirmed position.
-        return !video || video.seeking || video.error || (this._reader && this._pendingRestoreTime > 0)
+        return !video || this._awaitingSeek || video.seeking || video.error || (this._reader && this._pendingRestoreTime > 0)
             ? 0 : video.currentTime;
     }
 
@@ -638,7 +674,7 @@ class VideoPlayer {
         v.addEventListener('playing', this._onPlaying);
         v.addEventListener('timeupdate', this._onTimeUpdate);
         v.addEventListener('seeking', this._onCaptionTime);
-        v.addEventListener('seeked', this._onCaptionTime);
+        v.addEventListener('seeked', this._onSeeked);
         v.addEventListener('pause', this._onPause);
         v.addEventListener('ended', this._onEnded);
         v.addEventListener('error', this._onError);
@@ -695,7 +731,7 @@ class VideoPlayer {
             if (!width || this._isLive || this._selectionActive || this._nextPrompt || this._information || this._quick?.active) return;
             this._focusRow = 0;
             this._updateFocus();
-            this.seekTo((e.clientX - left) / width * this.getDuration());
+            this.seekTo((e.clientX - left) / width * this.getDuration(), { manual: true });
         });
     }
 
@@ -706,7 +742,7 @@ class VideoPlayer {
         v.removeEventListener('playing', this._onPlaying);
         v.removeEventListener('timeupdate', this._onTimeUpdate);
         v.removeEventListener('seeking', this._onCaptionTime);
-        v.removeEventListener('seeked', this._onCaptionTime);
+        v.removeEventListener('seeked', this._onSeeked);
         v.removeEventListener('pause', this._onPause);
         v.removeEventListener('ended', this._onEnded);
         v.removeEventListener('error', this._onError);
@@ -725,6 +761,7 @@ class VideoPlayer {
         const video = this._els.video;
         this._progressStart = 0;
         this._pendingRestoreTime = this._savedTime;
+        this._awaitingSeek = false;
         if (this._reader) this._resetTimeline();
         this._retryOnOK = false;
         this._cancelStartup();
@@ -742,6 +779,7 @@ class VideoPlayer {
     _playVideo() {
         if (this._accessPending || !this.checkSleep() || this._terminalFailure) return;
         const video = this._els.video;
+        if (this._awaitingSeek) this._seekSample = null;
         this._watchStartup(CONNECT_TIMEOUT);
         const request = video.play();
         this._playRequest = request;
@@ -771,11 +809,12 @@ class VideoPlayer {
         };
         const initialEnd = bufferedEnd();
         clearTimeout(this._startupTimer);
-        this._startupTimer = setTimeout(() => {
-            if (!this.isActive() || this._paused || document.hidden || video.ended || video.error) return;
+        const timer = this._startupTimer = setTimeout(() => {
+            if (this._startupTimer !== timer || !this.isActive() || this._paused || document.hidden || video.ended || video.error) return;
             if (!video.paused && !video.seeking && video.currentTime > this._lastPosition) {
                 this._onTimeUpdate();
-                return;
+                // An unusable sample leaves this expired timer in place.
+                if (this._startupTimer !== timer) return;
             }
             // Allow one more interval when bytes are still reaching the playhead.
             if (allowBufferGrace && (video.seeking || bufferedEnd() > initialEnd)) {
@@ -787,6 +826,8 @@ class VideoPlayer {
     }
 
     _cancelStartup() {
+        clearTimeout(this._seekPause?.timer);
+        this._seekPause = null;
         clearTimeout(this._startupTimer);
         this._startupTimer = null;
         this._playRequest = null;
@@ -827,6 +868,7 @@ class VideoPlayer {
 
         if (action === RemoteActions.BACK) {
             this._cancelInformationEffects();
+            this.cancelSeekResume();
             this.cancelPendingRetry();
             this._dispatchEvent('player:back', { input: e });
             return;
@@ -995,24 +1037,78 @@ class VideoPlayer {
     // ─── Playback Controls ───────────────────────────────────
 
     _togglePlay() {
-        if (this._paused || this._els.video.paused) this.resume();
+        if (this._paused || (this._els.video.paused && !this._seekPause)) this.resume();
         else this.pause();
     }
 
     _seek(seconds) {
-        this.seekTo(this._els.video.currentTime + seconds);
+        const position = this._awaitingSeek ? this._savedTime : this._els.video.currentTime;
+        this.seekTo(position + seconds, { manual: true });
     }
 
-    seekTo(seconds, { exact = false } = {}) {
+    _pauseForSeek() {
+        // LG can report the requested time and then land early when seeking while playing.
+        // Retire the old play promise before pause() can reject it, keeping the user's intent.
+        this._cancelStartup();
+        const video = this._els.video;
+        const pending = this._seekPause = { source: video.src };
+        pending.timer = setTimeout(() => this._releaseSeekPause(pending), SEEK_PAUSE_LIMIT);
+        if (!video.paused) video.pause();
+    }
+
+    _checkSeekPause(seeked = false) {
+        if (!this._awaitingSeek) return;
+        const video = this._els.video;
+        if (video.seeking || video.error || !this._hasCurrentMediaSource() ||
+            Math.abs(video.currentTime - this._savedTime) > SEEK_TOLERANCE) return;
+        const pending = this._seekPause;
+        if (!pending) {
+            if (!seeked) return;
+            this._awaitingSeek = false;
+            // A late seeked may arrive before the first timeupdate at the new position.
+            this._progressStart = video.currentTime;
+            if (this._startupTimer !== null) this._watchStartup(STARTUP_STALL_TIMEOUT);
+            return;
+        }
+        if (seeked) pending.seeked = true;
+        if (pending.seeked && video.readyState >= 3) {
+            this._awaitingSeek = false;
+            this._releaseSeekPause(pending);
+        }
+    }
+
+    _releaseSeekPause(pending) {
+        if (this._seekPause !== pending) return;
+        this._cancelStartup();
+        const video = this._els.video;
+        if (!this.isActive() || this._paused || this._isLive || this._retryOnOK || video.error || video.ended ||
+            this._accountCurrent?.() === false || video.src !== pending.source || !this._hasCurrentMediaSource()) return;
+        this.resume();
+    }
+
+    seekTo(seconds, { exact = false, manual = false } = {}) {
         const video = this._els.video;
         if (!video || this._accessPending || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
         const target = seekTarget(seconds, video.duration, this._reader ? video.seekable : undefined);
         if (target === null || (exact && target !== seconds)) return false;
+        const manualWebOS = manual && this._isWebOSHttp();
+        if (manualWebOS && !this._paused && !video.ended && (this._seekPause || video.paused === false)) {
+            if (!this.isActive() || this._accountCurrent?.() === false || globalThis.document?.hidden ||
+                this._retryOnOK || this._terminalFailure || this._reopenAttempt || video.error ||
+                !this._hasCurrentMediaSource() || !this.checkSleep()) return false;
+            // Let the native player reach the end without a play() that could restart it.
+            if (target < video.duration) this._pauseForSeek();
+            else if (this._seekPause) this._releaseSeekPause(this._seekPause);
+        }
         try {
             video.currentTime = target;
         } catch {
+            if (this._seekPause) this._releaseSeekPause(this._seekPause);
             return false;
         }
+        // A paused user can still seek again before the native clock reflects the last target.
+        this._awaitingSeek = manualWebOS && target < video.duration;
+        if (!manual && this._seekPause) this._releaseSeekPause(this._seekPause);
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = target;
         this._renderCaptions();
@@ -1047,7 +1143,7 @@ class VideoPlayer {
     }
 
     isPlaying() {
-        return this.isActive() && !this._paused && !this._els.video.paused && !this._els.video.ended;
+        return this.isActive() && !this._paused && (!!this._seekPause || !this._els.video.paused) && !this._els.video.ended;
     }
 
     holdControls(held) {
@@ -1092,6 +1188,7 @@ class VideoPlayer {
     }
 
     _handleEnded() {
+        if (this._awaitingSeek && !this.hasEndedVod()) return;
         this._clearCaptions();
         this._cancelStartup();
         this._syncPlayState(false);
@@ -1402,7 +1499,7 @@ class VideoPlayer {
         if (code === 3) msg = t('decodeError');
         if (code === 4) msg = t('videoLoadError');
 
-        if (eligible && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
+        if (eligible && !this._isLive && !this._awaitingSeek && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
             this._savedTime = video.currentTime || this._savedTime;
         }
         if (this._paused) {
@@ -1540,7 +1637,7 @@ class VideoPlayer {
         clearTimeout(this._overlayTimer);
 
         this._overlayTimer = null;
-        if (this._isPlaying && this._policy.controls !== 'always' && !this._selectionActive &&
+        if (this._isPlaying && !this._seekPause && this._policy.controls !== 'always' && !this._selectionActive &&
             !this._information && !this._quick?.active && !this._retryOnOK && !this._els.video.error && this._retryTimer === null) {
             this._overlayTimer = setTimeout(() => {
                 this._overlayTimer = null;

@@ -252,6 +252,7 @@ class PlayerPage {
 
     onHistoryBack() {
         if (!this._navigation && this._resumeAlert.dismiss()) return true;
+        this._player.cancelSeekResume();
         this._abortEpisodeSwitch();
         return false;
     }
