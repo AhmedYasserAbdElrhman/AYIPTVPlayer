@@ -39,3 +39,16 @@ The eighteen layouts below use English LTR and Arabic RTL and actual provider ca
 | AS-X15 | Legacy, scoped and combined builds |
 
 Report automated, simulated, browser and physical evidence separately. TV targets are 250 ms or less to visible feedback, 500 ms or less for local search and under 500 ms scrolling gap. Use three comparable trials per variant and cold plus ten warm Settings measurements. Report median, worst, misses and resource growth. Keep physical input and transport evidence separate.
+
+## Independent layouts and visual work · local extension
+
+Retain the preceding 33 cases. Add the following six observable checks. See [local evidence](independent-report.md) for coverage and limits.
+
+| ID | Observable result |
+| --- | --- |
+| AS-P01 | All 729 explicit profiles resolve. Six pickers represent 18 different screen layouts. Each of the 36 directed transitions preserves the other five choices. |
+| AS-P02 | Mixed navigation, reverse peer trips where offered, direct start and restart retain the intended destination. Player returns to the same title, episode and list anchor. Admitted routes add no provider work for presentation. |
+| AS-P03 | An explicit Sidebar survives legacy Cinematic and reload. Reset Home alone restores Cinematic with the other five intact. Section and full reset, owner/source isolation, transfer exclusion, disabled capability and compatible rollback preserve their contracts. |
+| AS-P04 | Back, hide, identity change, repeated OK, quota, stale revision, unavailable values and damaged records remain safe. Preview adds no storage work. Unrelated pending values stay deferred. |
+| AS-P05 | Both Player entries and Live preserve media ownership and History. Check overlay focus, loading, retry, terminal errors, panels, same source and fit precedence. |
+| AS-P06 | Public Login preserves field entry, SSL, Back, pointer, validation, loading, failure, verified success, stale completion, storage and erase states. |

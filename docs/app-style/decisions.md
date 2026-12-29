@@ -10,3 +10,9 @@
 ## Details scope · 28 December 2026
 
 The owner approved six additional layouts through local integration, with parallel authors and independent review. This extends the four original screens per style to six. Movie Details and Series Details follow the same App Style setting at their next mount. There is no extra choice, dependency or migration. Keep the existing admission, playback, notification, history and library contracts. The local studies and all QA data remain outside the shipping application. Keep main, push, TV and deployment outside this work.
+
+## Independent choices · 29 December 2026
+
+The owner approved three visual studies, local commits and parallel work on disjoint scopes. Six selectors supersede the previous shared layout choice. Player and Login have separate presentation updates and no layout selectors. No design assets ship. Only the owner can approve the exact protected integration and release remains outside this change.
+
+Keep the existing v1 catalogue aware of all six screen IDs even with the feature disabled. It uses existing sparse scalar validation, pending effects and owner binding. Do not allow an older unaware writer after new saves. It can drop unknown keys. Disable the capability with that compatible catalogue retained for rollback. No writes are required on read. Removing one override restores inheritance. Appearance and full preference reset clear the fallback and six overrides in one appearance write. Account reset is a separate outcome. Transfers exclude layout fields. The existing same-document queue and synchronous replacement make no cross-document or power-loss guarantee.

@@ -1,5 +1,7 @@
 # Selectable App Styles
 
+For the independent screen choices, start with the [local candidate report](independent-report.md) and the latest [progress entry](progress.md). They supersede the original single-choice scope and local authorization below. The previous integration report covers the historical baseline.
+
 Start with [progress](progress.md) and the [integration report](integration-report.md), then read [decisions](decisions.md), [architecture](architecture.md), [assignments](dependencies.md) and the relevant [handoff](parts/part-00-baseline.md). [Acceptance cases](acceptance.md) define the release scope. Retain the [Settings decisions](../settings-module/decisions.md) and [TV test plan](../lg-tv-ui-test-plan.md) except where the owner explicitly approved App Styles.
 
 ## Recovery

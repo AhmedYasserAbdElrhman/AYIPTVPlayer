@@ -32,3 +32,18 @@ Parallelize disjoint work only. Serialize shared main, global tokens, translatio
 | 22-details-quick | 19c | quick, quick-browse.css | C05 C06 |
 | 23-details-integration | 20, 21, 22 | Orchestrator, style imports, Settings, router and combined corrections | All 33 |
 | 24-details-report | 23 | Orchestrator, shared documentation | Evidence and recovery |
+
+## Independent layout extension
+
+| Part | Depends on | Author and scope |
+| --- | --- | --- |
+| 25-preflight | Baseline and historical handoffs | Orchestrator, proposal and baseline |
+| 26-style-core | 25 contract | style_core, Settings policy, persistence and bridge |
+| 27-style-picker | 26 | picker, Settings, reset controls and screen miniatures |
+| 28-style-routes | 27 and Part 18 admission | routes, composition root and route tests |
+| 29-player-visual | 26 and playback contracts | player, shared VideoPlayer, Quick Settings, PlayerPage and fit help |
+| 30-login-visual | 26 and public authentication contracts | login, form presentation and interaction |
+| 31-combined | 25–30 | Orchestrator, exact local assembly and checks |
+| 32-report | Reviewed 31 | Orchestrator, evidence and central records |
+
+Use the exact SHA ledger in [progress](progress.md). Keep offline QA and proposal artifacts outside the application.

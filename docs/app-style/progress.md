@@ -1,5 +1,23 @@
 # App Style progress
 
+## Independent choices · 29 December 2026
+
+**READY_FOR_INTEGRATION** for reviewed code, subject to owner approval of the exact local source and target. No protected branch changes. Review states here supersede the notes in the frozen author handoffs. See the [local evidence report](independent-report.md) and [dependency edges](dependencies.md).
+
+| Part | Author | Independent reviewer | Exact local commit | Verified outcome |
+| --- | --- | --- | --- | --- |
+| [25-preflight](parts/part-25-preflight.md) | Orchestrator | routes_review in 31 | `747c4ae4e76faf3c3b974d969d54b21153e72ab8` | Baseline and owner directions |
+| [26-style-core](parts/part-26-style-core.md) | style_core | core_review | `5e868c7c739a4ed615d6bee2c6e35bcedaf73112` | 912 tests |
+| [27-style-picker](parts/part-27-style-picker.md) | picker | picker_review | `bc9a87d2889567bd844e40708bddfccefa9363fc` | 924 tests |
+| [28-style-routes](parts/part-28-style-routes.md) | routes | routes_review | `6f9ab000c49a3a1b59c8d8ddb32f5dd40b48f708` | 930 tests |
+| [29-player-visual](parts/part-29-player-visual.md) | player | player_review | `736d3ec18a2e92134654775d711ad0d432469e11` | 921 tests |
+| [30-login-visual](parts/part-30-login-visual.md) | login | login_review | `0d39aa9845304e9fd0fece0d2b6bec81a1508974` | 918 tests |
+| [31-combined](parts/part-31-combined.md) | Orchestrator | routes_review | `06fcaaa67021598ba6e9c3bc1c0d019e97da3a38` | 945 tests and combined code review |
+
+The root coordinator authored Parts 25, 31 and 32. Parts 26–30 are the five reviewed implementation areas. The Part 31 reviewer checked the preflight handoff with the combination. Parts 26, 27, 29 and 30 went through CHANGES_REQUESTED and successful correction and re-review. The local report in [Part 32](parts/part-32-report.md) is UNDER_REVIEW at authorship. Resolve its exact SHA through the candidate branch and the external evidence checkpoint after commit. Only the reviewed code has the READY_FOR_INTEGRATION state here.
+
+Integration is DEFERRED pending explicit approval of the exact candidate and the protected target `e1a5feeaa45987b34c297203731bebe4b737fb57`. This extension has no integration SHA. Release is BLOCKED until the physical checks and release approvals are complete. Preserve the original owner checkout and any unrelated changes. Earlier authorization for the previous integrated version does not extend to this candidate.
+
 ## Details extension · 28 December 2026
 
 The owner authorized the six new screens, independent parallel parts and local integration only. Code is integrated at `9c8ec46e85da3822e05cf0d3f395cbcf883eb9df`. [QA and review](integration-report.md) cover all 33 local cases. The following records supersede pending author notes. Exact reporting SHA and post-merge checks belong in the workspace PROGRESS.md outside Git.
