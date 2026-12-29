@@ -254,6 +254,117 @@ for (const [keyName, target] of [['ArrowRight', 110], ['ArrowLeft', 90]]) {
     });
 }
 
+// Native currentTime starts seeking synchronously, while the decoder may keep reporting the old clock.
+async function mountSeekingVideo(t, start = 100, startPaused = false) {
+    const view = await mountWebOS(t, { stream: { ...movie, startPaused } });
+    const { video } = view;
+    const writes = [];
+    let position = start;
+    Object.defineProperty(video, 'currentTime', {
+        get: () => position,
+        set(time) {
+            writes.push(time);
+            video.seeking = true;
+            video.readyState = 1;
+        },
+    });
+    const settle = time => {
+        position = time;
+        video.seeking = false;
+        video.readyState = 3;
+        video.send('seeked');
+    };
+    return { ...view, writes, settle };
+}
+
+for (const [name, start, inputs, expected] of [
+    ['reverse to the first target', 100, ['ArrowRight', 'ArrowRight', 'ArrowLeft'], [110]],
+    ['round-trip a fractional position', 19.123456, ['ArrowRight', 'ArrowRight', 'ArrowLeft'], [19.123456 + 10]],
+    ['reverse to the original position', 100, ['ArrowRight', 'ArrowLeft'], [110, 100]],
+    ['accumulate fast and normal steps', 100, ['ArrowRight', 'PageUp', 'PageUp', 'ArrowLeft'], [110, 160]],
+    ['reach the end', 285, ['ArrowRight', 'ArrowRight', 'ArrowRight'], [295, 300]],
+    ['stay at the end', 295, ['ArrowRight', 'ArrowRight'], [300]],
+]) {
+    test('webOS VOD coalesces a synchronous burst to ' + name, async t => {
+        const { key, writes, play, settle, page } = await mountSeekingVideo(t, start);
+        inputs.forEach(key);
+        assert.deepEqual(writes, [expected[0]]);
+        assert.equal(page.getRecoveryState().currentTime, expected.at(-1));
+        await Promise.resolve();
+        assert.deepEqual(writes, expected);
+        settle(expected.at(-1));
+        assert.equal(play.mock.callCount(), start === 295 ? 1 : 2);
+    });
+}
+
+for (const startPaused of [false, true]) {
+    test('webOS VOD keeps a paused burst target across pointer and keys, startPaused ' + startPaused, async t => {
+        const { key, node, writes, video, play, settle } = await mountSeekingVideo(t, 100, startPaused);
+        key('ArrowRight');
+        const track = node('progress-track');
+        track.getBoundingClientRect = () => ({ left: 0, width: 300 });
+        track.send('click', { clientX: 150 });
+        key('PageDown');
+        if (!startPaused) key('Enter');
+        await Promise.resolve();
+        assert.deepEqual(writes, [110, 120]);
+        settle(120);
+        assert.equal(video.paused, true);
+        assert.equal(play.mock.callCount(), startPaused ? 0 : 1);
+    });
+}
+
+for (const [name, retire] of [
+    ['Back', ({ key }) => key('Back')],
+    ['background', ({ page }) => { page.onBackground(); page.onForeground(); }],
+    ['access verification', ({ page }) => { page._player.setAccessPending(true); page._player.setAccessPending(false); }],
+    ['expired account', ({ page }) => { page._accountCurrent = () => false; }],
+    ['source replacement', ({ page }) => page._player.load({ ...movie, startPaused: true, mode: 'fullscreen' })],
+    ['a media error', ({ video }) => { video.error = { code: 2 }; video.send('error'); }],
+    ['destroy', ({ page }) => page.destroy()],
+]) {
+    test('webOS VOD retires a queued burst on ' + name, async t => {
+        const view = await mountSeekingVideo(t);
+        const { key, writes, play } = view;
+        key('ArrowRight');
+        key('ArrowRight');
+        retire(view);
+        const before = writes.slice();
+        await Promise.resolve();
+        assert.deepEqual(writes, before);
+        assert.ok(!writes.includes(120));
+        assert.equal(play.mock.callCount(), 1);
+    });
+}
+
+test('webOS VOD pause inside a burst keeps the last target without replaying an intermediate seek', async t => {
+    const { key, writes, play, video } = await mountSeekingVideo(t);
+    ['ArrowRight', 'ArrowRight', 'Enter', 'ArrowLeft'].forEach(key);
+    await Promise.resolve();
+    assert.deepEqual(writes, [110]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, true);
+});
+
+test('webOS VOD pausing a burst at the duration boundary suppresses replay', async t => {
+    const { key, writes, play, video } = await mountSeekingVideo(t, 285);
+    ['ArrowRight', 'ArrowRight', 'Enter'].forEach(key);
+    await Promise.resolve();
+    assert.deepEqual(writes, [295, 300]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, true);
+});
+
+test('webOS VOD explicit play starts once at the final paused burst target', async t => {
+    const { key, writes, play, settle, video } = await mountSeekingVideo(t, 100, true);
+    ['ArrowRight', 'ArrowRight', 'Enter'].forEach(key);
+    await Promise.resolve();
+    settle(120);
+    assert.deepEqual(writes, [110, 120]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, false);
+});
+
 test('webOS VOD rapid keys and pointer supersede stale positions and queued completions', async t => {
     const { video, play, key, timers, node, seek } = await mountWebOS(t, {
         values: { 'player.seekSeconds': 15, 'player.fastSeekSeconds': 60 },

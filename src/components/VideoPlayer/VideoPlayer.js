@@ -112,6 +112,7 @@ class VideoPlayer {
         this._savedTime = 0; // position to restore after retry
         this._pendingRestoreTime = 0;
         this._seekPause = null;
+        this._queuedSeek = null;
         this._awaitingSeek = false;
         this._playRequest = null;
         this._startupTimer = null;
@@ -409,14 +410,17 @@ class VideoPlayer {
     getLiveOutput() { return this._activeLiveOutput; }
 
     /** Returns whether playback was requested, including a pending automatic retry. */
-    pause() {
-        if (!this.isActive() || this._paused) return false;
+    pause({ keepQueuedSeek = false } = {}) {
+        if (!this.isActive() || this._paused) {
+            this._queuedSeek = null;
+            return false;
+        }
         const video = this._els.video;
         const wasActive = !this._terminalFailure && !video.ended &&
             ((!video.error && !this._retryOnOK) || this._retryTimer !== null || this._reopenAttempt !== null);
         this._paused = true;
         this._cancelInformationEffects();
-        this._cancelStartup();
+        this._cancelStartup(keepQueuedSeek);
         this._cancelRetry();
         this._showLoading(false);
         video.pause();
@@ -485,6 +489,7 @@ class VideoPlayer {
     }
 
     cancelSeekResume() {
+        this._queuedSeek = null;
         if (this._seekPause) this.pause();
     }
 
@@ -610,7 +615,7 @@ class VideoPlayer {
 
     getRecoveryTime() {
         // A pending seek/retry is a valid restart target, but isn't watched progress.
-        return this.getCurrentTime() || this._savedTime;
+        return this._queuedSeek?.target ?? (this.getCurrentTime() || this._savedTime);
     }
 
     getDuration() {
@@ -825,7 +830,8 @@ class VideoPlayer {
         }, delay);
     }
 
-    _cancelStartup() {
+    _cancelStartup(keepQueuedSeek = false) {
+        if (!keepQueuedSeek) this._queuedSeek = null;
         clearTimeout(this._seekPause?.timer);
         this._seekPause = null;
         clearTimeout(this._startupTimer);
@@ -1037,13 +1043,41 @@ class VideoPlayer {
     // ─── Playback Controls ───────────────────────────────────
 
     _togglePlay() {
-        if (this._paused || (this._els.video.paused && !this._seekPause)) this.resume();
-        else this.pause();
+        if (this._paused || (this._els.video.paused && !this._seekPause)) {
+            this._flushSeek();
+            this.resume();
+        } else this.pause({ keepQueuedSeek: true });
     }
 
     _seek(seconds) {
-        const position = this._awaitingSeek ? this._savedTime : this._els.video.currentTime;
+        const position = this._queuedSeek?.target ?? (this._awaitingSeek ? this._savedTime : this._els.video.currentTime);
         this.seekTo(position + seconds, { manual: true });
+    }
+
+    _queueSeek(target) {
+        // A rapid A → B → A can leave the native decoder stuck seeking. Keep the first
+        // write immediate and submit only a changed final target at the microtask checkpoint.
+        const same = Math.abs(target - this._savedTime) < 1e-9; // fractional step round-off only
+        if (this._queuedSeek) {
+            this._queuedSeek.target = same ? this._savedTime : target;
+            return;
+        }
+        if (same) return;
+        const queued = this._queuedSeek = { target, source: this._els.video.src };
+        Promise.resolve().then(() => {
+            if (this._queuedSeek === queued) this._flushSeek();
+        });
+    }
+
+    _flushSeek() {
+        const queued = this._queuedSeek;
+        this._queuedSeek = null;
+        if (!queued || queued.target === this._savedTime) return;
+        const video = this._els.video;
+        if (!this.isActive() || video.src !== queued.source || !this._hasCurrentMediaSource() ||
+            video.error || video.ended || globalThis.document?.hidden || this._accountCurrent?.() === false ||
+            this._retryOnOK || this._terminalFailure || this._reopenAttempt || !this.checkSleep()) return;
+        this.seekTo(queued.target, { manual: true, exact: true, coalesce: false });
     }
 
     _pauseForSeek() {
@@ -1057,7 +1091,7 @@ class VideoPlayer {
     }
 
     _checkSeekPause(seeked = false) {
-        if (!this._awaitingSeek) return;
+        if (!this._awaitingSeek || (this._queuedSeek && this._queuedSeek.target !== this._savedTime)) return;
         const video = this._els.video;
         if (video.seeking || video.error || !this._hasCurrentMediaSource() ||
             Math.abs(video.currentTime - this._savedTime) > SEEK_TOLERANCE) return;
@@ -1086,12 +1120,17 @@ class VideoPlayer {
         this.resume();
     }
 
-    seekTo(seconds, { exact = false, manual = false } = {}) {
+    seekTo(seconds, { exact = false, manual = false, coalesce = true } = {}) {
         const video = this._els.video;
         if (!video || this._accessPending || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
         const target = seekTarget(seconds, video.duration, this._reader ? video.seekable : undefined);
         if (target === null || (exact && target !== seconds)) return false;
         const manualWebOS = manual && this._isWebOSHttp();
+        if (manualWebOS && coalesce && this._awaitingSeek && video.seeking) {
+            this._queueSeek(target);
+            return true;
+        }
+        this._queuedSeek = null;
         if (manualWebOS && !this._paused && !video.ended && (this._seekPause || video.paused === false)) {
             if (!this.isActive() || this._accountCurrent?.() === false || globalThis.document?.hidden ||
                 this._retryOnOK || this._terminalFailure || this._reopenAttempt || video.error ||
@@ -1107,7 +1146,7 @@ class VideoPlayer {
             return false;
         }
         // A paused user can still seek again before the native clock reflects the last target.
-        this._awaitingSeek = manualWebOS && target < video.duration;
+        this._awaitingSeek = manualWebOS && (target < video.duration || video.seeking);
         if (!manual && this._seekPause) this._releaseSeekPause(this._seekPause);
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = target;
