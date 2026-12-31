@@ -157,21 +157,27 @@
     gap: 16px;
 }
 
-/* ── Channel Nav Buttons (prev/next) — visible only in live mode ── */
+/* ── Previous / Next Buttons ── */
 
 .vplayer__nav-btn {
     display: none;
     width: 44px;
     height: 44px;
+    padding: 0;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.15);
     border: none;
-    color: var(--text-primary);
-    font-size: calc(18px * var(--text-scale, 1));
-    line-height: 1;
+    color: #fff;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+}
+
+.vplayer__nav-btn svg {
+    display: block;
+    width: 49%;
+    height: 49%;
+    pointer-events: none;
 }
 
 .vplayer--live:not(.vplayer--no-channel-nav) .vplayer__nav-btn,
@@ -452,3 +458,265 @@
 .vplayer--mini .vplayer__captions[data-size="125"] { font-size: 20px; }
 .vplayer--mini .vplayer__captions[data-size="150"] { font-size: 24px; }
 .vplayer--mini .vplayer__captions[data-position="top"] { bottom: auto; }
+
+/* Fullscreen chrome shares the native video and the Live preview component. */
+.vplayer--fullscreen {
+    --player-panel: #121421;
+    --player-focus: var(--border-focus, #77e5ff);
+    --player-panel-line: var(--appearance-outline, #626579);
+    --player-button-size: min(82px, 7.6vh);
+    --player-title-size: calc(min(64px, 6vh) * var(--text-scale, 1));
+    --player-subtitle-size: calc(min(34px, 3.2vh) * var(--text-scale, 1));
+    --player-gutter: calc(var(--safe-area-x) + 2vw);
+    --player-controls-bottom: calc(var(--safe-area-y) + 3.2vh);
+}
+
+.vplayer--fullscreen .vplayer__transport {
+    position: relative;
+    background: linear-gradient(to bottom, #0b0c16db, #0b0c16fc);
+}
+
+.vplayer--fullscreen .vplayer__transport::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    left: 0;
+    right: 0;
+    height: 24vh;
+    background: linear-gradient(to bottom, transparent, #0b0c16db);
+    pointer-events: none;
+}
+
+.vplayer--fullscreen .vplayer__overlay:not(.vplayer__overlay--visible),
+.vplayer--fullscreen .vplayer__overlay[aria-hidden="true"] {
+    visibility: hidden;
+}
+
+.vplayer--fullscreen .vplayer__info,
+.vplayer--fullscreen .vplayer__controls {
+    padding-inline: var(--player-gutter);
+}
+
+.vplayer--fullscreen .vplayer__info {
+    padding-bottom: 4.5vh;
+    transform: none;
+    transition: none;
+}
+
+.vplayer--fullscreen .vplayer__title,
+.vplayer--fullscreen .vplayer__subtitle {
+    color: #fafaff;
+    line-height: 1.2;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.vplayer--fullscreen .vplayer__title {
+    font-size: var(--player-title-size);
+}
+
+.vplayer--fullscreen .vplayer__subtitle {
+    font-size: var(--player-subtitle-size);
+    margin-top: .4em;
+}
+
+.vplayer--fullscreen .vplayer__subtitle:empty { display: none; }
+
+.vplayer--fullscreen .vplayer__controls {
+    background: none;
+    padding-bottom: var(--player-controls-bottom);
+}
+
+.vplayer--fullscreen .vplayer__progress-track {
+    height: max(8px, 1.1vh);
+    margin-bottom: 3.7vh;
+    background: var(--appearance-progress-track, #ffffff60);
+}
+
+.vplayer--fullscreen .vplayer__progress-fill { position: relative; }
+
+.vplayer--fullscreen .vplayer__progress-fill::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    width: max(16px, 2.4vh);
+    height: max(16px, 2.4vh);
+    border: 1px solid #151523;
+    border-radius: 50%;
+    background: #fff;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.vplayer--fullscreen .vplayer__controls-row {
+    display: flex;
+    gap: clamp(10px, 1.2vw, 24px);
+}
+
+.vplayer--fullscreen .vplayer__controls-row button {
+    width: var(--player-button-size);
+    height: var(--player-button-size);
+    min-width: 0;
+    min-height: 0;
+    flex: 0 0 auto;
+    border: 2px solid #67697b;
+    border-radius: 50%;
+    padding: 0;
+    background: #191b2a;
+    color: #fff;
+    cursor: pointer;
+}
+
+.vplayer--fullscreen .vplayer__controls-row .vplayer__play-btn,
+.vplayer--fullscreen .vplayer__controls-row button:focus {
+    background: var(--appearance-button-start, #5942b8);
+}
+
+.vplayer--fullscreen .vplayer__controls-row button:focus {
+    outline: none;
+    box-shadow: 0 0 0 3px #11111c, 0 0 0 calc(3px + var(--focus-width, 3px)) var(--player-focus, #fff);
+}
+
+.vplayer--fullscreen .vplayer__info-btn { margin-left: auto; }
+
+.vplayer--fullscreen .vplayer__info-btn svg,
+.vplayer--fullscreen .vplayer__quick-btn svg {
+    display: block;
+    margin: auto;
+    width: 49%;
+    height: 49%;
+}
+
+.vplayer--fullscreen .vplayer__play-icon {
+    color: #fff;
+    font-size: calc(var(--player-button-size) * .37);
+}
+
+.vplayer--fullscreen .vplayer__time-info {
+    margin-left: .65vw;
+    gap: .6em;
+    white-space: nowrap;
+}
+
+.vplayer--fullscreen .vplayer__time-info span {
+    color: #c9cadd;
+    font-size: calc(min(30px, 2.9vh) * var(--text-scale, 1));
+}
+
+.vplayer--fullscreen .vplayer__time-info .vplayer__time-current { color: #fff; }
+
+.vplayer__loading-text { display: none; }
+
+.vplayer--fullscreen .vplayer__loading {
+    background: #090a122e;
+    z-index: 4;
+    pointer-events: none;
+}
+
+.vplayer--fullscreen .vplayer__loading-card {
+    display: flex;
+    align-items: center;
+    gap: .7em;
+    padding: .75em 1.2em;
+    border: 1px solid var(--player-panel-line);
+    border-radius: var(--radius-lg);
+    background: var(--player-panel);
+    color: #fff;
+    font-size: var(--font-size-xl);
+}
+
+.vplayer--fullscreen .vplayer__loading-text { display: inline; }
+
+.vplayer--fullscreen .vplayer__spinner {
+    width: 1.6em;
+    height: 1.6em;
+    border-color: #68697c;
+    border-top-color: var(--accent, #ab91ff);
+}
+
+.vplayer__error-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+}
+
+.vplayer--mini .vplayer__error-retry { display: none; }
+
+.vplayer--fullscreen .vplayer__error,
+.vplayer--fullscreen .vplayer__stream-info,
+.vplayer--fullscreen .vplayer__next-prompt {
+    background: #08091488;
+}
+
+.vplayer--fullscreen .vplayer__error-card,
+.vplayer--fullscreen .vplayer__stream-card {
+    width: min(730px, calc(100% - 2 * var(--safe-area-x)));
+    max-height: calc(100% - 2 * var(--safe-area-y));
+    overflow: auto;
+    padding: min(48px, 4.4vh) min(64px, 4vw);
+    border: 2px solid var(--player-panel-line);
+    border-radius: var(--radius-xl);
+    background: var(--player-panel);
+    color: #fafaff;
+    text-align: center;
+}
+
+.vplayer--fullscreen .vplayer__error-icon { display: none; }
+
+.vplayer--fullscreen .vplayer__error-text,
+.vplayer--fullscreen .vplayer__stream-card h2 {
+    font-size: var(--font-size-2xl);
+    line-height: 1.25;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.vplayer--fullscreen .vplayer__stream-values,
+.vplayer--fullscreen .vplayer__next-countdown {
+    margin: .8em 0 0;
+    color: #cecfe1;
+    font-size: var(--font-size-xl);
+    overflow-wrap: anywhere;
+}
+
+.vplayer--fullscreen .vplayer__next-actions {
+    justify-content: space-evenly;
+    margin-top: 1.4em;
+}
+
+.vplayer--fullscreen .vplayer__stream-close { margin-top: 1.4em; }
+
+.vplayer--fullscreen .vplayer__next-play,
+.vplayer--fullscreen .vplayer__error-retry,
+.vplayer--fullscreen .vplayer__live-reconnect,
+.vplayer--fullscreen .vplayer__stream-close {
+    background: var(--appearance-button-start, #5942b8);
+    color: #fff;
+}
+
+.vplayer--fullscreen .vplayer__stream-card button:focus,
+.vplayer--fullscreen .vplayer__error-card button:focus,
+.vplayer__sleep--fullscreen button:focus {
+    outline: var(--focus-width, 3px) solid var(--player-focus, #fff);
+    outline-offset: 3px;
+}
+
+.vplayer__sleep.vplayer__sleep--fullscreen {
+    inset-block-start: var(--safe-area-y);
+    inset-inline-start: var(--safe-area-x);
+    max-width: calc(100% - 2 * var(--safe-area-x));
+    border-color: var(--appearance-outline, #626579);
+    border-radius: var(--radius-lg);
+    background: #121421;
+    font-size: var(--font-size-lg);
+}
+
+.vplayer--fullscreen .vplayer__captions { z-index: 4; }
+
+.vplayer--fullscreen .vplayer__overlay--visible ~ .vplayer__captions:not([data-position="top"]) {
+    bottom: calc(var(--player-controls-bottom) + var(--player-button-size) + 11vh +
+        var(--player-title-size) + var(--player-subtitle-size));
+}

@@ -1,0 +1,193 @@
+/* Sidebar Details uses the shared header, artwork, actions and episode window. */
+.details-page[data-style=sidebar][data-kind=movie] .details-content {
+    grid-template-columns: 552px minmax(0, 1fr);
+    grid-template-rows: 736px;
+    grid-template-areas: "poster summary";
+    align-content: center;
+    column-gap: 64px;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-poster {
+    height: 736px;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-summary {
+    max-width: 1040px;
+    gap: 22px;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-title {
+    font-size: calc(70px * var(--detail-scale));
+    line-height: 1.2;
+    max-height: 2.4em;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-content {
+    grid-template-columns: 392px 240px minmax(0, 1fr);
+    grid-template-rows: minmax(356px, max-content) minmax(0, 1fr);
+    grid-template-areas:
+        "poster summary summary"
+        "poster seasons episodes";
+    gap: 28px 32px;
+    padding-block-start: 44px;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-poster {
+    height: calc(392px * 4 / 3);
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-summary {
+    justify-content: flex-start;
+    gap: 14px;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-title {
+    font-size: calc(56px * var(--detail-scale));
+    line-height: 1.2;
+    max-height: 2.4em;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-plot {
+    font-size: calc(25px * var(--detail-scale));
+    line-height: 1.5;
+    max-height: 3em;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-meta,
+.details-page[data-style=sidebar][data-kind=series] .details-meta {
+    flex-wrap: wrap;
+    gap: 6px 16px;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-meta bdi,
+.details-page[data-style=sidebar][data-kind=series] .details-meta bdi {
+    max-width: 55%;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] #details-actions,
+.details-page[data-style=sidebar][data-kind=series] #details-actions {
+    gap: 10px 14px;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] #details-actions {
+    flex-wrap: wrap;
+}
+
+.details-page[data-style=sidebar][data-kind=series] #details-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] #details-actions button,
+.details-page[data-style=sidebar][data-kind=series] #details-actions button {
+    min-height: 74px;
+    padding: 12px 20px;
+    font-size: calc(22px * var(--detail-scale));
+    line-height: 1.2;
+    text-align: start;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] #details-actions .details-play,
+.details-page[data-style=sidebar][data-kind=series] #details-actions .details-play {
+    padding-inline: 28px;
+}
+
+.details-page[data-style=sidebar][data-kind=series] #details-actions button {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.details-page[data-style=sidebar][data-kind=series] #details-actions .details-play--continue {
+    flex-shrink: 1;
+    min-width: calc(155px * var(--detail-scale));
+    max-width: 43%;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-play--continue span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    min-width: 0;
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-reset,
+.details-page[data-style=sidebar][data-kind=series] .details-reset,
+.details-page[data-style=sidebar][data-kind=movie] .details-fav--active,
+.details-page[data-style=sidebar][data-kind=series] .details-fav--active {
+    color: var(--text-secondary);
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-reset svg,
+.details-page[data-style=sidebar][data-kind=series] .details-reset svg {
+    color: var(--text-error);
+}
+
+.details-page[data-style=sidebar][data-kind=movie] .details-fav--active svg,
+.details-page[data-style=sidebar][data-kind=series] .details-fav--active svg {
+    fill: var(--text-error);
+    stroke: var(--text-error);
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-seasons {
+    flex-direction: column;
+    align-self: stretch;
+    gap: 8px;
+    padding: 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-seasons::-webkit-scrollbar {
+    display: none;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-season-btn {
+    min-height: 68px;
+    padding: 10px 12px;
+    background: var(--bg-card);
+    border-color: var(--border);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-season-btn--active {
+    background: linear-gradient(135deg, var(--appearance-button-start, var(--bg-input-focus)),
+        var(--appearance-button-end, var(--bg-input-focus)));
+    color: var(--text-primary);
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-episodes {
+    line-height: 1.3;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-ep {
+    padding-block: 6px;
+    background: var(--bg-card);
+    border-color: var(--border);
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-ep.focused {
+    background: var(--bg-input-focus);
+    border-color: var(--border-focus);
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-ep__body {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-ep__title {
+    flex: 1;
+    line-height: 1.18;
+}
+
+.details-page[data-style=sidebar][data-kind=series] .details-ep__duration {
+    flex: none;
+    margin-top: 0;
+    font-variant-numeric: tabular-nums;
+}

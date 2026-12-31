@@ -1,0 +1,251 @@
+/* Quick Browse · Compact summaries and a virtual series grid */
+.details-page[data-style=quick-browse] {
+    --quick-card-inset: 36px;
+    --quick-poster-width: 346px;
+}
+
+.details-page[data-style=quick-browse] .details-title,
+.details-page[data-style=quick-browse] .details-plot,
+.details-page[data-style=quick-browse] .details-ep__title {
+    text-align: match-parent;
+}
+
+.details-page[data-style=quick-browse] .details-meta {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.details-page[data-style=quick-browse] #details-actions {
+    gap: 10px;
+}
+
+.details-page[data-style=quick-browse] #details-actions button {
+    min-height: 72px;
+    padding-inline: 20px;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    font-size: calc(23px * var(--detail-scale));
+    line-height: 1.25;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: normal;
+}
+
+.details-page[data-style=quick-browse] #details-actions .details-play {
+    padding-inline: 24px;
+}
+
+.details-page[data-style=quick-browse] #details-actions .details-play--continue {
+    max-width: 38%;
+}
+
+.details-page[data-style=quick-browse] #details-actions .details-play--continue span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    min-width: 0;
+    white-space: normal;
+}
+
+.details-page[data-style=quick-browse] .details-summary .details-fav--active,
+.details-page[data-style=quick-browse] .details-summary .details-reset:not(.focused) {
+    color: var(--text-secondary);
+}
+
+.details-page[data-style=quick-browse] .details-summary .details-reset svg,
+.details-page[data-style=quick-browse] .details-summary .details-fav--active svg {
+    color: var(--text-error);
+}
+
+.details-page[data-style=quick-browse] .details-summary .details-fav--active svg {
+    fill: currentColor;
+    stroke: currentColor;
+}
+
+.details-page[data-style=quick-browse] .details-summary .details-reset.focused {
+    box-shadow: none;
+}
+
+/* Movie summary controls share a card with the poster. The story uses a full row below it. */
+.details-page[data-style=quick-browse][data-kind=movie] .details-content {
+    flex: 0 1 auto;
+    grid-template-columns: calc(var(--quick-poster-width) + 2 * var(--quick-card-inset)) minmax(0, 1fr);
+    grid-template-rows:
+        [card-start] minmax(var(--quick-card-inset), 1fr)
+        [title] auto
+        [meta] auto
+        [progress] auto
+        [actions] auto
+        [loading] auto
+        minmax(var(--quick-card-inset), 1fr)
+        [card-end story-heading] auto
+        [story] minmax(0, auto);
+    gap: 0;
+    align-items: start;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-content::before {
+    content: "";
+    grid-column: 1 / -1;
+    grid-row: card-start / card-end;
+    align-self: stretch;
+    background: var(--appearance-card, var(--bg-card));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-poster {
+    grid-column: 1;
+    grid-row: card-start / card-end;
+    inline-size: var(--quick-poster-width);
+    margin: var(--quick-card-inset);
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-summary {
+    display: contents;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-summary > :not(.details-plot):not(.details-story-label) {
+    grid-column: 2;
+    min-width: 0;
+    margin-inline-end: var(--quick-card-inset);
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-title {
+    grid-row: title;
+    width: auto;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-meta {
+    grid-row: meta;
+    margin-block-start: 18px;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-progress {
+    grid-row: progress;
+    max-width: calc(100% - var(--quick-card-inset));
+    margin-block-start: 22px;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] #details-actions {
+    grid-row: actions;
+    justify-self: stretch;
+    margin-block-start: 18px;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-loading {
+    grid-row: loading;
+    justify-self: start;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-story-label {
+    display: block;
+    grid-column: 1 / -1;
+    grid-row: story-heading;
+    color: var(--text-primary);
+    font-size: calc(26px * var(--detail-scale));
+    font-weight: var(--weight-700, 700);
+    margin-block: 34px 12px;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-story-label[hidden] {
+    display: none;
+}
+
+.details-page[data-style=quick-browse][data-kind=movie] .details-plot {
+    grid-column: 1 / -1;
+    grid-row: story;
+    align-self: stretch;
+    max-width: 100%;
+    min-height: 0;
+}
+
+/* Series controls sit above full-width seasons and episodes in reading order. */
+.details-page[data-style=quick-browse][data-kind=series] .details-content {
+    grid-template-columns: 246px minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+        "poster summary"
+        "seasons seasons"
+        "episodes episodes";
+    gap: 20px 40px;
+}
+
+.details-page[data-style=quick-browse][data-kind=series] .details-summary {
+    gap: 14px;
+}
+
+.details-page[data-style=quick-browse][data-kind=series] #details-actions {
+    width: 100%;
+}
+
+.details-page[data-style=quick-browse][data-kind=series] .details-title {
+    font-size: calc(54px * var(--detail-scale));
+}
+
+.details-page[data-style=quick-browse][data-kind=series] .details-plot {
+    font-size: calc(25px * var(--detail-scale));
+}
+
+.details-page[data-style=quick-browse] .details-seasons {
+    overflow-x: auto;
+    overflow-y: hidden;
+    align-items: center;
+    gap: 12px;
+}
+
+.details-page[data-style=quick-browse] .details-season-btn {
+    min-inline-size: 160px;
+    min-block-size: 64px;
+    padding-inline: 20px;
+}
+
+.details-page[data-style=quick-browse] .details-season-btn--active {
+    border-color: var(--appearance-accent-ink, var(--accent-hover));
+}
+
+.details-page[data-style=quick-browse] .vlist__row {
+    grid-template-columns: repeat(var(--episode-columns), minmax(0, 1fr));
+    gap: 16px;
+    padding-block-end: 14px;
+}
+
+.details-page[data-style=quick-browse] .details-ep {
+    padding: 8px 16px;
+    gap: 12px;
+    line-height: 1.3;
+}
+
+.details-page[data-style=quick-browse] .details-ep__body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+}
+
+.details-page[data-style=quick-browse] .details-ep__title {
+    grid-column: 1;
+    min-width: 0;
+}
+
+.details-page[data-style=quick-browse] .details-ep.focused .details-ep__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.details-page[data-style=quick-browse] .details-ep__duration {
+    grid-column: 2;
+    max-width: 9ch;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.details-page[data-style=quick-browse] .details-ep__play {
+    display: none;
+}

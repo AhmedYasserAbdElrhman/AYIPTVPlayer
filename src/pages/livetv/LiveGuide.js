@@ -1,13 +1,12 @@
 import EpgService from '../../api/EpgService.js';
 import EpgEntry from '../../models/EpgEntry.js';
 import { archiveRequest, guideCorrection, nowNext } from '../../services/GuidePolicy.js';
+import GuideWindow, { GUIDE_SETTLE_MS } from '../../services/GuideWindow.js';
 import { translate as t } from '../../i18n/translate.js';
 import { formatters, isRtl } from '../../i18n/formatters.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
 import { RemoteActions as Keys } from '../../input/RemoteActions.js';
 import navigation from '../../utils/WebOSBackHandler.js';
-
-const SETTLE = 200;
 
 function programTitle(entry) {
     const title = document.createElement('bdi');
@@ -16,8 +15,23 @@ function programTitle(entry) {
 }
 
 export default class LiveGuide {
-    constructor({ root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, verifyChannel, catchup, playArchive, restoreFocus }) {
-        Object.assign(this, { root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel, verifyChannel, catchup, playArchive, restoreFocus });
+    constructor({ root, summary, actions, open, refresh, dialog, values, current, providerZone, allowChannel,
+        verifyChannel, allowVisibleChannels = () => !verifyChannel, remainingChannel, catchup, playArchive, restoreFocus }) {
+        Object.assign(this, { root, summary, actions, open, refresh, dialog, values, current, providerZone,
+            allowChannel, verifyChannel, allowVisibleChannels, catchup, playArchive, restoreFocus });
+        this.guideWindow = new GuideWindow({
+            current: () => !!this.visibleChange && this._visibleAllowed() && !this.layer && this.current() && !document.hidden,
+            allowChannel,
+            verify: verifyChannel && ((channel, active, signal) => this._verify(channel, active, signal)),
+            remaining: remainingChannel,
+            options: (request, active, force) => this._options(request, active, force),
+            offsetMinutes: () => this.values['guide.offsetMinutes'],
+            changed: () => {
+                if (!this.visibleChange) return;
+                this._syncWindowSummary();
+                this.visibleChange();
+            },
+        });
         this.keydown = event => this._onKey(event);
         this.focusin = event => {
             if (this.layer && !this.dialog.contains(event.target)) this.layer.close.focus();
@@ -26,7 +40,51 @@ export default class LiveGuide {
         this.refresh.addEventListener('click', () => this.refreshSummary());
     }
 
+    setVisibleChannels(channels, onChange) {
+        if (!this._visibleAllowed() || typeof onChange !== 'function') {
+            this.clearVisibleChannels();
+            return false;
+        }
+        if (this.layer || !this.current() || document.hidden) {
+            this.guideWindow.clear();
+            return false;
+        }
+        this._cancelSummary();
+        const starting = !this.visibleChange;
+        this.visibleChange = onChange;
+        if (starting) this._syncWindowSummary();
+        this.guideWindow.update(channels);
+        return true;
+    }
+
+    getVisiblePrograms(streamId) {
+        return this.guideWindow.get(streamId)?.listing ?? null;
+    }
+
+    clearVisibleChannels() {
+        const onChange = this.visibleChange;
+        if (!onChange) return;
+        this.visibleChange = null;
+        this.guideWindow.clear();
+        this._clearSummary();
+        this._paintSummary();
+        this._scheduleSummary();
+        onChange();
+    }
+
+    _visibleAllowed() {
+        return !this.destroyed && this.values['guide.mode'] === 'channel' && this.allowVisibleChannels();
+    }
+
+    _syncWindowSummary() {
+        const row = this.guideWindow.get(this.channel?.stream_id);
+        this.verified = row?.verified ?? null;
+        this.short = row?.short ?? null;
+        this._paintSummary();
+    }
+
     select(channel) {
+        if (this.destroyed) return;
         if (channel && !this.allowChannel(channel)) channel = null;
         if (this.channel === channel) return;
         this._cancelSummary();
@@ -34,13 +92,23 @@ export default class LiveGuide {
         this.short = null;
         this.verified = null;
         this.painted = null;
-        this._paintSummary();
-        if (channel && this.current() && !document.hidden) {
-            this.timer = setTimeout(() => this._loadSummary(false), SETTLE);
+        if (this.visibleChange) this._syncWindowSummary();
+        else {
+            this._paintSummary();
+            this._scheduleSummary();
+        }
+    }
+
+    _scheduleSummary() {
+        if (this.channel && this.allowChannel(this.channel) && this.current() && !document.hidden && !this.destroyed &&
+            this.values['guide.mode'] !== 'off') {
+            this.timer = setTimeout(() => this._loadSummary(false), GUIDE_SETTLE_MS);
         }
     }
 
     recheck() {
+        if (this.visibleChange && !this._visibleAllowed()) this.clearVisibleChannels();
+        else this.guideWindow.recheck();
         if (this.layer && !this.allowChannel(this.layer.channel)) {
             this.layer.afterClose = null;
             this.layer.list.textContent = '';
@@ -58,15 +126,21 @@ export default class LiveGuide {
     }
 
     refreshSummary() {
+        if (this.visibleChange) {
+            if (this.channel && this.allowChannel(this.channel)) return this.guideWindow.refresh(this.channel.stream_id);
+            return;
+        }
         return this._loadSummary(true);
     }
 
     async _loadSummary(force) {
-        if (!this.channel || !this.allowChannel(this.channel) || !this.current() || document.hidden) return;
+        if (this.destroyed || this.visibleChange || !this.channel ||
+            !this.allowChannel(this.channel) || !this.current() || document.hidden) return;
         this._cancelSummary();
         const channel = this.channel;
         const request = this.request = new AbortController();
-        const active = () => this.request === request && this.current() && !document.hidden && this.allowChannel(channel);
+        const active = () => this.request === request && !request.signal.aborted &&
+            this.current() && !document.hidden && this.allowChannel(channel);
         if (this.verifyChannel) {
             this._clearSummary();
             const verified = await this._verify(channel, active, request.signal);
@@ -76,10 +150,12 @@ export default class LiveGuide {
         }
         const permitted = () => active() && (!this.verified || this.allowChannel(this.verified));
         this._paintSummary();
-        const data = await EpgService.getShortEpg(channel.stream_id, null, this._options(request, permitted, force));
+        const data = await this.guideWindow.run(request.signal, () => {
+            if (permitted()) return EpgService.getShortEpg(channel.stream_id, null, this._options(request, permitted, force));
+        });
         if (!permitted()) return;
         this.request = null;
-        this.short = this._entries(data);
+        this.short = this._entries(data ?? {});
         this._paintSummary();
     }
 
@@ -108,11 +184,12 @@ export default class LiveGuide {
     }
 
     _paintSummary() {
-        const selected = !!this.channel;
+        const selected = !!this.channel && this.current() && !document.hidden && this.allowChannel(this.channel) &&
+            (!this.verified || this.allowChannel(this.verified));
         this.summary.hidden = !selected;
         if (this.actions) this.actions.hidden = !selected;
         this.open.hidden = !selected || this.values['guide.mode'] !== 'channel';
-        this.refresh.hidden = !selected;
+        this.refresh.hidden = !selected || !!this.visibleChange && !this.guideWindow.get(this.channel.stream_id);
         if (!selected || this.verifyChannel && !this.verified) {
             this._clearSummary();
             return;
@@ -121,7 +198,8 @@ export default class LiveGuide {
         this.open.setAttribute('aria-label', t('guideOpen') + ' · ' + channelName);
         this.refresh.setAttribute('aria-label', t('guideRefresh') + ' · ' + channelName);
         if (!this.short?.entries.length) {
-            this.summary.textContent = t(this.short ? 'guideUnavailable' : 'guideLoading') +
+            this.summary.textContent = t(this.short || this.visibleChange && this.refresh.hidden
+                ? 'guideUnavailable' : 'guideLoading') +
                 (this.short?.stale ? ' · ' + t('guideStale') : '');
             return;
         }
@@ -155,11 +233,12 @@ export default class LiveGuide {
 
     show() {
         const channel = this.channel;
-        if (this.layer || !channel || this.open.hidden || !this.current() || !this.allowChannel(channel) ||
+        if (this.destroyed || this.layer || !channel || this.open.hidden || !this.current() || !this.allowChannel(channel) ||
             document.hidden || navigation.backRepairDelay()) return;
         const q = selector => this.dialog.querySelector(selector);
         const layer = this.layer = { channel, close: q('#guide-close'), refresh: q('#guide-refresh'),
             status: q('#guide-status'), list: q('#guide-programs') };
+        this.guideWindow.clear();
         q('#guide-channel').textContent = this.verifyChannel ? '' : channel.name || t('unknown');
         layer.close.onclick = () => this._requestClose();
         layer.refresh.onclick = () => this._loadFull(true);
@@ -330,6 +409,7 @@ export default class LiveGuide {
 
     hide() {
         this._cancelSummary();
+        this.guideWindow.clear();
         if (this.verifyChannel) {
             this._clearSummary();
             if (this.layer) {
@@ -346,7 +426,10 @@ export default class LiveGuide {
     }
 
     destroy() {
+        this.destroyed = true;
         this._cancelSummary();
+        this.guideWindow.clear();
+        this.visibleChange = null;
         this._close(false);
     }
 }

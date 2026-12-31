@@ -680,3 +680,93 @@ test('default app composition enables scoped Settings and playlists and register
     assert.equal((await commit(bridge, 'account', { 'audio.language': 'ar' })).ok, true);
     assert.equal(addEventListener.mock.callCount(), 0);
 });
+
+test('screen style reset reviews the exact inherited target, including a hidden legacy fallback', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { screenStyleCapability, appStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const { SCREEN_STYLE_IDS } = await import('../src/settings/index.js');
+    let page;
+    const pageFixture = fixture(t, { beforeCleanup: () => page?.destroy() });
+    const f = setup({ capabilities: { ...appStyleCapability, ...screenStyleCapability } });
+    const session = identity('screen-reset');
+    const key = 'iptv_appearance.' + session.styleId;
+    f.storage.setItem(key, JSON.stringify({
+        version: 1, ownerId: session.ownerId, styleId: session.styleId, revision: 1, legacyMigrated: true,
+        values: { 'appearance.appStyle': 'cinematic' },
+    }));
+    const bridge = await f.bind(session);
+    const { home, live } = SCREEN_STYLE_IDS;
+    await commit(bridge, 'appearance', { [home]: 'sidebar', [live]: 'quick-browse' });
+    page = new SettingsPage({ ...bridge, reviewSignOut() {}, signOut() {} });
+    const idle = () => new Promise(resolve => setImmediate(resolve));
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(pageFixture.element());
+    const select = async id => {
+        page.rowButtons.find(row => row.dataset.setting === 'preferences.reset').click();
+        await idle();
+        assert.equal(page.picker.choices.some(choice => choice.value === 'appearance.appStyle'), false);
+        page.picker.choices.find(choice => choice.value === id).button.click();
+        await idle();
+        pageFixture.pop();
+        await idle();
+    };
+    const keep = async () => {
+        page.picker.keep.click();
+        await idle();
+        pageFixture.pop();
+    };
+    await select(home);
+    assert.match(page.picker.detail.textContent, /Home · Sidebar → Cinematic/);
+    const record = JSON.parse(f.storage.getItem(key));
+    f.storage.setItem(key, JSON.stringify({ ...record, revision: record.revision + 1,
+        values: { ...record.values, [home]: 'quick-browse' } }));
+    page.picker.keep.click();
+    await idle();
+    assert.match(page.picker.detail.textContent, /Home · Quick Browse → Cinematic/);
+    assert.equal(pageFixture.doc.activeElement, page.picker.cancel);
+    assert.equal(bridge.reader.getSnapshot().saved[home], 'quick-browse');
+    await keep();
+    assert.equal(bridge.reader.getSnapshot().saved[home], undefined);
+    assert.equal(bridge.reader.getSnapshot().saved[live], 'quick-browse');
+    await select('appearance');
+    assert.match(page.picker.detail.textContent, /Home · Cinematic → Sidebar/);
+    assert.match(page.picker.detail.textContent, /Live TV · Quick Browse → Sidebar/);
+    assert.match(page.picker.detail.textContent, /Series Details · Cinematic → Sidebar/);
+    assert.doesNotMatch(page.picker.detail.textContent, /App Style ·/);
+    await keep();
+    assert.equal(bridge.reader.getSnapshot().saved['appearance.appStyle'], undefined);
+    assert.equal(bridge.reader.getSnapshot().saved[live], undefined);
+});
+
+test('full reset reviews and clears a hidden-only layout record alongside account values', async t => {
+    const { fixture } = await import('./helpers/SettingsDom.js');
+    const { default: WebOSBackHandler } = await import('../src/utils/WebOSBackHandler.js');
+    const { screenStyleCapability } = await import('../src/integrations/settings/AppearanceAdapter.js');
+    const f = setup({ capabilities: { 'appearance.screenStyle.home': screenStyleCapability['appearance.screenStyle.home'] } });
+    const session = identity('hidden-layout-reset');
+    const key = 'iptv_appearance.' + session.styleId;
+    const record = JSON.stringify({
+        version: 1, ownerId: session.ownerId, styleId: session.styleId, revision: 1, legacyMigrated: true,
+        values: { 'appearance.appStyle': 'sidebar', 'appearance.screenStyle.series': 'cinematic' },
+    });
+    f.storage.setItem(key, record);
+    const bridge = await f.bind(session);
+    await commit(bridge, 'account', { 'player.fit': 'cover' });
+    let page;
+    const { element, pop } = fixture(t, { beforeCleanup: () => page?.destroy() });
+    page = new SettingsPage({ ...bridge, reviewSignOut() {}, signOut() {} });
+    const idle = () => new Promise(resolve => setImmediate(resolve));
+    WebOSBackHandler.pushPageState('settings');
+    await page.mount(element());
+    page._selectSection('account');
+    page.rowButtons.find(row => row.dataset.setting === 'preferences.resetAll').click();
+    await idle();
+    assert.match(page.picker.detail.textContent, /saved screen layouts and their shared fallback/);
+    assert.equal(f.storage.getItem(key), record);
+    page.picker.keep.click();
+    await idle();
+    pop();
+    assert.deepEqual(bridge.reader.getSnapshot().saved, {});
+    assert.match(page.status.textContent, /reset/i);
+});

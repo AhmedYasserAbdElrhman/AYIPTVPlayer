@@ -1,3 +1,7 @@
+import {
+    INHERIT_SCREEN_STYLE, LEGACY_APP_STYLE_ID, SCREEN_STYLE_IDS, SCREEN_STYLES, isScreenStyleId,
+} from './screenStylePolicy.js';
+
 function choice(id, owner, order, defaultValue, allowed, consumer, minimumFrom, effectiveAt = 'now') {
     return {
         id, owner, order, defaultValue, allowed, consumer, minimumFrom,
@@ -26,6 +30,9 @@ function defaults() {
         choice('appearance.safeArea', 'appearance', 7, 'existing', ['existing', 'wider'], 'safe-area'),
         { ...choice('browse.density', 'appearance', 8, 6, [6, 5, 4], 'poster-grid', undefined, 'next'),
             section: 'appearance' },
+        choice(LEGACY_APP_STYLE_ID, 'appearance', 9, 'sidebar', SCREEN_STYLES, 'app-style', undefined, 'next'),
+        ...Object.values(SCREEN_STYLE_IDS).map((id, index) =>
+            choice(id, 'appearance', 10 + index, INHERIT_SCREEN_STYLE, SCREEN_STYLES, 'screen-style', undefined, 'next')),
         choice('text.family', 'appearance', 1, 'system', ['system'], 'typography'),
         choice('text.size', 'appearance', 2, 100, [100, 115, 130], 'typography'),
         choice('text.weight', 'appearance', 3, 'default', ['default', 'stronger'], 'typography'),
@@ -138,6 +145,12 @@ function describe(input) {
         id, section, order, owner, control, allowed, defaultValue, minimumFrom, consumer,
         nameKey, helpKey, unavailableKey, effectiveAt, reset, rollback, format,
     } = input;
+    const screenStyle = isScreenStyleId(id);
+    const validDefault = Array.isArray(allowed) && (screenStyle
+        ? defaultValue === INHERIT_SCREEN_STYLE && owner === 'appearance' && section === 'appearance' &&
+            effectiveAt === 'next' && control === 'choice' && reset === 'default' && minimumFrom === undefined &&
+            allowed.length === SCREEN_STYLES.length && SCREEN_STYLES.every(value => allowed.includes(value))
+        : allowed.includes(defaultValue));
     if (![id, section, consumer, nameKey, helpKey, unavailableKey].every(
         key => typeof key === 'string' && /^[a-zA-Z][\w.-]*$/.test(key)) ||
         !id.includes('.') || !Number.isSafeInteger(order) || order < 0 ||
@@ -145,7 +158,7 @@ function describe(input) {
         !['now', 'next'].includes(effectiveAt) || (format !== undefined && (owner !== 'account' || control !== 'choice' || !['category', 'categories'].includes(format))) ||
         !['default', 'preserve'].includes(reset) || rollback !== 'previous' ||
         !Array.isArray(allowed) || new Set(allowed).size !== allowed.length ||
-        ![...allowed].every(value => scalar(value) || (format === 'categories' && value === '')) || !allowed.includes(defaultValue) ||
+        ![...allowed].every(value => scalar(value) || (format === 'categories' && value === '')) || !validDefault ||
         (control === 'toggle' && (allowed.length !== 2 || !allowed.includes(true) || !allowed.includes(false)))) {
         throw new TypeError('Invalid preference definition');
     }
@@ -164,7 +177,7 @@ function describe(input) {
  * @property {number} order
  * @property {'toggle'|'choice'} control
  * @property {(boolean|number|string)[]} allowed
- * @property {boolean|number|string} defaultValue
+ * @property {boolean|number|string|symbol} defaultValue
  * @property {string} [minimumFrom] ID of the lower bound in a disjoint pair within this scope
  * @property {string} consumer
  * @property {string} nameKey

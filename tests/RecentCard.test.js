@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ImageCache from '../src/utils/ImageCache.js';
+import { createHomeArtworkWarmup } from '../src/integrations/settings/HomeArtworkStorage.js';
 import RecentCard from '../src/components/RecentCard/RecentCard.js';
 
 function fixture(t) {
@@ -132,4 +134,91 @@ test('a refreshed image replaces the cached thumbnail only after it loads', asyn
     await load(card.image);
     assert.equal(cached.isConnected, false);
     assert.equal(card.image.style.opacity, '');
+});
+
+const svgThumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Synthetic_logo.svg/1200px-Synthetic_logo.svg.png';
+
+test('Last Watched requests a supported Wikimedia size without changing the saved thumbnail', t => {
+    fixture(t);
+    const item = Object.freeze({ type: 'live', thumbnail: svgThumb });
+    const card = RecentCard.create(item, { resizeThumbnail: true });
+    assert.equal(card.image.src, svgThumb.replace('1200px-', '1280px-'));
+    assert.equal(item.thumbnail, svgThumb);
+});
+
+test('public thumbnails round up to the next supported size and keep the exact filename', t => {
+    fixture(t);
+    const image = width => 'https://upload.wikimedia.org/wikipedia/en/thumb/f/f1/320px-Test_%28A%29.jpg/' +
+        width + 'px-320px-Test_%28A%29.jpg';
+    for (const width of [20, 40, 60, 120, 250, 330, 500, 960, 1280, 1920, 3840]) {
+        assert.equal(RecentCard.create({ thumbnail: image(width) }).image.src, image(width));
+        assert.equal(RecentCard.create({ thumbnail: image(width - 1) }).image.src, image(width));
+    }
+    assert.equal(RecentCard.create({ thumbnail: image(4000) }).image.src, image(3840));
+});
+
+test('other hosts, signed, private, original and malformed artwork addresses pass through unchanged', t => {
+    fixture(t);
+    for (const thumbnail of [
+        svgThumb.replace('https:', 'http:'), svgThumb.replace('org/', 'org.invalid/'),
+        svgThumb.replace('org/', 'org:8080/'), svgThumb.replace('upload.', 'test@upload.'),
+        svgThumb.replace('org/', 'org@example.invalid/'), svgThumb + '?v=1', svgThumb + '#preview',
+        svgThumb.replace('/thumb/', '/original/'), svgThumb.replace('/a/ab/', '/a/bc/'),
+        svgThumb.replace('/a/ab/', '/../'), svgThumb.replace('1200px-', '0px-'),
+        svgThumb.replace('Synthetic_logo', 'Other'), svgThumb.replace('svg.png', 'svg.jpg'),
+        svgThumb.replaceAll('Synthetic_', '%2F'), svgThumb.replaceAll('Synthetic_', '%GG'),
+        svgThumb.replace('commons/', 'commons/extra/'), 'data:image/jpeg;base64,/9j/AA==',
+    ]) {
+        assert.equal(RecentCard.create({ thumbnail }).image.src, thumbnail);
+    }
+});
+
+test('native images retry once without CORS, only for a current, connected card', async t => {
+    const { item } = fixture(t);
+    const onLoad = t.mock.fn();
+    const create = () => RecentCard.create(item, { crossOrigin: true, onLoad });
+    const card = create();
+    const first = card.image;
+    assert.equal(first.crossOrigin, 'anonymous');
+    first.dispatchEvent(new Event('error'));
+    const fallback = card.image;
+    assert.notEqual(first, fallback);
+    assert.equal(fallback.crossOrigin, undefined);
+    assert.equal(fallback.src, item.thumbnail);
+    await load(fallback);
+    assert.equal(onLoad.mock.callCount(), 0);
+    const failed = create();
+    failed.image.dispatchEvent(new Event('error'));
+    failed.image.dispatchEvent(new Event('error'));
+    assert.equal(failed.image.isConnected, false);
+    const detached = create();
+    const released = detached.image;
+    released.isConnected = false;
+    released.dispatchEvent(new Event('error'));
+    assert.equal(detached.image, released);
+    assert.equal(RecentCard.create(item, { current: () => false }).image, undefined);
+});
+
+test('a confirmed Wikimedia error suppresses redundant native retries and warm-up until clear', async t => {
+    fixture(t);
+    const original = globalThis.fetch;
+    globalThis.fetch = t.mock.fn(async () => ({ ok: false, status: 400 }));
+    t.after(() => { ImageCache.clear(); globalThis.fetch = original; });
+    ImageCache.beginPage(() => true);
+    const create = () => RecentCard.create({ thumbnail: svgThumb }, { crossOrigin: true });
+    const card = create();
+    const first = card.image;
+    ImageCache.load(svgThumb, { isConnected: true, style: {} });
+    await new Promise(resolve => setImmediate(resolve));
+    first.dispatchEvent(new Event('error'));
+    assert.equal(card.image, first);
+    assert.equal(create().image, undefined);
+    let drain;
+    const load = t.mock.fn();
+    const warmup = createHomeArtworkWarmup({ schedule: callback => { drain = callback; }, load });
+    warmup.add('live:1', svgThumb, () => true, () => {});
+    await drain();
+    assert.equal(load.mock.callCount(), 0);
+    ImageCache.clear();
+    assert.equal(create().image.src, svgThumb.replace('1200px-', '1280px-'));
 });

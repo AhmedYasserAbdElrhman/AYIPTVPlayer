@@ -1,148 +1,194 @@
 <div class="login-page">
+    <svg class="login-bg" viewBox="0 0 1080 1080" preserveAspectRatio="xMidYMid slice"
+         aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+            <radialGradient id="login-sky" cx="51%" cy="49%" r="72%">
+                <stop stop-color="#f4b391"/>
+                <stop offset=".49" stop-color="#ac8294"/>
+                <stop offset="1" stop-color="#414069"/>
+            </radialGradient>
+            <linearGradient id="login-sun" x2="0" y2="1">
+                <stop offset=".5" stop-color="#ffe1b6"/>
+                <stop offset="1" stop-color="#d8b396"/>
+            </linearGradient>
+            <linearGradient id="login-ridge" x2="0" y2="1">
+                <stop stop-color="#9b6d8d"/>
+                <stop offset="1" stop-color="#6c4c70"/>
+            </linearGradient>
+            <linearGradient id="login-water" x2="0" y2="1">
+                <stop stop-color="#b78373"/>
+                <stop offset=".3" stop-color="#594c65"/>
+                <stop offset="1" stop-color="#131629"/>
+            </linearGradient>
+        </defs>
+        <path fill="url(#login-sky)" d="M0 0h1080v700H0z"/>
+        <path fill="#e8b6ae" opacity=".24" d="M836 206l170-23 74-3v31l-95 8z"/>
+        <circle cx="540" cy="425" r="156" fill="url(#login-sun)"/>
+        <path fill="url(#login-ridge)" d="M0 400l14-8 92 57 54-13 139 81 104-47 184 60 183-155 44 30 266-144v447H0z"/>
+        <path fill="#4d405f" d="M0 475l125 85 173 51 412-47 170-108 80 23 120-82v304H0z"/>
+        <path fill="#343252" d="M0 585l247 93 413-37 147-33 85 3 188-74v163H0z"/>
+        <path fill="url(#login-water)" d="M0 692h1080v388H0z"/>
+        <path fill="none" stroke="#ebb38d" stroke-width="6" opacity=".27"
+              d="M384 716h297m-405 27h377m-512 20h237M0 793h737m-439 51h202"/>
+        <path fill="#171b31" d="M0 755l237 25H0zm635 1l130-17 219-58 44-25 52-22v122z"/>
+        <path fill="#111526" d="M0 901l435 179H0zm0 179l696-114 252-90 132-66v270z"/>
+        <path fill="#191d32" d="M1009 618l-14 45h8l-18 30h51l-18-30h6zm24-16-13 42h7l-16 30h48l-17-30h7zm35-16-15 43h8l-18 30h51l-18-30h8z"/>
+        <path fill="#101425" d="M977 746l-17 50h9l-22 55h12l-24 38h88l-25-38h13l-22-55h9zm57-43-26 68h13l-27 60h17l-34 54h115l-33-54h16l-27-60h13z"/>
+        <path fill="none" stroke="#252138" stroke-width="6" d="M9 223q21-7 37 15 7-25 35-32M73 270q15-4 25 11 9-15 26-18"/>
+    </svg>
 
-    <!-- Background — static gradients, no blur -->
-    <div class="login-bg">
-        <div class="login-bg__orb login-bg__orb--1"></div>
-        <div class="login-bg__orb login-bg__orb--2"></div>
-        <div class="login-bg__orb login-bg__orb--3"></div>
-        <div class="login-bg__grid"></div>
-    </div>
-
-    <!-- Login Card -->
-    <div class="login-card">
-
-        <!-- Header -->
-        <div class="login-header">
-            <div class="login-header__icon">
-                <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
-                    <path d="M21 6h-7.59l3.29-3.29L16 2l-4 4-4-4-.71.71L10.59 6H3c-1.1 
-                    0-2 .89-2 2v12c0 1.1.9 2 2 2h18c1.1 0 2-.9 
-                    2-2V8c0-1.11-.9-2-2-2zm0 14H3V8h18v12zM9 10v8l7-4z"/>
-                </svg>
+    <div class="login-layout">
+        <div class="login-intro">
+            <div class="login-brand" dir="ltr">
+                <span class="login-brand__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                        <path d="M3 7h18v14H3zM8 2l4 5 4-5m-6 9v6l5-3z"/>
+                    </svg>
+                </span>
+                <span>AY <span class="login-brand__accent">IPTV</span> Player</span>
             </div>
-            <h1 class="login-header__title">{{t:iptvPlayer}}</h1>
-            <p class="login-header__subtitle">{{t:enterCredentials}}</p>
+
+            <div class="login-footer">
+                <div><kbd dir="ltr">↑ ↓</kbd> {{t:navigate}}</div>
+                <div><kbd>OK</kbd> {{t:selectEdit}}</div>
+                <div><kbd>{{t:back}}</kbd> {{t:closeKeyboard}}</div>
+            </div>
         </div>
 
-        <!-- Form -->
-        <form class="login-form" id="login-form" autocomplete="off">
+        <div class="login-card">
+            <header class="login-header">
+                <h1 class="login-header__title">
+                    <span class="login-copy--en" lang="en">Sign in</span>
+                    <span class="login-copy--ar" lang="ar">تسجيل الدخول</span>
+                </h1>
+                <p class="login-header__subtitle">{{t:enterCredentials}}</p>
+            </header>
 
-            <!-- Host -->
-            <div class="input-group" id="group-host">
-                <label class="input-group__label" for="input-host">{{t:serverHost}}</label>
-                <div class="input-group__wrapper">
-                    <input
-                        type="text"
-                        class="input-group__input focusable"
-                        id="input-host"
-                        dir="ltr" placeholder="{{t:hostExample}}"
-                        data-focus-index="0"
-                        inputmode="url"
-                        readonly
-                    >
-                    <svg class="input-group__icon" viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
-                        <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
-                        <line x1="6" y1="6" x2="6.01" y2="6"/>
-                        <line x1="6" y1="18" x2="6.01" y2="18"/>
-                    </svg>
+            <form class="login-form" id="login-form" autocomplete="off">
+
+                <!-- Host -->
+                <div class="input-group" id="group-host">
+                    <label class="input-group__label" for="input-host">{{t:serverHost}}</label>
+                    <div class="input-group__wrapper">
+                        <input
+                            type="text"
+                            class="input-group__input focusable"
+                            id="input-host"
+                            dir="ltr" placeholder="{{t:hostExample}}"
+                            data-focus-index="0"
+                            inputmode="url"
+                            readonly
+                        >
+                        <svg class="input-group__icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
+                            <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
+                            <line x1="6" y1="6" x2="6.01" y2="6"/>
+                            <line x1="6" y1="18" x2="6.01" y2="18"/>
+                        </svg>
+                    </div>
+                    <span class="input-group__error" id="error-host">{{t:hostRequired}}</span>
                 </div>
-                <span class="input-group__error">{{t:hostRequired}}</span>
-            </div>
 
-            <!-- Port -->
-            <div class="input-group" id="group-port">
-                <label class="input-group__label" for="input-port">{{t:port}}</label>
-                <div class="input-group__wrapper">
-                    <input
-                        type="text"
-                        class="input-group__input focusable"
-                        id="input-port"
-                        dir="ltr" placeholder="8080"
-                        data-focus-index="1"
-                        inputmode="numeric"
-                        readonly
-                    >
-                    <svg class="input-group__icon" viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round">
-                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-                    </svg>
+                <!-- Port -->
+                <div class="input-group" id="group-port">
+                    <label class="input-group__label" for="input-port">{{t:port}}</label>
+                    <div class="input-group__wrapper">
+                        <input
+                            type="text"
+                            class="input-group__input focusable"
+                            id="input-port"
+                            dir="ltr" placeholder="8080"
+                            data-focus-index="1"
+                            inputmode="numeric"
+                            readonly
+                        >
+                        <svg class="input-group__icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                        </svg>
+                    </div>
+                    <span class="input-group__error" id="error-port">{{t:portRequired}}</span>
                 </div>
-                <span class="input-group__error">{{t:portRequired}}</span>
-            </div>
 
-            <!-- Username -->
-            <div class="input-group" id="group-username">
-                <label class="input-group__label" for="input-username">{{t:username}}</label>
-                <div class="input-group__wrapper">
-                    <input
-                        type="text"
-                        class="input-group__input focusable"
-                        id="input-username"
-                        dir="ltr" placeholder="{{t:usernamePlaceholder}}"
-                        data-focus-index="2"
-                        readonly
-                    >
-                    <svg class="input-group__icon" viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                        <circle cx="12" cy="7" r="4"/>
-                    </svg>
+                <!-- Username -->
+                <div class="input-group" id="group-username">
+                    <label class="input-group__label" for="input-username">{{t:username}}</label>
+                    <div class="input-group__wrapper">
+                        <input
+                            type="text"
+                            class="input-group__input focusable"
+                            id="input-username"
+                            dir="ltr" placeholder="{{t:usernamePlaceholder}}"
+                            data-focus-index="2"
+                            readonly
+                        >
+                        <svg class="input-group__icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                            <circle cx="12" cy="7" r="4"/>
+                        </svg>
+                    </div>
+                    <span class="input-group__error" id="error-username">{{t:usernameRequired}}</span>
                 </div>
-                <span class="input-group__error">{{t:usernameRequired}}</span>
-            </div>
 
-            <!-- Password -->
-            <div class="input-group" id="group-password">
-                <label class="input-group__label" for="input-password">{{t:password}}</label>
-                <div class="input-group__wrapper">
-                    <input
-                        type="password"
-                        class="input-group__input focusable"
-                        id="input-password"
-                        dir="ltr" placeholder="{{t:passwordPlaceholder}}"
-                        data-focus-index="3"
-                        readonly
-                    >
-                    <svg class="input-group__icon" viewBox="0 0 24 24" fill="none"
-                         stroke="currentColor" stroke-width="2"
-                         stroke-linecap="round" stroke-linejoin="round">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                    </svg>
+                <!-- Password -->
+                <div class="input-group" id="group-password">
+                    <label class="input-group__label" for="input-password">{{t:password}}</label>
+                    <div class="input-group__wrapper">
+                        <input
+                            type="password"
+                            class="input-group__input focusable"
+                            id="input-password"
+                            dir="ltr" placeholder="{{t:passwordPlaceholder}}"
+                            data-focus-index="3"
+                            readonly
+                        >
+                        <svg class="input-group__icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none"
+                             stroke="currentColor" stroke-width="2"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                        </svg>
+                    </div>
+                    <span class="input-group__error" id="error-password">{{t:passwordRequired}}</span>
                 </div>
-                <span class="input-group__error">{{t:passwordRequired}}</span>
-            </div>
 
-            <!-- SSL Toggle -->
-            <div class="toggle-group">
-                <span class="toggle-group__label" id="login-ssl-label">{{t:useSsl}}</span>
-                <div class="toggle focusable" id="toggle-ssl"
+                <!-- SSL Toggle -->
+                <button type="button" class="toggle-group focusable" id="toggle-ssl"
                      data-focus-index="4" role="switch" aria-labelledby="login-ssl-label" aria-checked="false">
-                    <div class="toggle__knob"></div>
-                </div>
-            </div>
+                    <span class="toggle-group__label" id="login-ssl-label">{{t:useSsl}}</span>
+                    <span class="toggle-group__state" aria-hidden="true">
+                        <span class="toggle-group__off">
+                            <span class="login-copy--en" lang="en">Off</span>
+                            <span class="login-copy--ar" lang="ar">إيقاف</span>
+                        </span>
+                        <span class="toggle-group__on">
+                            <span class="login-copy--en" lang="en">On</span>
+                            <span class="login-copy--ar" lang="ar">تشغيل</span>
+                        </span>
+                        <span class="toggle"><span class="toggle__knob"></span></span>
+                    </span>
+                </button>
 
-            <!-- Submit Button -->
-            <button type="submit" class="login-btn focusable"
-                    id="btn-login" data-focus-index="5">
-                <span class="login-btn__text">{{t:connect}}</span>
-                <div class="login-btn__spinner"></div>
-            </button>
-        </form>
+                <button type="submit" class="login-btn focusable"
+                        id="btn-login" data-focus-index="5">
+                    <span class="login-btn__text">{{t:connect}}</span>
+                    <span class="login-btn__progress">
+                        <span class="login-btn__spinner" aria-hidden="true"></span>
+                        <span class="login-copy--en" lang="en">Connecting…</span>
+                        <span class="login-copy--ar" lang="ar">جارٍ الاتصال…</span>
+                    </span>
+                </button>
+            </form>
 
-        <!-- Status -->
-        <div class="login-status" id="login-status" role="status"></div>
+            <!-- Status -->
+            <div class="login-status" id="login-status" role="status"></div>
 
-        <!-- Footer -->
-        <div class="login-footer">
-            <kbd>▲</kbd> <kbd>▼</kbd> {{t:navigate}} &nbsp;·&nbsp;
-            <kbd>OK</kbd> {{t:selectEdit}} &nbsp;·&nbsp;
-            <kbd>{{t:back}}</kbd> {{t:closeKeyboard}}
         </div>
     </div>
 </div>

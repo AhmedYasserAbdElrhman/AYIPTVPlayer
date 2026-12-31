@@ -38,15 +38,21 @@ const STARTUP_PROGRESS = 2; // seconds of media time, excluding seeks
 // Slow native HLS loads on LG can take more than 13s before metadata.
 const CONNECT_TIMEOUT = 25000;
 const STARTUP_STALL_TIMEOUT = 12000;
+// Release the native pause even if a decoder needs play() to complete a seek.
+const SEEK_PAUSE_LIMIT = 5000;
+const SEEK_TOLERANCE = 0.25; // seconds, allow rounded media timestamps
 
 const QUICK_TEXT = {
     title: ['Quick settings', 'إعدادات سريعة'],
-    fit: ['Fit for this item', 'الملاءمة لهذا العنصر'],
+    fit: ['Video fit for this item', 'ملاءمة الفيديو لهذا العنصر'],
     defaultFit: ['Default video fit', 'ملاءمة الفيديو الافتراضية'],
-    defaultHelp: ['Use this fit on this account unless you choose a different fit for an item.', 'استخدم هذه الملاءمة في هذا الحساب ما لم تختر ملاءمة أخرى لعنصر معيّن.'],
+    defaultHelp: [
+        'The saved default applies immediately unless you have chosen a fit for the current item.',
+        'تسري الملاءمة الافتراضية المحفوظة فورًا ما لم تختر ملاءمة خاصة بالعنصر الحالي.',
+    ],
     saveDefault: ['Save as default', 'حفظ كافتراضي'],
     information: ['Stream information', 'معلومات البث'],
-    close: ['Close', 'إغلاق'],
+    close: ['Back to playback', 'رجوع إلى التشغيل'],
     audio: ['Audio track', 'مسار الصوت'],
     captions: ['Caption track', 'مسار الترجمة'],
     trackHelp: ['This choice applies to the current item. Numbered tracks may have missing language or type information.', 'ينطبق هذا الاختيار على العنصر الحالي. قد تفتقر المسارات المرقّمة إلى معلومات اللغة أو النوع.'],
@@ -105,6 +111,9 @@ class VideoPlayer {
         this._reopenAttempt = null;
         this._savedTime = 0; // position to restore after retry
         this._pendingRestoreTime = 0;
+        this._seekPause = null;
+        this._queuedSeek = null;
+        this._awaitingSeek = false;
         this._playRequest = null;
         this._startupTimer = null;
         this._lastPosition = 0;
@@ -123,12 +132,14 @@ class VideoPlayer {
 
         // Bind event callbacks once to avoid GC churn
         this._onPlay = () => {
-            if (!this.checkSleep() || !this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) this._els.video.pause();
+            if (!this.checkSleep() || !this.isActive() || this._accessPending || this._paused ||
+                this._seekPause || this._retryOnOK || this._terminalFailure) this._els.video.pause();
             else this._syncPlayState(true);
         };
         this._onPause = () => {
+            if (!this._isLive && this._els.video.paused === false && this._isWebOSHttp()) return;
             this._stopCaptionClock();
-            this._syncPlayState(false);
+            if (!this._seekPause) this._syncPlayState(false);
             this._renderCaptions();
         };
         this._onEnded = () => this._handleEnded();
@@ -151,9 +162,10 @@ class VideoPlayer {
         this._onCanPlay = () => {
             this._showLoading(false);
             if (this._reader) this._restorePosition();
+            this._checkSeekPause();
         };
         this._onPlaying = () => {
-            if (!this.isActive() || this._accessPending || this._paused || this._retryOnOK || this._terminalFailure) {
+            if (!this.isActive() || this._accessPending || this._paused || this._seekPause || this._retryOnOK || this._terminalFailure) {
                 this._els.video.pause();
                 return;
             }
@@ -168,10 +180,31 @@ class VideoPlayer {
             this._renderCaptions();
         };
         this._onCaptionTime = () => this._renderCaptions();
+        this._onSeeked = () => {
+            this._renderCaptions();
+            this._checkSeekPause(true);
+        };
         this._onTimeUpdate = () => {
             this._renderCaptions();
             const video = this._els.video;
             if (this._startupTimer === null || video.paused || video.seeking || video.error) return;
+            if (this._awaitingSeek) {
+                if (video.readyState < 2 || !this._hasCurrentMediaSource()) return;
+                const previous = this._seekSample;
+                const time = video.currentTime;
+                if (time === previous) return;
+                this._seekSample = time;
+                // The pre-seek clock can still tick briefly before the decoder jumps.
+                if (previous === null || time < previous ||
+                    (previous < this._savedTime && time - previous >= STARTUP_PROGRESS)) {
+                    this._progressStart = time;
+                    this._watchStartup(STARTUP_STALL_TIMEOUT);
+                    return;
+                }
+                // Off-target samples need sustained playback before replacing the recovery target.
+                if (Math.abs(previous - this._savedTime) <= SEEK_TOLERANCE ||
+                    time - this._progressStart >= STARTUP_PROGRESS) this._awaitingSeek = false;
+            }
             if (this._reader && this._pendingRestoreTime > 0 && video.currentTime > this._lastPosition &&
                 video.readyState >= 2 && this._hasCurrentMediaSource()) {
                 // Once media advances while the recovery target is unavailable, keep the new playback position.
@@ -306,8 +339,11 @@ class VideoPlayer {
         this._cancelRetry();
 
         // Reset previous state
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        this._setPlaybackError();
         this._isLive = !!info.live;
+        if (this._els.errorRetry) {
+            this._els.errorRetry.textContent = this._isLive ? t('liveReconnect') : this._quickText('retry');
+        }
 
         // Apply live mode immediately if caller says it's live
         if (this._isLive) {
@@ -374,14 +410,17 @@ class VideoPlayer {
     getLiveOutput() { return this._activeLiveOutput; }
 
     /** Returns whether playback was requested, including a pending automatic retry. */
-    pause() {
-        if (!this.isActive() || this._paused) return false;
+    pause({ keepQueuedSeek = false } = {}) {
+        if (!this.isActive() || this._paused) {
+            this._queuedSeek = null;
+            return false;
+        }
         const video = this._els.video;
         const wasActive = !this._terminalFailure && !video.ended &&
             ((!video.error && !this._retryOnOK) || this._retryTimer !== null || this._reopenAttempt !== null);
         this._paused = true;
         this._cancelInformationEffects();
-        this._cancelStartup();
+        this._cancelStartup(keepQueuedSeek);
         this._cancelRetry();
         this._showLoading(false);
         video.pause();
@@ -408,9 +447,8 @@ class VideoPlayer {
         this._liveWaiting = true;
         this._liveReconnectAction = reconnect;
         this.releaseLiveSource();
-        this._els.errorText.textContent = liveOutputLabel({ reason: 'wait-for-ok' },
-            globalThis.document?.documentElement?.lang?.startsWith('ar'));
-        this._els.errorWrap.classList.add('vplayer__error--active');
+        this._setPlaybackError(liveOutputLabel({ reason: 'wait-for-ok' },
+            globalThis.document?.documentElement?.lang?.startsWith('ar')));
         if (this._isFullscreen) {
             this.showControls();
             if (this._els.liveReconnect) {
@@ -438,7 +476,7 @@ class VideoPlayer {
     }
 
     resume() {
-        if (this._accessPending || !this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
+        if (this._seekPause || this._accessPending || !this.checkSleep() || !this.isActive() || this._terminalFailure || globalThis.document?.hidden || this._retryTimer !== null || this._reopenAttempt) return;
         if (this._liveWaiting) return this._confirmLiveReturn();
         if (this._isLive && this._canResumeLive?.() === false) return;
         const video = this._els.video;
@@ -450,10 +488,18 @@ class VideoPlayer {
         else this._playVideo();
     }
 
+    cancelSeekResume() {
+        this._queuedSeek = null;
+        if (this._seekPause) this.pause();
+    }
+
     setAccessPending(pending) {
         this._accessPending = pending;
         if (!this.isActive()) return;
-        if (pending) this.cancelPendingRetry();
+        if (pending) {
+            this.cancelSeekResume();
+            this.cancelPendingRetry();
+        }
         this._setVisible(!pending);
     }
 
@@ -563,13 +609,13 @@ class VideoPlayer {
     getCurrentTime() {
         const video = this._els.video;
         // Skip progress saves while the native player reports an unconfirmed position.
-        return !video || video.seeking || video.error || (this._reader && this._pendingRestoreTime > 0)
+        return !video || this._awaitingSeek || video.seeking || video.error || (this._reader && this._pendingRestoreTime > 0)
             ? 0 : video.currentTime;
     }
 
     getRecoveryTime() {
         // A pending seek/retry is a valid restart target, but isn't watched progress.
-        return this.getCurrentTime() || this._savedTime;
+        return this._queuedSeek?.target ?? (this.getCurrentTime() || this._savedTime);
     }
 
     getDuration() {
@@ -581,7 +627,7 @@ class VideoPlayer {
         this._focusRow = 1;
         this._focusCol = this._hasNavButtons() ? 1 : 0;
         this._showOverlay();
-        this._updateFocus();
+        if (!this._focusRetry()) this._updateFocus();
     }
 
     _cacheDom() {
@@ -603,6 +649,7 @@ class VideoPlayer {
             loading: root.querySelector('.vplayer__loading'),
             errorWrap: root.querySelector('.vplayer__error'),
             errorText: root.querySelector('.vplayer__error-text'),
+            errorRetry: root.querySelector('.vplayer__error-retry'),
             liveReconnect: root.querySelector('.vplayer__live-reconnect'),
             infoButton: root.querySelector('.vplayer__info-btn'),
             quickButton: root.querySelector('.vplayer__quick-btn'),
@@ -632,7 +679,7 @@ class VideoPlayer {
         v.addEventListener('playing', this._onPlaying);
         v.addEventListener('timeupdate', this._onTimeUpdate);
         v.addEventListener('seeking', this._onCaptionTime);
-        v.addEventListener('seeked', this._onCaptionTime);
+        v.addEventListener('seeked', this._onSeeked);
         v.addEventListener('pause', this._onPause);
         v.addEventListener('ended', this._onEnded);
         v.addEventListener('error', this._onError);
@@ -648,7 +695,6 @@ class VideoPlayer {
         const { root, playBtn, prevBtn, nextBtn, progressTrack, infoButton, infoClose, quickButton } = this._els;
         if (infoButton && this._reader) {
             infoButton.hidden = false;
-            infoButton.textContent = this._infoText('Info', 'المعلومات');
             infoButton.setAttribute('aria-label', this._infoText('Stream information', 'معلومات البث'));
             infoButton.addEventListener('click', () => this.openStreamInformation());
             infoClose.addEventListener('click', () => this.closeStreamInformation(undefined, true));
@@ -660,6 +706,14 @@ class VideoPlayer {
         }
         this._els.nextPlay?.addEventListener('click', () => this._closeNextEpisode(true));
         this._els.nextCancel?.addEventListener('click', () => this._closeNextEpisode());
+        const { errorRetry } = this._els;
+        if (errorRetry) {
+            errorRetry.hidden = true;
+            errorRetry.addEventListener('click', () => {
+                if (!errorRetry.hidden && this._isFullscreen && !this._selectionActive && !this._information &&
+                    !this._quick?.active && !this._nextPrompt && !this._navigation?.backRepairDelay?.()) this.retryIfFailed();
+            });
+        }
         this._els.liveReconnect?.addEventListener('click', () => this._confirmLiveReturn());
         this._els.sleepBack?.addEventListener('click', () => this._dispatchEvent('player:back'));
         root.addEventListener('mousemove', () => {
@@ -682,7 +736,7 @@ class VideoPlayer {
             if (!width || this._isLive || this._selectionActive || this._nextPrompt || this._information || this._quick?.active) return;
             this._focusRow = 0;
             this._updateFocus();
-            this.seekTo((e.clientX - left) / width * this.getDuration());
+            this.seekTo((e.clientX - left) / width * this.getDuration(), { manual: true });
         });
     }
 
@@ -693,7 +747,7 @@ class VideoPlayer {
         v.removeEventListener('playing', this._onPlaying);
         v.removeEventListener('timeupdate', this._onTimeUpdate);
         v.removeEventListener('seeking', this._onCaptionTime);
-        v.removeEventListener('seeked', this._onCaptionTime);
+        v.removeEventListener('seeked', this._onSeeked);
         v.removeEventListener('pause', this._onPause);
         v.removeEventListener('ended', this._onEnded);
         v.removeEventListener('error', this._onError);
@@ -712,6 +766,7 @@ class VideoPlayer {
         const video = this._els.video;
         this._progressStart = 0;
         this._pendingRestoreTime = this._savedTime;
+        this._awaitingSeek = false;
         if (this._reader) this._resetTimeline();
         this._retryOnOK = false;
         this._cancelStartup();
@@ -729,6 +784,7 @@ class VideoPlayer {
     _playVideo() {
         if (this._accessPending || !this.checkSleep() || this._terminalFailure) return;
         const video = this._els.video;
+        if (this._awaitingSeek) this._seekSample = null;
         this._watchStartup(CONNECT_TIMEOUT);
         const request = video.play();
         this._playRequest = request;
@@ -740,8 +796,7 @@ class VideoPlayer {
             this._showLoading(false);
             this._retryOnOK = true;
             this._clearCaptions();
-            this._els.errorText.textContent = t('failedRetry');
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(t('failedRetry'), true);
             if (this._reader) this._afterInformationCloses(() => this._dispatchEvent('player:error', { retryable: true }));
         });
     }
@@ -759,11 +814,12 @@ class VideoPlayer {
         };
         const initialEnd = bufferedEnd();
         clearTimeout(this._startupTimer);
-        this._startupTimer = setTimeout(() => {
-            if (!this.isActive() || this._paused || document.hidden || video.ended || video.error) return;
+        const timer = this._startupTimer = setTimeout(() => {
+            if (this._startupTimer !== timer || !this.isActive() || this._paused || document.hidden || video.ended || video.error) return;
             if (!video.paused && !video.seeking && video.currentTime > this._lastPosition) {
                 this._onTimeUpdate();
-                return;
+                // An unusable sample leaves this expired timer in place.
+                if (this._startupTimer !== timer) return;
             }
             // Allow one more interval when bytes are still reaching the playhead.
             if (allowBufferGrace && (video.seeking || bufferedEnd() > initialEnd)) {
@@ -774,7 +830,10 @@ class VideoPlayer {
         }, delay);
     }
 
-    _cancelStartup() {
+    _cancelStartup(keepQueuedSeek = false) {
+        if (!keepQueuedSeek) this._queuedSeek = null;
+        clearTimeout(this._seekPause?.timer);
+        this._seekPause = null;
         clearTimeout(this._startupTimer);
         this._startupTimer = null;
         this._playRequest = null;
@@ -815,6 +874,7 @@ class VideoPlayer {
 
         if (action === RemoteActions.BACK) {
             this._cancelInformationEffects();
+            this.cancelSeekResume();
             this.cancelPendingRetry();
             this._dispatchEvent('player:back', { input: e });
             return;
@@ -826,6 +886,14 @@ class VideoPlayer {
         }
 
         if (action === RemoteActions.OK && (this._retryTimer !== null || this._reopenAttempt || this.retryIfFailed())) return;
+
+        if (this._reopenAttempt || this._els.errorRetry?.hidden === false) {
+            if (this._isLive && this._hasNavButtons()) {
+                if (action === RemoteActions.UP || action === RemoteActions.CHANNEL_UP) this._dispatchEvent('player:channel-up');
+                if (action === RemoteActions.DOWN || action === RemoteActions.CHANNEL_DOWN) this._dispatchEvent('player:channel-down');
+            }
+            return;
+        }
 
         // Show overlay on any key if hidden
         const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
@@ -975,24 +1043,111 @@ class VideoPlayer {
     // ─── Playback Controls ───────────────────────────────────
 
     _togglePlay() {
-        if (this._paused || this._els.video.paused) this.resume();
-        else this.pause();
+        if (this._paused || (this._els.video.paused && !this._seekPause)) {
+            this._flushSeek();
+            this.resume();
+        } else this.pause({ keepQueuedSeek: true });
     }
 
     _seek(seconds) {
-        this.seekTo(this._els.video.currentTime + seconds);
+        const position = this._queuedSeek?.target ?? (this._awaitingSeek ? this._savedTime : this._els.video.currentTime);
+        this.seekTo(position + seconds, { manual: true });
     }
 
-    seekTo(seconds, { exact = false } = {}) {
+    _queueSeek(target) {
+        // A rapid A → B → A can leave the native decoder stuck seeking. Keep the first
+        // write immediate and submit only a changed final target at the microtask checkpoint.
+        const same = Math.abs(target - this._savedTime) < 1e-9; // fractional step round-off only
+        if (this._queuedSeek) {
+            this._queuedSeek.target = same ? this._savedTime : target;
+            return;
+        }
+        if (same) return;
+        const queued = this._queuedSeek = { target, source: this._els.video.src };
+        Promise.resolve().then(() => {
+            if (this._queuedSeek === queued) this._flushSeek();
+        });
+    }
+
+    _flushSeek() {
+        const queued = this._queuedSeek;
+        this._queuedSeek = null;
+        if (!queued || queued.target === this._savedTime) return;
+        const video = this._els.video;
+        if (!this.isActive() || video.src !== queued.source || !this._hasCurrentMediaSource() ||
+            video.error || video.ended || globalThis.document?.hidden || this._accountCurrent?.() === false ||
+            this._retryOnOK || this._terminalFailure || this._reopenAttempt || !this.checkSleep()) return;
+        this.seekTo(queued.target, { manual: true, exact: true, coalesce: false });
+    }
+
+    _pauseForSeek() {
+        // LG can report the requested time and then land early when seeking while playing.
+        // Retire the old play promise before pause() can reject it, keeping the user's intent.
+        this._cancelStartup();
+        const video = this._els.video;
+        const pending = this._seekPause = { source: video.src };
+        pending.timer = setTimeout(() => this._releaseSeekPause(pending), SEEK_PAUSE_LIMIT);
+        if (!video.paused) video.pause();
+    }
+
+    _checkSeekPause(seeked = false) {
+        if (!this._awaitingSeek || (this._queuedSeek && this._queuedSeek.target !== this._savedTime)) return;
+        const video = this._els.video;
+        if (video.seeking || video.error || !this._hasCurrentMediaSource() ||
+            Math.abs(video.currentTime - this._savedTime) > SEEK_TOLERANCE) return;
+        const pending = this._seekPause;
+        if (!pending) {
+            if (!seeked) return;
+            this._awaitingSeek = false;
+            // A late seeked may arrive before the first timeupdate at the new position.
+            this._progressStart = video.currentTime;
+            if (this._startupTimer !== null) this._watchStartup(STARTUP_STALL_TIMEOUT);
+            return;
+        }
+        if (seeked) pending.seeked = true;
+        if (pending.seeked && video.readyState >= 3) {
+            this._awaitingSeek = false;
+            this._releaseSeekPause(pending);
+        }
+    }
+
+    _releaseSeekPause(pending) {
+        if (this._seekPause !== pending) return;
+        this._cancelStartup();
+        const video = this._els.video;
+        if (!this.isActive() || this._paused || this._isLive || this._retryOnOK || video.error || video.ended ||
+            this._accountCurrent?.() === false || video.src !== pending.source || !this._hasCurrentMediaSource()) return;
+        this.resume();
+    }
+
+    seekTo(seconds, { exact = false, manual = false, coalesce = true } = {}) {
         const video = this._els.video;
         if (!video || this._accessPending || this._isLive || this._retryTimer !== null || (this._reader && video.error)) return false;
         const target = seekTarget(seconds, video.duration, this._reader ? video.seekable : undefined);
         if (target === null || (exact && target !== seconds)) return false;
+        const manualWebOS = manual && this._isWebOSHttp();
+        if (manualWebOS && coalesce && this._awaitingSeek && video.seeking) {
+            this._queueSeek(target);
+            return true;
+        }
+        this._queuedSeek = null;
+        if (manualWebOS && !this._paused && !video.ended && (this._seekPause || video.paused === false)) {
+            if (!this.isActive() || this._accountCurrent?.() === false || globalThis.document?.hidden ||
+                this._retryOnOK || this._terminalFailure || this._reopenAttempt || video.error ||
+                !this._hasCurrentMediaSource() || !this.checkSleep()) return false;
+            // Let the native player reach the end without a play() that could restart it.
+            if (target < video.duration) this._pauseForSeek();
+            else if (this._seekPause) this._releaseSeekPause(this._seekPause);
+        }
         try {
             video.currentTime = target;
         } catch {
+            if (this._seekPause) this._releaseSeekPause(this._seekPause);
             return false;
         }
+        // A paused user can still seek again before the native clock reflects the last target.
+        this._awaitingSeek = manualWebOS && (target < video.duration || video.seeking);
+        if (!manual && this._seekPause) this._releaseSeekPause(this._seekPause);
         // Keep the target for a normal retry if the decoder loses its position on error.
         this._savedTime = target;
         this._renderCaptions();
@@ -1027,7 +1182,7 @@ class VideoPlayer {
     }
 
     isPlaying() {
-        return this.isActive() && !this._paused && !this._els.video.paused && !this._els.video.ended;
+        return this.isActive() && !this._paused && (!!this._seekPause || !this._els.video.paused) && !this._els.video.ended;
     }
 
     holdControls(held) {
@@ -1063,7 +1218,7 @@ class VideoPlayer {
             // Progress rAF loop only runs when overlay is visible
             const overlayVisible = this._els.overlay.classList.contains('vplayer__overlay--visible');
             if (overlayVisible) this._showOverlay();
-            this._els.errorWrap.classList.remove('vplayer__error--active');
+            this._setPlaybackError();
         } else {
             clearTimeout(this._overlayTimer);
             this._stopProgressLoop();
@@ -1072,6 +1227,7 @@ class VideoPlayer {
     }
 
     _handleEnded() {
+        if (this._awaitingSeek && !this.hasEndedVod()) return;
         this._clearCaptions();
         this._cancelStartup();
         this._syncPlayState(false);
@@ -1259,7 +1415,7 @@ class VideoPlayer {
         if (this._retryTimer === null && this._reopenAttempt === null) return;
         this._cancelRetry();
         this._retryOnOK = true;
-        this._els.errorText.textContent = t('pausedRetry');
+        this._setPlaybackError(t('pausedRetry'), true);
     }
 
     _cancelRetry() {
@@ -1291,7 +1447,14 @@ class VideoPlayer {
             this._maskReopen(true);
             info.onVerifySource?.(true);
         }
-        const request = this._reopenAttempt = {};
+        const request = this._reopenAttempt = { restoreFocus: this._els.errorRetry?.hidden === false };
+        if (this._els.errorText) {
+            this._setPlaybackError(this._infoText('Checking playback access…', 'جارٍ التحقق من إمكانية التشغيل…'));
+        }
+        const reloadAdmittedSource = url => {
+            if (info.maskReopen || info.onVerifySource || request.restoreFocus) this._reloadCurrentSource(count, url, request);
+            else this._reloadCurrentSource(count, url);
+        };
         const current = () => this._reopenAttempt === request && canReopen();
         const settle = decision => {
             if (!this.checkSleep() || !current()) return;
@@ -1305,15 +1468,11 @@ class VideoPlayer {
                 info.onAlternate?.(this._activeLiveOutput);
                 if (!canReopen()) return;
                 this._bindTracks(info);
-                this._reloadCurrentSource(count);
-                this._maskReopen(false);
-                info.onVerifySource?.(false);
+                reloadAdmittedSource();
                 return;
             }
             if (!useAlternate && (this._isLive ? decision.format : decision.allowed === true)) {
-                this._reloadCurrentSource(count, decision.url);
-                this._maskReopen(false);
-                info.onVerifySource?.(false);
+                reloadAdmittedSource(decision.url);
                 return;
             }
             if (['family-protected', 'channel-unavailable'].includes(decision.reason) && !decision.retryable && info.onAccessDenied) {
@@ -1328,8 +1487,7 @@ class VideoPlayer {
             const reason = useAlternate && !decision.reason ? t('playbackError') :
                 liveOutputLabel({ reason: failure }, globalThis.document?.documentElement?.lang?.startsWith('ar'));
             const prompt = retryable ? this._infoText(' Press OK to retry.', ' اضغط OK لإعادة المحاولة.') : '';
-            this._els.errorText.textContent = reason + prompt;
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(reason + prompt, retryable);
             this._afterInformationCloses(() => this._dispatchEvent('player:error', {
                 retryable, outputFailure: decision.reason,
             }));
@@ -1339,12 +1497,18 @@ class VideoPlayer {
         admission.then(settle, () => settle({ reason: 'catalogue-unavailable', retryable: true }));
     }
 
-    _reloadCurrentSource(count, admittedUrl) {
+    _reloadCurrentSource(count, admittedUrl, admission) {
         if (count) this._infoRetries++;
         const info = this._currentInfo;
-        const restoreFocus = this._liveReleased && this._isFullscreen;
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        const restoreFocus = this._isFullscreen &&
+            (this._liveReleased || admission?.restoreFocus || this._els.errorRetry?.hidden === false);
+        this._setPlaybackError();
         this._loadSource(admittedUrl ?? this._activeLiveUrl ?? info.url);
+        if (this._currentInfo !== info) return;
+        if (admission) {
+            this._maskReopen(false);
+            info.onVerifySource?.(false);
+        }
         if (restoreFocus && this._currentInfo === info) this.showControls();
     }
 
@@ -1374,13 +1538,12 @@ class VideoPlayer {
         if (code === 3) msg = t('decodeError');
         if (code === 4) msg = t('videoLoadError');
 
-        if (eligible && !this._isLive && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
+        if (eligible && !this._isLive && !this._awaitingSeek && !video.seeking && (!this._reader || !this._pendingRestoreTime)) {
             this._savedTime = video.currentTime || this._savedTime;
         }
         if (this._paused) {
             this._retryOnOK = !!eligible;
-            this._els.errorText.textContent = eligible ? t('pausedRetry') : msg;
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(eligible ? t('pausedRetry') : msg, !!eligible);
             if (!eligible) this.closeQuickSettings();
             if (this._reader) this._dispatchEvent('player:interrupted');
             return;
@@ -1389,10 +1552,9 @@ class VideoPlayer {
             this._retryCount++;
             console.log(`[VideoPlayer] Retry ${this._retryCount}/${retryLimit}`);
 
-            this._els.errorText.textContent = t('retrying', {
+            this._setPlaybackError(t('retrying', {
                 reason: msg, attempt: formatters().number(this._retryCount), limit: formatters().number(retryLimit),
-            });
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            }));
 
             const timer = setTimeout(() => {
                 if (this._retryTimer === timer) this._retrySource();
@@ -1407,9 +1569,8 @@ class VideoPlayer {
         if (eligible && alternateEligible && status !== 401 && status !== 403 && policy !== 'manual' &&
             !this._alternateUsed && this._currentInfo.resolveAlternate && !this._information?.closing) {
             this._alternateUsed = true;
-            this._els.errorText.textContent = liveOutputLabel({ reason: 'alternate-output' },
-                globalThis.document?.documentElement?.lang?.startsWith('ar'));
-            this._els.errorWrap.classList.add('vplayer__error--active');
+            this._setPlaybackError(liveOutputLabel({ reason: 'alternate-output' },
+                globalThis.document?.documentElement?.lang?.startsWith('ar')));
             const timer = setTimeout(() => {
                 if (this._retryTimer === timer) this._retrySource(true, true);
             }, RETRY_DELAY);
@@ -1421,8 +1582,7 @@ class VideoPlayer {
         this._retryOnOK = eligible > 0;
         console.warn(`[VideoPlayer] Playback failed (code ${code})`);
         if (eligible) msg += '. ' + t('retryPrompt');
-        this._els.errorText.textContent = msg;
-        this._els.errorWrap.classList.add('vplayer__error--active');
+        this._setPlaybackError(msg, this._retryOnOK);
         this._afterInformationCloses(() =>
             this._dispatchEvent('player:error', { code, message: msg, retryable: this._retryOnOK }));
     }
@@ -1487,7 +1647,7 @@ class VideoPlayer {
         if (!this.isActive() || this._retryOnOK || this._els.video.error) return;
         this._cancelRetry();
         this._tracks?.refresh();
-        this._els.errorWrap.classList.remove('vplayer__error--active');
+        this._setPlaybackError();
         // A paused metadata-only load may not emit canplay until the first OK.
         if (this._paused) this._showLoading(false);
         if (this._reader) {
@@ -1516,7 +1676,7 @@ class VideoPlayer {
         clearTimeout(this._overlayTimer);
 
         this._overlayTimer = null;
-        if (this._isPlaying && this._policy.controls !== 'always' && !this._selectionActive &&
+        if (this._isPlaying && !this._seekPause && this._policy.controls !== 'always' && !this._selectionActive &&
             !this._information && !this._quick?.active && !this._retryOnOK && !this._els.video.error && this._retryTimer === null) {
             this._overlayTimer = setTimeout(() => {
                 this._overlayTimer = null;
@@ -1884,7 +2044,10 @@ class VideoPlayer {
             this._informationSettlement = null;
             if (!this.isActive() || this._currentInfo !== info || this._accountCurrent?.() === false) return;
             settlement.afterClose?.();
-            if (this._currentInfo === info) this._seekReadyCheck?.();
+            if (this._currentInfo === info) {
+                this._focusRetry();
+                this._seekReadyCheck?.();
+            }
         };
         // Finish outside the popstate dispatch and leave time for a paired late native Back.
         if (delay > 0) settlement.timer = setTimeout(finish, delay);
@@ -1913,7 +2076,7 @@ class VideoPlayer {
     }
 
     _infoText(english, arabic) {
-        return document.documentElement?.lang?.startsWith('ar') ? arabic : english;
+        return globalThis.document?.documentElement?.lang?.startsWith('ar') ? arabic : english;
     }
 
     getStreamInformation() {
@@ -1943,6 +2106,23 @@ class VideoPlayer {
             formatters().decimal(sample.buffer) + this._infoText(' s', ' ث'));
         rows.push(this._infoText('Retries', 'إعادات المحاولة') + ' · ' + formatters().number(sample.retries));
         return rows.join('\n');
+    }
+
+    _setPlaybackError(message = '', offerRetry = false) {
+        const { errorWrap, errorText, errorRetry } = this._els;
+        if (message) errorText.textContent = message;
+        errorWrap.classList.toggle('vplayer__error--active', !!message);
+        if (errorRetry) errorRetry.hidden = !offerRetry;
+        if (offerRetry) this._focusRetry();
+    }
+
+    _focusRetry() {
+        const { errorRetry } = this._els;
+        if (!errorRetry || errorRetry.hidden || !this.isActive() || !this._isFullscreen || this._accessPending || this._selectionActive ||
+            this._nextPrompt || this._information || this._informationSettlement || this._quick?.active ||
+            globalThis.document?.hidden || this._accountCurrent?.() === false) return false;
+        errorRetry.focus();
+        return true;
     }
 
     // ─── Loading ─────────────────────────────────────────────

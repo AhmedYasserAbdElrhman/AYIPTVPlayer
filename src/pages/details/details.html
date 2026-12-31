@@ -11,7 +11,9 @@
                 <polyline points="15 18 9 12 15 6" />
             </svg>
         </button>
+        <span id="details-section" class="details-section"></span>
         <span class="details-hint" id="details-hint"></span>
+        <span class="details-brand" dir="ltr">AY <span>IPTV</span></span>
     </div>
 
     <!-- Content -->
@@ -21,24 +23,29 @@
 
         <!-- Info panel -->
         <div class="details-info">
-            <h1 class="details-title" id="details-title" dir="auto" tabindex="-1" aria-describedby="details-hint"></h1>
-            <div class="details-meta" id="details-meta"></div>
-            <p class="details-plot" id="details-plot" dir="auto" tabindex="-1" aria-describedby="details-hint"></p>
+            <div class="details-summary">
+                <h1 class="details-title" id="details-title" dir="auto" tabindex="-1" aria-describedby="details-hint"></h1>
+                <div class="details-meta" id="details-meta"></div>
+                <h2 class="details-story-label" hidden>{{t:detailsStory}}</h2>
+                <p class="details-plot" id="details-plot" dir="auto" tabindex="-1" aria-describedby="details-hint"></p>
 
-            <!-- Playback and library actions -->
-            <div id="details-actions"></div>
+                <div class="details-progress" id="details-progress" role="progressbar" aria-label="{{t:detailsProgress}}" hidden></div>
+
+                <!-- Playback and library actions -->
+                <div id="details-actions"></div>
+
+                <!-- Loading spinner -->
+                <div class="details-loading" id="details-loading" role="status">
+                    <div class="details-loading__spinner"></div>
+                    <span>{{t:loadingDetails}}</span>
+                </div>
+            </div>
 
             <!-- Season tabs (series only) -->
             <div class="details-seasons" id="details-seasons" role="group" aria-label="{{t:seasons}}" style="display:none"></div>
 
             <!-- Episode list (series only) -->
             <div class="details-episodes" id="details-episodes" role="group" aria-label="{{t:episodes}}" style="display:none"></div>
-
-            <!-- Loading spinner -->
-            <div class="details-loading" id="details-loading">
-                <div class="details-loading__spinner"></div>
-                <span>{{t:loadingDetails}}</span>
-            </div>
         </div>
     </div>
 </div>

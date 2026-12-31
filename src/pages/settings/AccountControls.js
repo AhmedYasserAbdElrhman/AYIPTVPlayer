@@ -190,37 +190,75 @@ export default class AccountControls {
         });
     }
 
-    confirmReset(invoker, section, target = section) {
+    _resetReview(section, target, snapshot) {
         const { page, account, t } = this;
-        const snapshot = page.reader.getSnapshot();
         const field = target !== section;
         const eligible = account.resetItems(section, snapshot, false)
             .filter(item => !field || item.id === target);
         const changed = eligible.filter(item => snapshot.saved[item.id] !== undefined);
         const scopes = [...new Set(eligible.map(item => item.owner))];
+        const values = (item, before, after) => t(item.nameKey, item.id) + ' · ' +
+            page._value(item, before) + ' → ' + page._value(item, after);
+        const requestFor = scope => ({
+            scope, expectedRevision: snapshot.revisions[scope],
+            ...(field ? { id: target } : section === 'all' ? {} : { section }),
+        });
+        if (page.reader.getResetPlan && (section === 'appearance' || section === 'all')) {
+            if (!field && !scopes.includes('appearance')) scopes.push('appearance');
+            if (section === 'all' && snapshot.errors.account && !scopes.includes('account')) scopes.push('account');
+            const relevant = scopes.map(requestFor).map(request => ({ request, plan: page.reader.getResetPlan(request) }))
+                .filter(({ plan }) => !plan.ok || plan.changed);
+            if (!relevant.length) return null;
+            const rows = relevant.flatMap(({ plan }) => (plan.items || []).map(({ id, beforeValue, afterValue }) => {
+                const item = eligible.find(row => row.id === id);
+                return item ? values(item, beforeValue, afterValue) : null;
+            }).filter(Boolean));
+            return {
+                requests: relevant.map(({ request }) => request),
+                details: [
+                    ...(rows.length ? [t('screenStyle.resetReview'), ...rows] : []),
+                    ...(!field && relevant.some(({ request, plan }) => request.scope === 'appearance' && plan.changed)
+                        ? [t('screenStyle.resetLayouts')] : []),
+                    ...(relevant.some(({ plan }) => !plan.ok) ? [t('resetBlocked')] : []),
+                    t('resetPreserve'),
+                ],
+            };
+        }
         const unreadable = scopes.some(scope => snapshot.errors[scope]);
-        if (!changed.length && !unreadable) {
+        if (!changed.length && !unreadable) return null;
+        return {
+            requests: scopes.map(requestFor),
+            details: [
+                t('resetCount').replace('{number}', this.number(changed.length)),
+                ...changed.map(item => values(item, snapshot.saved[item.id], item.defaultValue)),
+                ...(unreadable ? [t('resetBlocked')] : []),
+                t('resetPreserve'),
+            ],
+        };
+    }
+
+    confirmReset(invoker, section, target = section) {
+        const { page, t } = this;
+        let snapshot = page.reader.getSnapshot();
+        let review = this._resetReview(section, target, snapshot);
+        if (!review) {
             page.status.textContent = t('resetNone');
             return;
         }
-        const details = [
-            t('resetCount').replace('{number}', this.number(changed.length)),
-            ...changed.map(item => t(item.nameKey, item.id) + ' · ' +
-                page._value(item, snapshot.saved[item.id]) + ' → ' + page._value(item, item.defaultValue)),
-            ...(unreadable ? [t('resetBlocked')] : []),
-            t('resetPreserve'),
-        ];
         let feedback;
         return page.openPicker({
-            title: t(section === 'all' ? 'resetAll' : 'reset'), detail: details.join('\n'), invoker,
+            title: t(section === 'all' ? 'resetAll' : 'reset'), detail: review.details.join('\n'), invoker,
             confirmLabel: t('resetAction'), scrollDetailLabel: t('reviewResetValues'),
             confirm: async () => {
-                const results = await Promise.all(scopes.map(async scope => {
-                    const request = { scope, expectedRevision: snapshot.revisions[scope] };
+                if (!review) {
+                    feedback = t('resetNone');
+                    return { ok: true };
+                }
+                const results = await Promise.all(review.requests.map(async request => {
                     try {
-                        if (field) return await page.writer.resetPreference({ ...request, id: target });
-                        if (section === 'all') return await page.writer.resetPreferences(request);
-                        return await page.writer.resetSection({ ...request, section });
+                        if (request.id) return await page.writer.resetPreference(request);
+                        if (request.section) return await page.writer.resetSection(request);
+                        return await page.writer.resetPreferences(request);
                     } catch { return { ok: false }; }
                 }));
                 if (!page.root) return { ok: false };
@@ -228,7 +266,17 @@ export default class AccountControls {
                 const count = results.reduce((total, result) => total + (result.changedKeys?.length ?? 0), 0);
                 const failed = results.filter(result => !result.ok);
                 if (failed.length === results.length) {
-                    return { ok: false, error: failed.some(result => result.error === 'conflict') ? 'conflict' : 'reset-failed' };
+                    const conflict = failed.some(result => result.error === 'conflict');
+                    if (conflict && page.reader.getResetPlan && ['appearance', 'all'].includes(section)) {
+                        const latest = page.reader.getSnapshot();
+                        if (latest.ready && review.requests.some(({ scope }) => latest.revisions[scope] !== snapshot.revisions[scope])) {
+                            snapshot = latest;
+                            review = this._resetReview(section, target, snapshot);
+                            return { ok: false, reviewDetail: [t('screenStyle.resetUpdated'),
+                                ...(review?.details ?? [t('resetNone')])].join('\n') };
+                        }
+                    }
+                    return { ok: false, error: conflict ? 'conflict' : 'reset-failed' };
                 }
                 if (results.some(result => ['failed', 'rollback-failed'].includes(result.effectStatus))) {
                     page.failedEffect = true;

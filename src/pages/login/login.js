@@ -76,6 +76,7 @@ class LoginPage {
 
     _cacheDom() {
         this._els = {
+            page: this._container.querySelector('.login-page'),
             form: this._container.querySelector('#login-form'),
             host: this._container.querySelector('#input-host'),
             port: this._container.querySelector('#input-port'),
@@ -113,7 +114,9 @@ class LoginPage {
         });
 
         this._focusables.forEach((el, index) => {
+            el.addEventListener('focus', () => this._setFocus(index));
             el.addEventListener('click', () => {
+                if (this._isLoading) return;
                 this._setFocus(index);
                 if (el.tagName === 'INPUT') {
                     this._enterEditMode(el);
@@ -131,6 +134,12 @@ class LoginPage {
 
         const action = mapRemoteEvent(e);
         const isEditing = this._editingInput !== null;
+
+        // Expose the other controls before the browser resolves the next Tab stop.
+        if (e.key === 'Tab') {
+            if (isEditing) this._exitEditMode(false);
+            return;
+        }
 
         // ── ArrowDown: ALWAYS exit editing + move to next ──
         if (action === RemoteActions.DOWN) {
@@ -156,6 +165,7 @@ class LoginPage {
                 e.preventDefault();
                 e.stopPropagation();
                 this._exitEditMode();
+                this._setFocus(this._focusIndex);
             }
             // If not editing, don't preventDefault — let the TV go back/exit
             return;
@@ -213,10 +223,12 @@ class LoginPage {
         this._focusIndex = index;
         const target = this._focusables[index];
         target.classList.add('focused');
+        const active = document.activeElement;
+        if (active !== target && this._focusables.includes(active)) this._container.focus();
 
         // Keep it visible
         if (target.scrollIntoView) {
-            target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
         }
     }
 
@@ -243,20 +255,25 @@ class LoginPage {
         this._editingInput = input;
         input.removeAttribute('readonly');
         input.classList.add('editing');
+        input.closest('.input-group').classList.add('input-group--editing');
+        this._els.page.classList.add('login-page--editing');
         input.focus();  // THIS is the only .focus() call → opens keyboard
     }
 
-    _exitEditMode() {
+    _exitEditMode(restoreFocus = true) {
         const input = this._editingInput;
         if (!input) return;
 
         this._editingInput = null;
         input.setAttribute('readonly', '');
         input.classList.remove('editing');
-        input.blur();
-
-        // Pull browser focus to container so arrow keys route to keydown
-        this._container.focus();
+        input.closest('.input-group').classList.remove('input-group--editing');
+        this._els.page.classList.remove('login-page--editing');
+        if (restoreFocus) {
+            input.blur();
+            // Pull browser focus to the container for remote navigation.
+            this._container.focus();
+        }
     }
 
     // ─── SSL Toggle ────────────────────────────────────────────
@@ -286,9 +303,12 @@ class LoginPage {
             { key: 'password', el: this._els.password, group: this._els.groups.password },
         ];
 
-        fields.forEach(({ key, group }) => {
+        fields.forEach(({ key, el, group }) => {
             const hasError = Boolean(errors[key]);
             group.classList.toggle('input-group--error', hasError);
+            el.setAttribute('aria-invalid', String(hasError));
+            if (hasError) el.setAttribute('aria-describedby', 'error-' + key);
+            else el.removeAttribute('aria-describedby');
         });
 
         if (!isValid) {
@@ -305,6 +325,7 @@ class LoginPage {
 
     async _handleLogin() {
         if (this._isLoading) return;
+        this._exitEditMode();
         if (this._eraseRetry) {
             const pending = XtreamAuth.hasPendingErase();
             // Maintenance can already have verified the purge since the retry was offered.
@@ -330,7 +351,10 @@ class LoginPage {
         try {
             const session = await XtreamAuth.login(host, port, username, password, useSSL, attempt.signal);
             if (!current() || XtreamAuth.getSession() !== session) return;
-            this._showStatus(translate('authSuccess'), 'success');
+            const success = translate('authSuccess');
+            this._els.button.querySelector('.login-btn__text').textContent = success;
+            this._setConnecting(false);
+            this._showStatus(success, 'success');
 
             this._loginTimeout = setTimeout(() => {
                 if (!current() || XtreamAuth.getSession() !== session) return;
@@ -356,7 +380,18 @@ class LoginPage {
 
     _setLoading(loading) {
         this._isLoading = loading;
-        this._els.button.classList.toggle('login-btn--loading', loading);
+        this._setConnecting(loading);
+        this._els.button.setAttribute('aria-disabled', String(loading));
+        this._focusables.slice(0, -1).forEach(el => {
+            if (loading) el.setAttribute('disabled', '');
+            else el.removeAttribute('disabled');
+        });
+        if (loading) this._setFocus(this._focusables.length - 1);
+    }
+
+    _setConnecting(connecting) {
+        this._els.button.classList.toggle('login-btn--loading', connecting);
+        this._els.button.setAttribute('aria-busy', String(connecting));
     }
 
     showErasePending() {

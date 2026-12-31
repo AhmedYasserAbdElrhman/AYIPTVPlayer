@@ -1,3 +1,4 @@
+import ImageCache from '../../utils/ImageCache.js';
 import { familyText } from '../../i18n/FamilyText.js';
 import { allowsArtwork } from '../../services/BrowsePolicy.js';
 import { translate as t } from '../../i18n/translate.js';
@@ -59,6 +60,9 @@ const RecentCard = {
 
     setThumbnail(card, thumbnail, opts = {}) {
         if (!thumbnail || card.dataset.familyProtected || !allowsArtwork(opts.artwork, opts.type)) return;
+        if (opts.current?.() === false) return;
+        const source = ImageCache.nativeSource(thumbnail);
+        if (!source) return;
         const thumb = card.querySelector('.recent-card__thumb');
         const previous = opts.replace ? thumb.querySelector('img, canvas') : null;
         const img = document.createElement('img');
@@ -77,15 +81,16 @@ const RecentCard = {
             }, { once: true });
         }
         img.addEventListener('error', () => {
+            const retry = opts.crossOrigin && img.isConnected;
             img.remove();
-            if (opts.crossOrigin && opts.current?.() !== false) {
+            if (retry) {
                 RecentCard.setThumbnail(card, thumbnail, { ...opts, crossOrigin: false, onLoad: undefined });
             }
         }, { once: true });
         if (previous) img.style.opacity = '0';
         if (opts.cached) img.dataset.cachedArtwork = 'true';
         if (opts.crossOrigin) img.crossOrigin = 'anonymous';
-        img.src = thumbnail;
+        img.src = source;
         thumb.insertBefore(img, thumb.querySelector('.recent-card__type-badge'));
     },
 
@@ -109,11 +114,13 @@ const RecentCard = {
             card.dataset.itemId = item.id || '';
             card.dataset.familyProtected = 'true';
             const thumb = document.createElement('div');
-            thumb.className = 'recent-card__thumb family-protected__icon';
+            const neutral = item.maskReason === 'loading' || item.maskReason === 'unavailable';
+            thumb.className = neutral ? 'recent-card__thumb' : 'recent-card__thumb family-protected__icon';
+            if (neutral) thumb.textContent = item.maskReason === 'loading' ? '…' : '—';
             thumb.setAttribute('aria-hidden', 'true');
             const label = document.createElement('div');
             label.className = 'recent-card__info';
-            label.textContent = familyText('protectedItem');
+            label.textContent = neutral ? t(item.maskReason) : familyText('protectedItem');
             card.appendChild(thumb);
             card.appendChild(label);
             if (opts.onClick) card.addEventListener('click', () => opts.onClick(item.id));

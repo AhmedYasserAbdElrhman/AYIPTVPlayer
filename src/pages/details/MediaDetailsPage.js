@@ -1,3 +1,7 @@
+import { wikimediaThumbnail } from '../../utils/ArtworkRequest.js';
+import { createDetailsArtwork } from './DetailsArtwork.js';
+import { createEpisodeWindow } from './EpisodeWindow.js';
+import { moveInSeries, moviePercent } from './DetailsLayout.js';
 import { toggleFamilyLock } from '../../components/FamilyPrompt/familyAdmission.js';
 import { familyCatalogue } from '../../api/FamilyCatalogue.js';
 import { familyText } from '../../i18n/FamilyText.js';
@@ -10,9 +14,7 @@ import { accountScope, captureAccountGuard } from '../../services/AccountScope.j
 /**
  * MediaDetailsPage — shared detail page for Movies & Series.
  *
- * Layout:
- *   - Full-page view with blurred poster background
- *   - Left: Poster  |  Right: Title, meta, plot, play/seasons/episodes
+ * One controller for the legacy page and the three account-scoped layouts.
  *
  * Remote order: Back, overflowing title/plot, actions, seasons, episodes.
  *
@@ -42,7 +44,9 @@ const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 class MediaDetailsPage {
     static PAGE_ID = 'details';
 
-    constructor(artwork, family) {
+    constructor(artwork, family, appStyle, metrics) {
+        this._appStyle = appStyle;
+        this._metrics = metrics;
         this._family = family;
         this._artwork = artwork;
         this._accountCurrent = captureAccountGuard();
@@ -85,26 +89,38 @@ class MediaDetailsPage {
 
     /* ═══════════════ LIFECYCLE ═══════════════ */
 
-    async mount(container, { item, type, detailsFocus }) {
+    async mount(container, { item, type, detailsFocus }, membership) {
         this._container = container;
         this._type = type;
         if (this._family && globalThis.document?.hidden) return this.onBackground();
         if (!this._familyAllowed()) return this._hideProtected();
-        return this._mountDetails(item, detailsFocus);
+        return this._mountDetails(item, detailsFocus, membership);
     }
 
-    async _mountDetails(item, detailsFocus) {
+    async _mountDetails(item, detailsFocus, membership) {
         const container = this._container;
-        const view = this._detailsView = {};
+        const view = this._detailsView = { membership };
         const current = () => this._detailsView === view && this._container === container &&
             !this._isDestroyed && this._accountCurrent() && (!this._family || !globalThis.document?.hidden);
         this._item = item;
         this._favItem = this._buildFavItem();
 
-        await TemplateEngine.load('pages/details/details.html', container, current);
+        const admitted = () => current() && (!membership || membership.current());
+        await TemplateEngine.load('pages/details/details.html', container, admitted);
         if (!current()) return;
-        if (!this._familyAllowed()) return this._hideProtected();
+        if (!admitted() || !this._familyAllowed()) return this._hideProtected();
         this._cacheDom();
+        if (this._appStyle) {
+            const { root, section, poster, bg } = this._el;
+            root.dataset.style = this._appStyle;
+            root.dataset.kind = this._type;
+            root.dataset.size = String(Math.round((this._metrics?.scale ?? 1) * 100));
+            section.textContent = t(this._type === 'movie' ? 'movies' : 'series');
+            this._art = createDetailsArtwork({
+                style: this._appStyle, type: this._type, mode: this._artwork, poster, bg,
+                current: () => admitted() && this._familyAllowed() && !document.hidden,
+            });
+        }
         this._populateInitial();
         const access = this._family?.access;
         if (access?.isLocked(this._family.target)) {
@@ -118,7 +134,8 @@ class MediaDetailsPage {
         this._setFocus();
 
         // Fetch full details
-        await this._loadDetails(detailsFocus, current);
+        await this._loadDetails(detailsFocus, admitted);
+        if (current() && !admitted()) this._hideProtected();
     }
 
     _familyAllowed() {
@@ -156,6 +173,10 @@ class MediaDetailsPage {
         } catch {
             if (current()) this._hideProtected();
         }
+    }
+
+    onAccessDenied(membership) {
+        if (membership && this._detailsView?.membership === membership) this._hideProtected();
     }
 
     _hideProtected() {
@@ -197,6 +218,9 @@ class MediaDetailsPage {
         clearTimeout(this._familyExpiry);
         if (this._blockedKey) document.removeEventListener('keydown', this._blockedKey, true);
         this._blockedKey = this._detailsView = null;
+        this._episodeWindow?.destroy();
+        this._art?.destroy();
+        this._episodeWindow = this._art = null;
         if (this._posterImage) {
             this._posterImage.onload = this._posterImage.onerror = null;
             this._posterImage.removeAttribute('src');
@@ -229,11 +253,15 @@ class MediaDetailsPage {
     _cacheDom() {
         const c = this._container;
         this._el = {
+            root: c.querySelector('.details-page'),
+            progress: c.querySelector('#details-progress'),
+            section: c.querySelector('#details-section'),
             bg: c.querySelector('#details-bg'),
             back: c.querySelector('#details-back'),
             poster: c.querySelector('#details-poster'),
             title: c.querySelector('#details-title'),
             meta: c.querySelector('#details-meta'),
+            storyLabel: c.querySelector('.details-story-label'),
             plot: c.querySelector('#details-plot'),
             hint: c.querySelector('#details-hint'),
             actions: c.querySelector('#details-actions'),
@@ -248,6 +276,12 @@ class MediaDetailsPage {
         const item = this._item;
         const cover = item.cover || item.stream_icon || '';
         const name = item.name || t(this._type === 'movie' ? 'movie' : 'seriesTitle');
+
+        if (this._art) {
+            this._el.title.textContent = name;
+            this._art.show(item);
+            return;
+        }
 
         const showPlaceholder = () => {
             this._el.poster.innerHTML =
@@ -266,7 +300,7 @@ class MediaDetailsPage {
                 if (!this._isDestroyed && this._accountCurrent() && this._familyAllowed()) this._el.bg.style.backgroundImage = 'url("' + img.src + '")';
             };
             img.onerror = () => { if (!this._isDestroyed && this._accountCurrent()) showPlaceholder(); };
-            img.src = cover;
+            img.src = wikimediaThumbnail(cover) ?? cover;
             img.alt = '';
             this._el.poster.appendChild(img);
         } else {
@@ -326,11 +360,15 @@ class MediaDetailsPage {
         } catch (err) {
             console.error('[MediaDetailsPage] Failed to load details');
             if (!allowed()) return;
-            // Show basic info from grid item
+            // Keep admitted listing data and available actions on metadata failure.
             if (this._type === 'movie') {
                 this._renderMovieDetails({ info: this._item });
             } else {
                 this._renderSeriesDetails({ info: this._item, episodes: {} });
+            }
+            if (this._appStyle) {
+                this._el.loading.textContent = t('detailsUnavailable');
+                this._el.loading.style.display = '';
             }
         }
 
@@ -345,6 +383,19 @@ class MediaDetailsPage {
 
         this._renderMeta(merged);
         this._renderPlot(merged.plot || merged.description || '');
+
+        if (this._appStyle) {
+            this._art.show(this._item, data);
+            const effective = accountScope()?.bridge?.reader.getSnapshot().effective ?? {};
+            const percent = moviePercent(viewingPrivacy(), effective, () => PlaybackProgressService.get(this._getHistoryId()));
+            const progress = this._el.progress;
+            progress.hidden = percent === null;
+            if (percent !== null) {
+                progress.style.setProperty('--watched', percent + '%');
+                progress.setAttribute('aria-valuenow', String(percent));
+                progress.textContent = formatters().digits(percent) + '%';
+            }
+        }
 
         // Play + fav + reset buttons
         this._el.actions.innerHTML =
@@ -394,6 +445,14 @@ class MediaDetailsPage {
 
         const episodes = data?.episodes || {};
         this._seasonKeys = Object.keys(episodes).sort((a, b) => Number(a) - Number(b));
+        if (this._appStyle) {
+            this._art.show(this._item, data);
+            if (this._seasonKeys.length) {
+                const seasons = document.createElement('span');
+                seasons.textContent = t('seasons') + ' · ' + formatters().digits(this._seasonKeys.length);
+                this._el.meta.appendChild(seasons);
+            }
+        }
         const seriesId = String(this._item.series_id || this._item.id);
         const watched = viewingPrivacy().hideRecent ? null : this._resolveWatchPosition(seriesId, episodes);
         this._watchPosition = watched && episodes[watched.season]?.[watched.episodeIdx] ? watched : null;
@@ -409,11 +468,11 @@ class MediaDetailsPage {
         this._episodeIdx = savedIndex >= 0 ? savedIndex : this._watchPosition?.episodeIdx ?? 0;
 
         this._el.seasons.style.display = this._seasonKeys.length ? 'flex' : 'none';
-        this._el.episodes.style.display = 'flex';
+        this._el.episodes.style.display = this._appStyle ? 'block' : 'flex';
         this._renderSeriesActions();
         this._renderSeasonTabs();
-        this._renderEpisodes();
-        if (savedIndex >= 0) this._el.episodes.scrollTop = detailsFocus.scrollTop;
+        this._renderEpisodes(savedIndex >= 0 ? detailsFocus.scrollTop : 0);
+        if (!this._appStyle && savedIndex >= 0) this._el.episodes.scrollTop = detailsFocus.scrollTop;
         this._region = savedIndex >= 0 ? 'episodes' : 'actions';
         this._setFocus();
         this._ensureSeasonVisible();
@@ -440,7 +499,9 @@ class MediaDetailsPage {
         }
     }
 
-    _renderEpisodes() {
+    _renderEpisodes(scrollTop = 0) {
+        this._episodeWindow?.destroy();
+        this._episodeWindow = null;
         const container = this._el.episodes;
         container.innerHTML = '';
         container.scrollTop = 0;
@@ -454,47 +515,64 @@ class MediaDetailsPage {
             return;
         }
 
+        if (this._appStyle) {
+            this._episodeWindow = createEpisodeWindow({
+                style: this._appStyle, metrics: this._metrics, container, items: episodes, scrollTop,
+                renderItem: (ep, i) => this._episodeButton(ep, i),
+                onWheel: index => {
+                    this._episodeIdx = index;
+                    this._region = 'episodes';
+                    this._setFocus();
+                },
+            });
+            return;
+        }
+
         for (let i = 0; i < episodes.length; i++) {
-            const ep = episodes[i];
-            const el = document.createElement('button');
-            el.className = 'details-ep';
-            el.dataset.idx = i;
-
-            const num = ep.episode_num ?? ep.sort ?? i + 1;
-            const title = ep.title || ep.name || t('episode', { number: formatters().digits(num) });
-            const duration = ep.info?.duration || '';
-
-            const numSpan = document.createElement('span');
-            numSpan.className = 'details-ep__num';
-            numSpan.dir = 'ltr';
-            numSpan.textContent = formatters().digits(num);
-
-            const body = document.createElement('div');
-            body.className = 'details-ep__body';
-            const titleSpan = document.createElement('span');
-            titleSpan.className = 'details-ep__title';
-            titleSpan.dir = 'auto';
-            titleSpan.textContent = title;
-            body.appendChild(titleSpan);
-            if (duration) {
-                const durSpan = document.createElement('span');
-                durSpan.className = 'details-ep__duration';
-                durSpan.dir = 'ltr';
-                durSpan.textContent = formatters().digits(duration);
-                body.appendChild(durSpan);
-            }
-
-            const playIcon = document.createElement('div');
-            playIcon.className = 'details-ep__play';
-            playIcon.innerHTML = PLAY_SVG;
-
-            el.appendChild(numSpan);
-            el.appendChild(body);
-            el.appendChild(playIcon);
-
+            const el = this._episodeButton(episodes[i], i);
             container.appendChild(el);
             this._episodeEls.push(el);
         }
+    }
+
+    _episodeButton(ep, i) {
+        const el = document.createElement('button');
+        el.className = 'details-ep';
+        el.dataset.idx = i;
+
+        const num = ep.episode_num ?? ep.sort ?? i + 1;
+        const title = ep.title || ep.name || t('episode', { number: formatters().digits(num) });
+        const duration = ep.info?.duration || '';
+
+        const numSpan = document.createElement('span');
+        numSpan.className = 'details-ep__num';
+        numSpan.dir = 'ltr';
+        numSpan.textContent = formatters().digits(num);
+
+        const body = document.createElement('div');
+        body.className = 'details-ep__body';
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'details-ep__title';
+        titleSpan.dir = 'auto';
+        titleSpan.textContent = title;
+        body.appendChild(titleSpan);
+        if (duration) {
+            const durSpan = document.createElement('span');
+            durSpan.className = 'details-ep__duration';
+            durSpan.dir = 'ltr';
+            durSpan.textContent = formatters().digits(duration);
+            body.appendChild(durSpan);
+        }
+
+        const playIcon = document.createElement('div');
+        playIcon.className = 'details-ep__play';
+        playIcon.innerHTML = PLAY_SVG;
+
+        el.appendChild(numSpan);
+        el.appendChild(body);
+        el.appendChild(playIcon);
+        if (this._appStyle === 'cinematic') el.disposeArtwork = this._art.still(ep, el);
+        return el;
     }
 
     _switchSeason(index) {
@@ -817,7 +895,9 @@ class MediaDetailsPage {
         this._el.meta.innerHTML = parts.join('');
     }
 
-    _renderPlot(plot) {
+    _renderPlot(value) {
+        const plot = typeof value === 'string' ? value.trim() : '';
+        if (this._appStyle === 'quick-browse' && this._type === 'movie') this._el.storyLabel.hidden = !plot;
         this._el.plot.textContent = plot;
         this._el.plot.style.display = plot ? '' : 'none';
     }
@@ -834,7 +914,28 @@ class MediaDetailsPage {
         return panel.clientHeight > 0 && panel.scrollHeight > panel.clientHeight + 1;
     }
 
+    _moveSeries(dx, dy) {
+        const move = moveInSeries({
+            style: this._appStyle, region: this._region, dx, dy,
+            season: this._seasonIdx, seasons: this._seasonKeys.length,
+            episode: this._episodeIdx, count: this._info?.episodes?.[this._activeSeason]?.length ?? 0,
+            columns: this._episodeWindow?.columns ?? 1,
+        });
+        if (!move) return;
+        if (move.season !== undefined) return this._switchSeason(move.season);
+        if (move.episode !== undefined) {
+            this._episodeIdx = move.episode;
+            this._region = 'episodes';
+        } else {
+            this._region = move.region;
+        }
+        this._setFocus();
+    }
+
     _navVertical(direction) {
+        if (this._appStyle && (this._region === 'seasons' || this._region === 'episodes')) {
+            return this._moveSeries(0, direction);
+        }
         if (this._region === 'episodes') {
             if (this._episodeIdx === 0 && direction < 0) {
                 this._region = 'seasons';
@@ -869,6 +970,9 @@ class MediaDetailsPage {
     }
 
     _navHorizontal(direction) {
+        if (this._appStyle && (this._region === 'seasons' || this._region === 'episodes')) {
+            return this._moveSeries(direction, 0);
+        }
         if (this._region === 'actions') {
             this._actionIdx = Math.max(0, Math.min(this._actions.length - 1, this._actionIdx + direction));
             this._setFocus();
@@ -885,7 +989,10 @@ class MediaDetailsPage {
             this._setFocus();
             return;
         }
-        if (this._region === 'seasons') return this._navVertical(1);
+        if (this._region === 'seasons') {
+            if (this._appStyle === 'sidebar') return this._moveSeries(1, 0);
+            return this._navVertical(1);
+        }
         if (this._region === 'actions') {
             const action = this._actions[this._actionIdx];
             if (!action) return;
@@ -900,7 +1007,8 @@ class MediaDetailsPage {
         if (episode) this._playEpisode(episode);
     }
 
-    _goBack() {
+    _goBack(event) {
+        if (this._appStyle) return WebOSBackHandler.requestBack(event);
         window.history.back();
     }
 
@@ -911,7 +1019,9 @@ class MediaDetailsPage {
         switch (this._region) {
             case 'actions': target = this._actions[this._actionIdx]; break;
             case 'seasons': target = this._seasonBtns[this._seasonIdx]; break;
-            case 'episodes': target = this._episodeEls[this._episodeIdx]; break;
+            case 'episodes':
+                target = this._episodeWindow?.focusTarget(this._episodeIdx) ?? this._episodeEls[this._episodeIdx];
+                break;
             default: target = this._el[this._region];
         }
         if (!target) {
@@ -927,7 +1037,8 @@ class MediaDetailsPage {
         }
 
         if (this._region === 'seasons') this._ensureSeasonVisible();
-        if (this._region === 'episodes') {
+        if (this._appStyle && this._region === 'actions') this._revealButton(this._el.actions, target);
+        if (!this._episodeWindow && this._region === 'episodes') {
             const panel = this._el.episodes;
             const top = target.offsetTop;
             const bottom = top + target.offsetHeight;
@@ -949,10 +1060,18 @@ class MediaDetailsPage {
     _ensureSeasonVisible() {
         const button = this._seasonBtns[this._seasonIdx];
         if (!button) return;
-        const panel = this._el.seasons;
+        this._revealButton(this._el.seasons, button, this._appStyle === 'sidebar');
+    }
+
+    _revealButton(panel, button, vertical = false) {
         const viewport = panel.getBoundingClientRect?.();
         const target = button.getBoundingClientRect?.();
         if (!viewport || !target) return;
+        if (vertical) {
+            if (target.top < viewport.top) panel.scrollTop += target.top - viewport.top;
+            else if (target.bottom > viewport.bottom) panel.scrollTop += target.bottom - viewport.bottom;
+            return;
+        }
         if (target.left < viewport.left) panel.scrollLeft += target.left - viewport.left;
         else if (target.right > viewport.right) panel.scrollLeft += target.right - viewport.right;
     }
@@ -963,10 +1082,15 @@ class MediaDetailsPage {
         const action = mapRemoteEvent(e);
         if (!action) return;
 
+        if (this._appStyle && e.repeat && [RemoteActions.BACK, RemoteActions.OK, RemoteActions.RED].includes(action)) {
+            e.preventDefault();
+            return;
+        }
+
         switch (action) {
             case RemoteActions.BACK:
                 e.preventDefault();
-                this._goBack();
+                this._goBack(e);
                 return;
 
             case RemoteActions.UP:

@@ -199,6 +199,590 @@ test('OK reveals hidden controls without toggling play and remote seeks once per
     assert.equal(video.paused, true);
 });
 
+async function mountWebOS(t, options = {}) {
+    const platform = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'webOS' } });
+    t.after(() => {
+        if (platform) Object.defineProperty(globalThis, 'navigator', platform);
+        else delete globalThis.navigator;
+    });
+    const view = await mount(t, { values: {}, ...options });
+    view.key('ArrowUp');
+    return view;
+}
+
+function pendingSeekTimer(timers) {
+    const scheduled = [...timers].filter(([, delay]) => delay === 5000);
+    assert.equal(scheduled.length, 1);
+    return scheduled[0][0];
+}
+
+for (const [keyName, target] of [['ArrowRight', 110], ['ArrowLeft', 90]]) {
+    test('webOS VOD ' + keyName + ' lands once before playback resumes', async t => {
+        const { video, play, key, load, page, node } = await mountWebOS(t);
+        const writes = [];
+        let position = 100;
+        let landing;
+        // Model the observed difference between the immediate reading and the moving decoder's landing.
+        Object.defineProperty(video, 'currentTime', {
+            get: () => position,
+            set(value) {
+                writes.push(value);
+                position = value;
+                landing = video.paused ? value : value - 4.95;
+                video.seeking = true;
+            },
+        });
+        key(keyName);
+        assert.equal(video.currentTime, target);
+        assert.equal(page._player.getCurrentTime(), 0);
+        assert.equal(page.getRecoveryState().currentTime, target);
+        assert.equal(node('play-btn').classList.contains('vplayer__play-btn--paused'), true);
+        position = landing;
+        video.seeking = false;
+        video.readyState = 2;
+        video.send('seeked');
+        assert.equal(video.currentTime, target);
+        assert.equal(video.paused, true);
+        video.readyState = 3;
+        video.send('canplay');
+        video.send('seeked');
+        assert.equal(video.paused, false);
+        assert.equal(play.mock.callCount(), 2);
+        assert.equal(load.mock.callCount(), 1);
+        assert.deepEqual(writes, [target]);
+    });
+}
+
+// Native currentTime starts seeking synchronously, while the decoder may keep reporting the old clock.
+async function mountSeekingVideo(t, start = 100, startPaused = false) {
+    const view = await mountWebOS(t, { stream: { ...movie, startPaused } });
+    const { video } = view;
+    const writes = [];
+    let position = start;
+    Object.defineProperty(video, 'currentTime', {
+        get: () => position,
+        set(time) {
+            writes.push(time);
+            video.seeking = true;
+            video.readyState = 1;
+        },
+    });
+    const settle = time => {
+        position = time;
+        video.seeking = false;
+        video.readyState = 3;
+        video.send('seeked');
+    };
+    return { ...view, writes, settle };
+}
+
+for (const [name, start, inputs, expected] of [
+    ['reverse to the first target', 100, ['ArrowRight', 'ArrowRight', 'ArrowLeft'], [110]],
+    ['round-trip a fractional position', 19.123456, ['ArrowRight', 'ArrowRight', 'ArrowLeft'], [19.123456 + 10]],
+    ['reverse to the original position', 100, ['ArrowRight', 'ArrowLeft'], [110, 100]],
+    ['accumulate fast and normal steps', 100, ['ArrowRight', 'PageUp', 'PageUp', 'ArrowLeft'], [110, 160]],
+    ['reach the end', 285, ['ArrowRight', 'ArrowRight', 'ArrowRight'], [295, 300]],
+    ['stay at the end', 295, ['ArrowRight', 'ArrowRight'], [300]],
+]) {
+    test('webOS VOD coalesces a synchronous burst to ' + name, async t => {
+        const { key, writes, play, settle, page } = await mountSeekingVideo(t, start);
+        inputs.forEach(key);
+        assert.deepEqual(writes, [expected[0]]);
+        assert.equal(page.getRecoveryState().currentTime, expected.at(-1));
+        await Promise.resolve();
+        assert.deepEqual(writes, expected);
+        settle(expected.at(-1));
+        assert.equal(play.mock.callCount(), start === 295 ? 1 : 2);
+    });
+}
+
+for (const startPaused of [false, true]) {
+    test('webOS VOD keeps a paused burst target across pointer and keys, startPaused ' + startPaused, async t => {
+        const { key, node, writes, video, play, settle } = await mountSeekingVideo(t, 100, startPaused);
+        key('ArrowRight');
+        const track = node('progress-track');
+        track.getBoundingClientRect = () => ({ left: 0, width: 300 });
+        track.send('click', { clientX: 150 });
+        key('PageDown');
+        if (!startPaused) key('Enter');
+        await Promise.resolve();
+        assert.deepEqual(writes, [110, 120]);
+        settle(120);
+        assert.equal(video.paused, true);
+        assert.equal(play.mock.callCount(), startPaused ? 0 : 1);
+    });
+}
+
+for (const [name, retire] of [
+    ['Back', ({ key }) => key('Back')],
+    ['background', ({ page }) => { page.onBackground(); page.onForeground(); }],
+    ['access verification', ({ page }) => { page._player.setAccessPending(true); page._player.setAccessPending(false); }],
+    ['expired account', ({ page }) => { page._accountCurrent = () => false; }],
+    ['source replacement', ({ page }) => page._player.load({ ...movie, startPaused: true, mode: 'fullscreen' })],
+    ['a media error', ({ video }) => { video.error = { code: 2 }; video.send('error'); }],
+    ['destroy', ({ page }) => page.destroy()],
+]) {
+    test('webOS VOD retires a queued burst on ' + name, async t => {
+        const view = await mountSeekingVideo(t);
+        const { key, writes, play } = view;
+        key('ArrowRight');
+        key('ArrowRight');
+        retire(view);
+        const before = writes.slice();
+        await Promise.resolve();
+        assert.deepEqual(writes, before);
+        assert.ok(!writes.includes(120));
+        assert.equal(play.mock.callCount(), 1);
+    });
+}
+
+test('webOS VOD pause inside a burst keeps the last target without replaying an intermediate seek', async t => {
+    const { key, writes, play, video } = await mountSeekingVideo(t);
+    ['ArrowRight', 'ArrowRight', 'Enter', 'ArrowLeft'].forEach(key);
+    await Promise.resolve();
+    assert.deepEqual(writes, [110]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, true);
+});
+
+test('webOS VOD pausing a burst at the duration boundary suppresses replay', async t => {
+    const { key, writes, play, video } = await mountSeekingVideo(t, 285);
+    ['ArrowRight', 'ArrowRight', 'Enter'].forEach(key);
+    await Promise.resolve();
+    assert.deepEqual(writes, [295, 300]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, true);
+});
+
+test('webOS VOD explicit play starts once at the final paused burst target', async t => {
+    const { key, writes, play, settle, video } = await mountSeekingVideo(t, 100, true);
+    ['ArrowRight', 'ArrowRight', 'Enter'].forEach(key);
+    await Promise.resolve();
+    settle(120);
+    assert.deepEqual(writes, [110, 120]);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, false);
+});
+
+test('webOS VOD rapid keys and pointer supersede stale positions and queued completions', async t => {
+    const { video, play, key, timers, node, seek } = await mountWebOS(t, {
+        values: { 'player.seekSeconds': 15, 'player.fastSeekSeconds': 60 },
+    });
+    video.currentTime = 10;
+    key('ArrowRight');
+    const stale = pendingSeekTimer(timers);
+    video.currentTime = 10;
+    key('PageUp');
+    assert.equal(video.currentTime, 85);
+    const track = node('progress-track');
+    track.getBoundingClientRect = () => ({ left: 100, width: 600 });
+    track.send('click', { clientX: 400 });
+    assert.equal(video.currentTime, 150);
+    stale();
+    video.currentTime = 85;
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 1);
+    video.currentTime = 150;
+    video.seeking = true;
+    video.send('canplay');
+    assert.equal(play.mock.callCount(), 1);
+    video.seeking = false;
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(seek.mock.callCount(), 3);
+});
+
+test('webOS VOD missing seeked releases the pause once without repeating the seek', async t => {
+    const { video, key, play, timers, runTimer, seek } = await mountWebOS(t);
+    key('ArrowRight');
+    const queued = pendingSeekTimer(timers);
+    video.seeking = true;
+    runTimer(5000);
+    assert.equal(video.paused, false);
+    queued();
+    video.seeking = false;
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(seek.mock.callCount(), 1);
+});
+
+for (const [name, interrupt] of [
+    ['OK', ({ key }) => key('Enter')],
+    ['Back', ({ key }) => key('Back')],
+    ['background and foreground', ({ page }) => { page.onBackground(); page.onForeground(); }],
+    ['hidden document', () => { document.hidden = true; }],
+    ['expired account', ({ page }) => { page._accountCurrent = () => false; }],
+    ['access verification', ({ page }) => { page._player.setAccessPending(true); page._player.setAccessPending(false); }],
+    ['a changed native source', ({ video }) => { video.src = 'https://example.invalid/other.mp4'; }],
+    ['source replacement', ({ page }) => page._player.load({ ...movie, startPaused: true, mode: 'fullscreen' })],
+    ['stop', ({ page }) => page._player.stop()],
+    ['destroy', ({ page }) => page.destroy()],
+    ['end', ({ video }) => { video.ended = true; video.send('ended'); }],
+    ['error', ({ video }) => { video.error = { code: 2 }; video.send('error'); }],
+    ['sleep expiry', ({ page }, t) => {
+        const deadline = page.getSleepCheckpoint().deadline;
+        t.mock.method(Date, 'now', () => deadline);
+    }],
+]) {
+    test('webOS VOD cancels pending seek playback on ' + name, async t => {
+        const view = await mountWebOS(t, { values: { 'player.sleep': 15 } });
+        const { key, video, timers, play } = view;
+        key('ArrowRight');
+        const queued = pendingSeekTimer(timers);
+        interrupt(view, t);
+        video.send('seeked');
+        queued();
+        video.send('canplay');
+        assert.equal(timers.has(queued), false);
+        assert.equal(play.mock.callCount(), 1);
+        assert.equal(video.paused, true);
+        if (name === 'OK') {
+            key('Enter');
+            assert.equal(play.mock.callCount(), 2);
+        }
+    });
+}
+
+test('webOS VOD fallback keeps watching a decoder frozen on a forward seek jump', async t => {
+    const { video, key, page, runTimer, save, play, timers } = await mountWebOS(t);
+    video.currentTime = 100;
+    key('ArrowRight');
+    video.seeking = true;
+    video.currentTime = 100;
+    runTimer(5000);
+    video.seeking = false;
+    for (const time of [100, 100, 110, 110]) {
+        video.currentTime = time;
+        video.send('timeupdate');
+    }
+    assert.ok([...timers.values()].includes(12000));
+    page._saveCurrentProgress(true);
+    assert.equal(save.mock.callCount(), 0);
+    assert.equal(page.getRecoveryState().currentTime, 110);
+    runTimer(12000);
+    runTimer(2000);
+    video.send('loadedmetadata');
+    assert.equal(video.currentTime, 110);
+    assert.equal(play.mock.callCount(), 3);
+});
+
+for (const order of ['seeked first', 'timeupdate first', 'no seeked', 'seeked only']) {
+    test('webOS VOD fallback watches for a stall at the fast seek target, ' + order, async t => {
+        const { key, video, page, play, timers, runTimer } = await mountWebOS(t);
+        video.currentTime = 71;
+        key('PageUp');
+        assert.equal(video.currentTime, 101);
+        video.currentTime = 71;
+        video.seeking = true;
+        runTimer(5000);
+        video.seeking = false;
+        video.send('timeupdate');
+        if (order === 'no seeked') {
+            video.currentTime = 71.1;
+            video.send('timeupdate');
+            assert.equal(page.getRecoveryState().currentTime, 101);
+        }
+        video.currentTime = 101;
+        if (order === 'timeupdate first' || order === 'no seeked') video.send('timeupdate');
+        if (order !== 'no seeked') video.send('seeked');
+        if (order !== 'seeked only') video.send('timeupdate');
+        assert.equal(play.mock.callCount(), 2);
+        assert.ok([...timers.values()].includes(12000));
+        runTimer(12000);
+        runTimer(2000);
+        video.send('loadedmetadata');
+        assert.equal(video.currentTime, 101);
+        assert.equal(play.mock.callCount(), 3);
+    });
+}
+
+test('webOS VOD fallback accepts sustained playback after a small pre-seek clock advance', async t => {
+    const { key, video, page, timers, runTimer } = await mountWebOS(t);
+    video.currentTime = 71;
+    key('PageUp');
+    video.currentTime = 71;
+    video.seeking = true;
+    runTimer(5000);
+    video.seeking = false;
+    for (const time of [71, 71.1, 101, 101]) {
+        video.currentTime = time;
+        video.send('timeupdate');
+    }
+    assert.ok([...timers.values()].includes(12000));
+    assert.equal(page._player.getCurrentTime(), 0);
+    for (const time of [101.5, 102, 103]) {
+        video.currentTime = time;
+        video.send('timeupdate');
+    }
+    assert.equal(page._player.getCurrentTime(), 103);
+    assert.ok(![...timers.values()].includes(12000));
+});
+
+for (const growing of [false, true]) {
+    test('webOS VOD fallback retries a metadata-only stall with buffer growth ' + growing, async t => {
+        const { video, key, runTimer, play, timers } = await mountWebOS(t);
+        video.currentTime = 100;
+        key('ArrowRight');
+        video.currentTime = 100;
+        video.seeking = true;
+        runTimer(5000);
+        video.seeking = false;
+        video.currentTime = 110;
+        video.readyState = 1;
+        if (growing) video.buffered = { length: 1, start: () => 100, end: () => 115 };
+        runTimer(25000);
+        if (growing) {
+            assert.ok(![...timers.values()].includes(2000));
+            video.buffered.end = () => 120;
+            runTimer(12000);
+        }
+        runTimer(2000);
+        video.send('loadedmetadata');
+        assert.equal(video.currentTime, 110);
+        assert.equal(play.mock.callCount(), 3);
+    });
+}
+
+for (const staleSample of [false, true]) {
+    test('webOS VOD confirms backward seek progress without seeked, stale sample ' + staleSample, async t => {
+        const { video, key, page, runTimer, save, play } = await mountWebOS(t);
+        video.currentTime = 100;
+        key('ArrowLeft');
+        video.seeking = true;
+        video.currentTime = 100;
+        runTimer(5000);
+        video.send('timeupdate');
+        video.seeking = false;
+        if (staleSample) {
+            video.send('timeupdate');
+            assert.equal(page.getRecoveryState().currentTime, 90);
+        }
+        video.currentTime = 90;
+        video.send('timeupdate');
+        video.send('timeupdate');
+        page._saveCurrentProgress(true);
+        assert.equal(save.mock.callCount(), 0);
+        assert.equal(page.getRecoveryState().currentTime, 90);
+        for (const time of [90.1, 91, 92, 100, 101, 125]) {
+            video.currentTime = time;
+            video.send('timeupdate');
+        }
+        assert.equal(page._player.getCurrentTime(), 125);
+        assert.equal(page.getRecoveryState().currentTime, 125);
+        page.onBackground();
+        assert.deepEqual(save.mock.calls[0].arguments, ['movie:123', 125, 300]);
+        assert.equal(play.mock.callCount(), 2);
+    });
+}
+
+test('webOS VOD ignores a stale ended event while the current seek settles', async t => {
+    const { key, video, play, timers } = await mountWebOS(t);
+    key('ArrowRight');
+    const queued = pendingSeekTimer(timers);
+    video.ended = false;
+    video.send('ended');
+    assert.equal(timers.has(queued), true);
+    video.send('seeked');
+    assert.equal(video.paused, false);
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(timers.has(queued), false);
+});
+
+test('webOS VOD popstate-only Back cancels seek playback before the page is destroyed', async t => {
+    const { page, key, video, play, timers, pop, history } = await mountWebOS(t, { navigation: WebOSBackHandler });
+    const back = t.mock.fn(() => page.onHistoryBack());
+    document.addEventListener('webos:back', back);
+    key('ArrowRight');
+    const queued = pendingSeekTimer(timers);
+    pop();
+    assert.equal(history.state.page, 'details');
+    assert.equal(back.mock.callCount(), 1);
+    assert.equal(back.mock.calls[0].result, false);
+    video.send('seeked');
+    queued();
+    video.send('canplay');
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(video.paused, true);
+    assert.equal(timers.has(queued), false);
+});
+
+test('webOS VOD rechecks the landing at canplay before resuming or saving progress', async t => {
+    const { page, video, key, play, save, timers } = await mountWebOS(t);
+    video.currentTime = 100;
+    key('ArrowRight');
+    const queued = pendingSeekTimer(timers);
+    video.readyState = 2;
+    video.send('seeked');
+    video.currentTime = 105.05;
+    video.readyState = 3;
+    video.send('canplay');
+    assert.equal(video.paused, true);
+    assert.equal(timers.has(queued), true);
+    page._saveCurrentProgress(true);
+    assert.equal(save.mock.callCount(), 0);
+    assert.equal(page.getRecoveryState().currentTime, 110);
+    video.currentTime = 110;
+    video.send('canplay');
+    assert.equal(page._player.getCurrentTime(), 110);
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(timers.has(queued), false);
+});
+
+for (const startPaused of [false, true]) {
+    test('webOS VOD accumulates pending targets while paused, startPaused ' + startPaused, async t => {
+        const { page, video, key, play, timers } = await mountWebOS(t, { stream: { ...movie, startPaused } });
+        video.currentTime = 100;
+        key('ArrowRight');
+        assert.equal(video.currentTime, 110);
+        video.currentTime = 100;
+        if (!startPaused) key('Enter');
+        key('ArrowRight');
+        assert.equal(video.currentTime, 120);
+        for (const stale of [100, 110]) {
+            video.currentTime = stale;
+            video.send('seeked');
+            assert.equal(page._player.getCurrentTime(), 0);
+            assert.equal(page.getRecoveryState().currentTime, 120);
+        }
+        video.currentTime = 120;
+        video.send('seeked');
+        assert.equal(page._player.getCurrentTime(), 120);
+        assert.equal(video.paused, true);
+        assert.equal(play.mock.callCount(), startPaused ? 0 : 1);
+        assert.equal(timers.size, 0);
+    });
+}
+
+test('webOS VOD keeps the requested recovery time while the decoder is unsettled', async t => {
+    const { video, key, save, page, runTimer, play } = await mountWebOS(t);
+    video.currentTime = 90;
+    key('ArrowRight');
+    video.currentTime = 90;
+    page._saveCurrentProgress(true);
+    assert.equal(save.mock.callCount(), 0);
+    assert.equal(page.getRecoveryState().currentTime, 100);
+    video.error = { code: 2 };
+    video.send('error');
+    runTimer(2000);
+    video.send('loadedmetadata');
+    assert.equal(video.currentTime, 100);
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('webOS VOD failed writes release the pause and invalid ranges skip it', async t => {
+    const { video, key, play, timers } = await mountWebOS(t);
+    const pause = t.mock.method(video, 'pause');
+    video.seekable = { length: 0 };
+    key('ArrowRight');
+    assert.equal(pause.mock.callCount(), 0);
+    video.seekable = { length: 1, start: () => 0, end: () => 300 };
+    Object.defineProperty(video, 'currentTime', {
+        configurable: true, get: () => 60,
+        set() { throw new DOMException('Seek failed', 'InvalidStateError'); },
+    });
+    key('ArrowRight');
+    assert.equal(pause.mock.callCount(), 1);
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(video.paused, false);
+    assert.ok(![...timers.values()].includes(5000));
+    delete video.currentTime;
+});
+
+test('webOS VOD background while awaiting a seek result saves only a recovery target', async t => {
+    const { video, key, page, save } = await mountWebOS(t);
+    video.currentTime = 50;
+    key('ArrowRight');
+    page.onBackground();
+    assert.equal(page.getRecoveryState().currentTime, 60);
+    assert.equal(save.mock.callCount(), 0);
+    video.send('seeked');
+    assert.equal(video.paused, true);
+    assert.equal(page._player.getCurrentTime(), 60);
+});
+
+test('webOS VOD ignores a queued playing event during a manual seek', async t => {
+    const { video, key, play } = await mountWebOS(t);
+    key('ArrowRight');
+    video.paused = false;
+    video.send('playing');
+    assert.equal(video.paused, true);
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 2);
+});
+
+test('webOS VOD leaves native end-of-stream handling intact at the duration boundary', async t => {
+    const { video, key, play, timers } = await mountWebOS(t);
+    video.currentTime = video.duration - 5;
+    key('ArrowRight');
+    assert.equal(video.currentTime, video.duration);
+    assert.equal(video.paused, false);
+    video.ended = true;
+    video.send('ended');
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 1);
+    assert.ok(![...timers.values()].includes(5000));
+});
+
+test('webOS VOD coalesces resume during a seek and ignores delayed pause notifications', async t => {
+    const { page, video, play, key, node } = await mountWebOS(t);
+    key('ArrowRight');
+    page._player.resume();
+    assert.equal(play.mock.callCount(), 1);
+    video.send('seeked');
+    video.send('pause');
+    assert.equal(play.mock.callCount(), 2);
+    assert.equal(video.paused, false);
+    assert.equal(node('play-btn').classList.contains('vplayer__play-btn--paused'), true);
+});
+
+test('webOS VOD does not persist a retired seek when pause cancels automatic replay', async t => {
+    const { page, video, key } = await mountWebOS(t);
+    key('ArrowRight');
+    key('ArrowRight');
+    key('Enter');
+    video.currentTime = 10;
+    video.send('seeked');
+    assert.equal(page._player.getCurrentTime(), 0);
+    assert.equal(page.getRecoveryState().currentTime, 20);
+    video.currentTime = 20;
+    video.send('seeked');
+    assert.equal(page._player.getCurrentTime(), 20);
+    assert.equal(video.paused, true);
+});
+
+test('webOS VOD intentional seek pause retires the interrupted play promise', async t => {
+    const { video, key, play, node } = await mountWebOS(t);
+    key('Enter');
+    let rejectPlay;
+    play.mock.mockImplementationOnce(() => {
+        video.paused = false;
+        video.send('play');
+        return new Promise((resolve, reject) => { rejectPlay = reject; });
+    });
+    key('Enter');
+    key('ArrowRight');
+    rejectPlay(new DOMException('Paused', 'AbortError'));
+    await Promise.resolve();
+    assert.equal(node('error-retry').hidden, true);
+    video.send('seeked');
+    assert.equal(play.mock.callCount(), 3);
+});
+
+test('webOS VOD paused seeks and automatic resume keep their original play state', async t => {
+    const { video, key, play, timers } = await mountWebOS(t, { savedTime: 62, values: { 'player.resume': 'auto' } });
+    assert.equal(video.currentTime, 62);
+    assert.equal(video.paused, false);
+    key('Enter');
+    key('ArrowLeft');
+    video.send('seeked');
+    assert.equal(video.currentTime, 52);
+    assert.equal(video.paused, true);
+    assert.equal(play.mock.callCount(), 1);
+    assert.equal(timers.size, 0);
+});
+
 test('pointer activates play and seeks by track position, then arrows retain focus', async t => {
     const { video, node, key } = await mount(t);
     node('play-btn').send('click');
@@ -718,8 +1302,14 @@ test('manual episode load cancels the previous observer and uses the new episode
     const episodes = [{ id: '1' }, { id: '2' }];
     const stream = { ...movie, contentType: 'episode', contentId: '1', seriesId: '7', season: '1', episodes };
     t.mock.method(SeriesService, 'getEpisodeUrl', () => 'https://example.invalid/replay.mp4');
-    const { page, video, seek } = await mount(t, { stream, savedTime: 46, values: { 'player.resume': 'auto' }, ready: false });
+    const { page, video, seek, load } = await mount(t, { stream, savedTime: 46, values: { 'player.resume': 'auto' }, ready: false });
+    const access = t.mock.method(SeriesService, 'getEpisodeAccess', () => assert.fail('Unexpected plain playback access read'));
+    const info = t.mock.method(SeriesService, 'getInfo', () => assert.fail('Unexpected season lookup'));
+    const before = load.mock.callCount();
     page._nextEpisode();
+    assert.equal(load.mock.callCount(), before + 1);
+    assert.equal(access.mock.callCount(), 0);
+    assert.equal(info.mock.callCount(), 0);
     video.send('loadedmetadata');
     video.send('canplay');
     video.send('progress');
@@ -1848,3 +2438,156 @@ test('embedded Live applies injected track preferences and keeps a manual choice
     }
     assert.equal(notify, null);
 });
+
+test('fullscreen recovery presents a focused retry button and reuses the media element', async t => {
+    const { page, key, node, video, load } = await mount(t, {
+        stream: { ...movie, startPaused: true },
+    });
+    const retry = node('error-retry');
+    assert.equal(retry.hidden, true);
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(retry.hidden, false);
+    assert.equal(document.activeElement, retry);
+
+    for (const arrow of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) {
+        key(arrow);
+        assert.equal(document.activeElement, retry);
+    }
+    key('Enter');
+    assert.equal(retry.hidden, true);
+    assert.equal(load.mock.callCount(), 2);
+    assert.equal(page._player._els.video, video);
+    assert.equal(video.src, movie.url);
+    assert.equal(document.activeElement, node('play-btn'));
+
+    video.error = { code: 3 };
+    video.send('error');
+    assert.equal(retry.hidden, true);
+    retry.click();
+    assert.equal(load.mock.callCount(), 2);
+});
+
+for (const outcome of ['success', 'failure', 'Back', 'replacement']) {
+    test('fullscreen retry pending admission handles ' + outcome, async t => {
+        const { page, key, node, video, load, controls } = await mount(t, {
+            stream: { ...movie, startPaused: true },
+        });
+        const player = page._player;
+        const retry = node('error-retry');
+        const play = node('play-btn');
+        const verifying = () => controls.classList.contains('vplayer--verifying-source');
+        const assignedWhileMasked = [];
+        let source = video.src;
+        Object.defineProperty(video, 'src', {
+            configurable: true,
+            get: () => source,
+            set(value) {
+                assignedWhileMasked.push(verifying());
+                source = value;
+            },
+        });
+        const focus = play.focus.bind(play);
+        const focusWhileMasked = [];
+        t.mock.method(play, 'focus', () => {
+            focusWhileMasked.push(verifying());
+            focus();
+        });
+        let settle;
+        let admissionCurrent;
+        const authorizeReopen = t.mock.fn(current => new Promise(resolve => {
+            admissionCurrent = current;
+            settle = resolve;
+        }));
+        Object.assign(player._currentInfo, { maskReopen: true, authorizeReopen });
+
+        video.error = { code: 2 };
+        video.send('error');
+        retry.click();
+        assert.equal(verifying(), true);
+        assert.equal(retry.hidden, true);
+        assert.match(node('error-text').textContent, /checking playback access/i);
+        key('ArrowUp');
+        key('Enter');
+        retry.click();
+        assert.equal(authorizeReopen.mock.callCount(), 1);
+        assert.equal(load.mock.callCount(), 1);
+        assert.deepEqual(focusWhileMasked, []);
+
+        if (outcome === 'Back') {
+            const dispatch = t.mock.method(player, '_dispatchEvent');
+            key('Escape');
+            assert.equal(dispatch.mock.calls.filter(call => call.arguments[0] === 'player:back').length, 1);
+            assert.equal(admissionCurrent(), false);
+        } else if (outcome === 'replacement') {
+            player.load({ mode: 'fullscreen', url: 'https://example.invalid/replacement.mp4', startPaused: true });
+            assert.equal(admissionCurrent(), false);
+        }
+        settle(outcome === 'failure' ? { reason: 'catalogue-unavailable', retryable: true } : { allowed: true });
+        await Promise.resolve();
+
+        if (outcome === 'success') {
+            assert.equal(verifying(), false);
+            assert.equal(load.mock.callCount(), 2);
+            assert.equal(retry.hidden, true);
+            assert.equal(document.activeElement, play);
+            assert.deepEqual(assignedWhileMasked, [true]);
+            assert.deepEqual(focusWhileMasked, [false]);
+        } else if (outcome === 'failure') {
+            assert.equal(verifying(), true);
+            assert.equal(load.mock.callCount(), 1);
+            assert.equal(retry.hidden, false);
+            assert.equal(document.activeElement, retry);
+        } else if (outcome === 'Back') {
+            assert.equal(verifying(), true);
+            assert.equal(load.mock.callCount(), 1);
+            assert.deepEqual(focusWhileMasked, []);
+        } else {
+            assert.equal(verifying(), false);
+            assert.equal(load.mock.callCount(), 2);
+            assert.equal(video.src, 'https://example.invalid/replacement.mp4');
+        }
+    });
+}
+
+test('fullscreen Live recovery preserves explicit channel and Back actions', async t => {
+    const { page, key, node, video } = await mount(t, {
+        stream: { ...movie, contentType: 'live', startPaused: true },
+    });
+    const player = page._player;
+    const dispatch = t.mock.method(player, '_dispatchEvent', () => {});
+    const retry = node('error-retry');
+    video.error = { code: 2 };
+    video.send('error');
+    assert.equal(document.activeElement, retry);
+    key('ArrowLeft');
+    assert.equal(document.activeElement, retry);
+    for (const action of ['ArrowUp', 'ArrowDown', 'ChannelUp', 'ChannelDown', 'Escape']) key(action);
+    assert.deepEqual(dispatch.mock.calls.map(call => call.arguments[0]), [
+        'player:channel-up', 'player:channel-down', 'player:channel-up', 'player:channel-down', 'player:back',
+    ]);
+});
+
+for (const [language, immediate, item] of [
+    ['en', /immediately/i, /current item/i],
+    ['ar', /فورًا/, /العنصر الحالي/],
+]) {
+    test('default Video Fit help matches active item precedence in ' + language, async t => {
+        const { page, update, video, load } = await mount(t, {
+            values: {}, language, saveFit: async () => ({ ok: true }),
+        });
+        const rows = page._player._quickRows(language, () => true);
+        const defaultFit = rows.find(row => row.id === 'default');
+        const itemFit = rows.find(row => row.id === 'fit');
+
+        update({ 'player.fit': 'fill' });
+        assert.equal(video.style.objectFit, 'fill');
+        assert.equal(itemFit.confirm('cover').ok, true);
+        update({ 'player.fit': 'contain' });
+        assert.equal(video.style.objectFit, 'cover');
+        assert.equal(load.mock.callCount(), 1);
+
+        assert.match(defaultFit.detail, immediate);
+        assert.match(defaultFit.detail, item);
+    });
+}

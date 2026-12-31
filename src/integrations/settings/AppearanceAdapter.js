@@ -1,3 +1,12 @@
+import { SCREEN_STYLE_IDS } from '../../settings/index.js';
+
+export const screenStyleCapability = Object.freeze(Object.fromEntries(
+    Object.values(SCREEN_STYLE_IDS).map(id => [id, true]),
+));
+
+// Enable only when all four page consumers have been composed.
+export const appStyleCapability = Object.freeze({ 'appearance.appStyle': true });
+
 export const appearanceCapabilities = Object.freeze({
     'appearance.theme': Object.freeze(['dark', 'black']),
     'appearance.accent': true,

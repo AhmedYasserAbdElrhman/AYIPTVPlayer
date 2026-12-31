@@ -117,7 +117,7 @@ class XtreamClient {
                 if (verifying && response.url && new URL(response.url).origin !== new URL(urlRequest.url).origin) {
                     throw new XtreamApiError('Invalid server response: provider changed', 400);
                 }
-                const data = catalogue ? await readCatalogue(response) : await response.json();
+                const data = catalogue ? await readCatalogue(response, controller.signal) : await response.json();
                 if (!isCurrent()) throw new XtreamApiError('Request was aborted');
                 return data;
 

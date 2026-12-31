@@ -1,3 +1,5 @@
+@import './home-styles.css';
+
 /* ─── Home Page Layout — fixed 1920×1080 for TV ─────────────── */
 
 .home-page {
@@ -662,6 +664,11 @@
     height: 26px;
     color: #ffb84d;
     flex-shrink: 0;
+}
+
+.home-row__status {
+    color: var(--text-secondary);
+    font-size: calc(21px * var(--text-scale, 1));
 }
 
 /* Compact cards — the 1080p layout has limited vertical space */

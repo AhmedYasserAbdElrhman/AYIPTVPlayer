@@ -10,10 +10,20 @@ const catalogues = {
     series: [SeriesService, fresh => SeriesService.getSeries(null, fresh)],
 };
 
+// An optional consumer must know whether either request was denied before it can fall back.
+async function beforeBrowseFallback(requests) {
+    const results = await Promise.allSettled(requests);
+    const denied = results.find(({ reason }) => reason?.statusCode === 401 || reason?.statusCode === 403);
+    const failure = denied ?? results.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    return results.map(result => result.value);
+}
+
 /** Resolve source membership. Ambiguous IDs and provider-denied rows are ineligible. */
-export async function familyCatalogue(access, type, current, { fresh = false } = {}) {
+export async function familyCatalogue(access, type, current, { fresh = false, browseFallback = false } = {}) {
     const [service, items] = catalogues[type];
-    const [groups, media] = await Promise.all([service.getCategories(fresh), items(fresh)]);
+    const requests = [service.getCategories(fresh), items(fresh)];
+    const [groups, media] = await (browseFallback ? beforeBrowseFallback(requests) : Promise.all(requests));
     if (!current()) return null;
     const open = providerOpenCategories(groups);
     const counts = new Map();

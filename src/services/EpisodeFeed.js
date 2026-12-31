@@ -27,19 +27,21 @@ function visibleEpisodes(access, family) {
 }
 
 // Persisted notifications carry no proof that the provider still allows the series.
-export async function readEpisodes({ current, signal, family, sharePending }) {
+export async function readEpisodes({ current, signal, family, sharePending, verified }) {
     if (!current() || !canShowEpisodes()) return [];
     const seriesIds = EpisodeNotificationsService.getNewEpisodes().map(result => result.seriesId);
     if (!seriesIds.length) return [];
     const access = await SeriesService.getEpisodeAccess({ current, signal, seriesIds, sharePending });
-    return current() ? visibleEpisodes(access, family) : [];
+    if (!current()) return [];
+    verified?.(access);
+    return visibleEpisodes(access, family);
 }
 
 export function observeEpisodes({ family, refresh, update }) {
     const current = captureAccountGuard();
     const unsubscribe = EpisodeNotificationsService.onSubscriptionChange(refresh);
     const stopChecks = onEpisodeCheck(access => {
-        if (current()) update(visibleEpisodes(access, family));
+        if (current()) update(visibleEpisodes(access, family), access);
     });
     return () => {
         unsubscribe();

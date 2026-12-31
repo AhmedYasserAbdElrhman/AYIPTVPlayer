@@ -1,4 +1,4 @@
-import { createAppearanceLibrary, createCatalog, createSettings, HIDE_APPEARANCE_OFFER } from '../../settings/index.js';
+import { createAppearanceLibrary, createCatalog, createSettings, HIDE_APPEARANCE_OFFER, SCREEN_STYLE_IDS } from '../../settings/index.js';
 import { createCapabilities } from './Capabilities.js';
 import { createPreferencesStorage } from './PreferencesStorage.js';
 
@@ -23,6 +23,7 @@ export function createSettingsBridge({
     });
     const reader = Object.freeze({
         getSnapshot: core.getSnapshot, listSections: core.listSections, subscribe: core.subscribe,
+        ...(Object.values(SCREEN_STYLE_IDS).some(core.screenStyleEnabled) && { getResetPlan: core.getResetPlan }),
     });
     const writer = Object.freeze({
         preview: core.preview, cancelPreview: core.cancelPreview, commit: core.commit,
@@ -49,7 +50,7 @@ export function createSettingsBridge({
     function refreshNotificationDefault() {
         if (!current()) return;
         const value = readNotificationDefault();
-        if (core.setDefault('notifications.enabled', value).ok) notificationDefault = value;
+        core.setDefault('notifications.enabled', value);
     }
     const account = retention && Object.freeze({
         shouldOfferAppearance() {
@@ -63,12 +64,7 @@ export function createSettingsBridge({
                 values: { [HIDE_APPEARANCE_OFFER]: true },
             });
         },
-        resetItems(section, { saved } = reader.getSnapshot(), changedOnly = true) {
-            return catalog.definitions.map(item => item.id === 'notifications.enabled'
-                ? { ...item, defaultValue: notificationDefault } : item)
-                .filter(item => item.reset === 'default' && (section === 'all' || item.section === section) &&
-                    supports(item, item.defaultValue) && (!changedOnly || saved[item.id] !== undefined));
-        },
+        resetItems: core.listResetItems,
     });
     async function runAction(id) {
         if (!current()) return { ok: false, error: 'stale-session' };
@@ -85,6 +81,8 @@ export function createSettingsBridge({
     }
     return Object.freeze({
         initialize: core.initialize, reader, writer, runAction, appearanceLibrary, account, refreshNotificationDefault,
+        // A damaged scope hides its rows, but a registered layout still needs its safe default.
+        appStyleEnabled: core.appStyleEnabled, screenStyleEnabled: core.screenStyleEnabled,
         activatePending: core.activatePending,
         dispose() {
             appearanceLibrary?.dispose();

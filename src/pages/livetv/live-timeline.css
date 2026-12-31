@@ -1,0 +1,95 @@
+.live-axis[hidden], .live-programs[hidden] { display: none; }
+.livetv-channels.has-timeline {
+    --live-label: calc(396px * var(--text-scale, 1));
+    position: relative;
+}
+.has-timeline .live-selector { width: calc(var(--live-label) - 12px); }
+.live-axis {
+    position: absolute;
+    display: flex;
+    inset-inline-start: var(--live-label);
+    inset-inline-end: 0;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 1;
+}
+.live-time {
+    width: 25%;
+    height: calc(65px * var(--text-scale, 1));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: calc(23px * var(--text-scale, 1));
+    color: var(--text-secondary);
+    border-inline-start: 2px solid var(--border);
+    font-variant-numeric: tabular-nums;
+}
+.live-now {
+    position: absolute;
+    top: calc(59px * var(--text-scale, 1));
+    bottom: 0;
+    width: 3px;
+    background: #ff4869;
+    opacity: .92;
+}
+.live-now::before {
+    content: '';
+    position: absolute;
+    top: -7px;
+    left: -5px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: inherit;
+}
+.livetv-channels.has-timeline .ch-card {
+    position: relative;
+    padding-inline-start: 12px;
+    padding-inline-end: calc(100% - var(--live-label) + 30px);
+    gap: 10px;
+}
+.live-programs {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    inset-inline-start: calc(var(--live-label) - 5px);
+    inset-inline-end: 0;
+    display: flex;
+    align-items: center;
+    background: var(--bg-primary);
+}
+.live-programs__empty {
+    color: var(--text-secondary);
+    font-size: calc(20px * var(--text-scale, 1));
+    padding-inline: 26px;
+}
+.live-program {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    padding: 0 18px;
+    border-inline: 4px solid var(--bg-primary);
+    border-radius: 12px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    line-height: calc(68px * var(--text-scale, 1));
+    background: var(--bg-input);
+    font-size: calc(23px * var(--text-scale, 1));
+    font-weight: var(--weight-600, 600);
+    color: var(--text-primary);
+}
+.live-program.is-current {
+    background: var(--bg-input-focus);
+    box-shadow: inset 0 0 0 var(--focus-width, 3px) var(--border-focus);
+}
+.live-stale {
+    position: absolute;
+    inset-inline-end: 4px;
+    background: var(--bg-input-focus);
+    color: var(--accent);
+    border-radius: 50%;
+    padding: 4px 8px;
+    font-size: 24px;
+}

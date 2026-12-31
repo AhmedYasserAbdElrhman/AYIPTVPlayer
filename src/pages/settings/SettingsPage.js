@@ -18,6 +18,8 @@ import { PAGES } from '../../config/AppConstants.js';
 import { captionStyle, captionStyleIds } from '../../services/CaptionCues.js';
 import { mediaTrackText } from '../../services/MediaTrackText.js';
 import { videoFitText } from '../../services/PlaybackPolicy.js';
+import { SCREEN_STYLE_IDS } from '../../settings/index.js';
+import { createAppStylePreview } from '../../components/AppStylePreview/AppStylePreview.js';
 import SettingPicker, { dismissEditing } from '../../components/SettingPicker/SettingPicker.js';
 import { RemoteActions } from '../../input/RemoteActions.js';
 import { mapRemoteEvent } from '../../input/RemoteKeyMapper.js';
@@ -25,6 +27,7 @@ import TemplateEngine from '../../utils/templateEngine.js';
 import WebOSBackHandler from '../../utils/WebOSBackHandler.js';
 
 const CONTRAST = 'appearance.highContrast';
+const APP_STYLE = 'appearance.appStyle';
 const SECTION_ORDER = ['appearance', 'typography', 'accessibility', 'locale', 'player', 'live',
     'media', 'library', 'guide', 'notifications', 'privacy', 'family', 'account', 'sources', 'network', 'about'];
 const TEXT = {
@@ -87,6 +90,64 @@ const TEXT = {
     'settings.player.resumePromptSeconds.value.until-answered': ['Until answered', 'حتى الإجابة'],
     'playback.seconds': ['{value} s', '{value} ث'],
     'playback.seekPair': ['Timeline {precise} · Large {large}', 'الشريط {precise} · الكبيرة {large}'],
+    'settings.appearance.appStyle.name': ['App Style', 'تصميم التطبيق'],
+    'settings.appearance.appStyle.help': [
+        'Preview a layout for Home, Live TV, Movies, Series and their detail pages. It applies the next time you open each screen.',
+        'عاين نمط الرئيسية والبث المباشر والأفلام والمسلسلات وصفحات التفاصيل. يُطبَّق النمط عند فتح كل شاشة من جديد.',
+    ],
+    'settings.appearance.appStyle.value.sidebar': ['Sidebar', 'أقسام جانبية'],
+    'settings.appearance.appStyle.value.cinematic': ['Cinematic', 'سينمائي'],
+    'settings.appearance.appStyle.value.quick-browse': ['Quick Browse', 'تصفّح سريع'],
+    'screenStyle.heading': ['Screen layouts', 'تصميم الشاشات'],
+    'screenStyle.eyebrow': ['Screen layout', 'تصميم الشاشة'],
+    'screenStyle.help': ['Applies the next time you open this screen.', 'يُطبَّق عند فتح هذه الشاشة من جديد.'],
+    'screenStyle.current': ['Current layout · {style}', 'التصميم الحالي · {style}'],
+    'screenStyle.save': ['Save', 'حفظ'],
+    'screenStyle.back': ['Back to cancel', 'رجوع للإلغاء'],
+    'screenStyle.resetReview': ['Values after reset', 'القيم بعد إعادة الضبط'],
+    'screenStyle.resetLayouts': ['Reset clears the saved screen layouts and their shared fallback.', 'تمسح إعادة الضبط تصاميم الشاشات المحفوظة والتصميم المشترك الذي ترثه الشاشات.'],
+    'screenStyle.resetUpdated': ['Settings changed. Review these values before resetting.', 'تغيّرت الإعدادات. راجع هذه القيم قبل إعادة الضبط.'],
+    ['settings.' + SCREEN_STYLE_IDS.home + '.name']: ['Home', 'الرئيسية'],
+    ['settings.' + SCREEN_STYLE_IDS.live + '.name']: ['Live TV', 'البث المباشر'],
+    ['settings.' + SCREEN_STYLE_IDS.movies + '.name']: ['Movies', 'الأفلام'],
+    ['settings.' + SCREEN_STYLE_IDS.series + '.name']: ['Series', 'المسلسلات'],
+    ['settings.' + SCREEN_STYLE_IDS.movieDetails + '.name']: ['Movie Details', 'تفاصيل الفيلم'],
+    ['settings.' + SCREEN_STYLE_IDS.seriesDetails + '.name']: ['Series Details', 'تفاصيل المسلسل'],
+    'appStylePreview.screen.home': ['Navigation and recently watched titles', 'التنقّل وآخر ما شاهدته'],
+    'appStylePreview.screen.live': ['Channels, preview and guide', 'القنوات والمعاينة ودليل البرامج'],
+    'appStylePreview.screen.movies': ['Categories, search and movie posters', 'الأقسام والبحث وملصقات الأفلام'],
+    'appStylePreview.screen.series': ['Series catalogue and episode badges', 'كتالوج المسلسلات وشارات الحلقات'],
+    'appStylePreview.screen.movieDetails': ['Movie summary, progress and playback', 'ملخص الفيلم وتقدّم المشاهدة والتشغيل'],
+    'appStylePreview.screen.seriesDetails': ['Seasons and episode selection', 'المواسم واختيار الحلقات'],
+    'appStylePreview.search': ['Search', 'بحث'],
+    'appStylePreview.all': ['All', 'الكل'],
+    'appStylePreview.drama': ['Drama', 'دراما'],
+    'appStylePreview.news': ['News', 'أخبار'],
+    'appStylePreview.sports': ['Sports', 'رياضة'],
+    'appStylePreview.guide': ['Program guide', 'دليل البرامج'],
+    'appStylePreview.now': ['Evening news', 'أخبار المساء'],
+    'appStylePreview.play': ['Play', 'تشغيل'],
+    'appStylePreview.favourite': ['Favourite', 'المفضلة'],
+    'appStylePreview.storyTitle': ['Story', 'القصة'],
+    'appStylePreview.story': ['An old map leads to a lost city.', 'تقود خريطة قديمة إلى مدينة مفقودة.'],
+    'appStylePreview.movieTitle': ['The Lost City', 'المدينة المفقودة'],
+    'appStylePreview.seriesTitle': ['Edge of the Tide', 'على حافة الموج'],
+    'appStylePreview.season1': ['Season 1', 'الموسم ١'],
+    'appStylePreview.season2': ['Season 2', 'الموسم ٢'],
+    'appStylePreview.season3': ['Season 3', 'الموسم ٣'],
+    'appStylePreview.episode1': ['The Return', 'العودة'],
+    'appStylePreview.episode2': ['Old Letters', 'رسائل قديمة'],
+    'appStylePreview.episode3': ['At Dawn', 'عند الفجر'],
+    'appStylePreview.home': ['Home', 'الرئيسية'],
+    'appStylePreview.live': ['Live TV', 'البث المباشر'],
+    'appStylePreview.movies': ['Movies', 'الأفلام'],
+    'appStylePreview.series': ['Series', 'المسلسلات'],
+    'appStylePreview.recent': ['Recently watched', 'آخر ما شاهدته'],
+    'appStylePreview.episodes': ['New episodes', 'حلقات جديدة'],
+    'appStylePreview.sidebar': ['Sections at the side, with recent titles below the feature.', 'أقسام جانبية وآخر ما شاهدته أسفل العرض المميّز.'],
+    'appStylePreview.cinematic': ['Navigation at the top, with a larger feature and a horizontal title strip.', 'تنقّل في الأعلى وعرض مميّز أكبر وشريط أفقي للعناوين.'],
+    'appStylePreview.quick-browse': ['Direct section cards, with rows for recent titles and new episodes.', 'بطاقات تفتح الأقسام مباشرة وصفوف لآخر ما شاهدته والحلقات الجديدة.'],
+    'appStylePreview.conflict': ['Settings changed. Saved style: {style}. Review your selection before keeping it.', 'تغيّرت الإعدادات. النمط المحفوظ: {style}. راجع اختيارك قبل الاحتفاظ به.'],
     'settings.appearance.theme.name': ['Background', 'الخلفية'],
     'settings.appearance.theme.help': ['Choose the app background.', 'اختر خلفية التطبيق.'],
     'settings.appearance.theme.value.dark': ['Current dark', 'داكن حاليًا'],
@@ -246,7 +307,8 @@ export default class SettingsPage {
         this.picker = new SettingPicker({ translate: this.t, navigation: this.navigation });
         this.unsubscribe = this.reader?.subscribe(() => {
             this.applyAppearance?.();
-            if (!this.busy && !this.picker.root) this.refresh();
+            if (this.appStyleOpening && !this.picker.root) this.styleRefreshPending = true;
+            else if (!this.busy && !this.picker.root) this.refresh();
         });
         this.refresh();
         document.addEventListener('keydown', this.keydown, true);
@@ -330,14 +392,23 @@ export default class SettingsPage {
     _renderRows() {
         const available = this.sections.find(section => section.id === this.section)?.items || [];
         const paired = available.find(item => item.id === 'player.fastSeekSeconds');
-        const items = available.filter(item =>
+        let items = available.filter(item =>
             (!this.activePlaylist?.() || !['live.output', 'live.alternate', 'live.recentDays'].includes(item.id)) &&
             (item.id !== paired?.id || !available.some(choice => choice.id === paired.minimumFrom)) &&
             (item.id !== 'player.resumePromptSeconds' || this.snapshot.effective['player.resume'] === 'ask') &&
             (item.id !== 'guide.catchup' || this.guideContext?.catchup()));
+        const screenStyles = items.filter(item => item.consumer === 'screen-style');
+        const hasScreenStyles = screenStyles.length > 0;
+        this.screenStyleSample?.sample.remove();
+        this.screenStyleSample = null;
+        this.pane.classList.toggle('settings-page__pane--screen-styles', hasScreenStyles);
+        if (hasScreenStyles) {
+            items = [...screenStyles, ...items.filter(item => item.consumer !== 'screen-style')];
+            this.heading.textContent = this.t('screenStyle.heading');
+        }
         items.push(...this._accountItems(this.section));
         const remembered = this.rowMemory.get(this.section);
-        const target = remembered?.id ?? (!remembered ? CONTRAST : undefined);
+        const target = remembered?.id ?? screenStyles[0]?.id ?? CONTRAST;
         const match = items.findIndex(item => item.id === target);
         this.rowIndex = match >= 0 ? match : Math.min(remembered?.index ?? 0, Math.max(0, items.length - 1));
         this.rows.textContent = '';
@@ -345,7 +416,8 @@ export default class SettingsPage {
             const value = item.id === 'notifications.enabled'
                 ? this.guideControls.enabled(this.snapshot.effective[item.id]) : this.snapshot.effective[item.id];
             const title = this.t(item.nameKey, item.id);
-            const help = this.t(item.helpKey, '');
+            const screenStyle = item.consumer === 'screen-style';
+            const help = this.t(screenStyle ? 'screenStyle.help' : item.helpKey, '');
             const partner = paired?.minimumFrom === item.id ? paired : null;
             const button = this._button('', () => {
                 if (!item.run) return this._activate(item, button, title, help, partner);
@@ -355,19 +427,24 @@ export default class SettingsPage {
             });
             button.classList.add('settings-page__row');
             button.dataset.setting = item.id;
+            if (screenStyle) button.classList.add('settings-page__row--screen-style');
             button.addEventListener('focus', () => this._rememberRow(button));
             const copy = document.createElement('span');
             copy.className = 'settings-page__copy';
             const label = document.createElement('span');
             label.textContent = title;
-            const description = document.createElement('small');
-            description.textContent = help;
-            copy.append(label, description);
+            copy.append(label);
+            if (!screenStyle) {
+                const description = document.createElement('small');
+                description.textContent = help;
+                copy.append(description);
+            }
             const state = document.createElement('span');
             state.className = 'settings-page__value';
             if (!item.run) state.textContent = partner ? this._seekLabel(value, this.snapshot.effective[partner.id]) : this._value(item, value);
             if (this.snapshot.pending?.includes(item.id)) {
-                state.textContent += ' · ' + this.t('next') + ' · ' + this._value(item, this.snapshot.saved[item.id] ?? item.defaultValue);
+                const next = screenStyle ? this._savedStyle(item, this.snapshot) : this.snapshot.saved[item.id] ?? item.defaultValue;
+                state.textContent += ' · ' + this.t('next') + ' · ' + this._value(item, next);
             }
             if (item.control === 'toggle') button.setAttribute('aria-pressed', String(value));
             button.append(copy);
@@ -375,9 +452,23 @@ export default class SettingsPage {
             this.rows.append(button);
             return button;
         });
+        const previewItem = screenStyles.find(item => item.id === items[this.rowIndex]?.id) || screenStyles[0];
+        if (previewItem) this._showScreenStyle(previewItem.id);
         this.status.textContent = items.length ? '' : this.t('unavailable');
         this.retry = null;
         if (this.failedEffect) this._showEffectRetry();
+    }
+
+    _showScreenStyle(id) {
+        const screen = this._screenKey(id);
+        if (this.screenStyleSample?.sample.dataset.screen === screen) return;
+        this.screenStyleSample?.sample.remove();
+        this.screenStyleSample = createAppStylePreview(this.t, this.snapshot.effective[id], screen);
+        this.pane.append(this.screenStyleSample.sample);
+    }
+
+    _screenKey(id) {
+        return id.slice('appearance.screenStyle.'.length);
     }
 
     _button(label, click) {
@@ -398,6 +489,7 @@ export default class SettingsPage {
     }
 
     _value(item, value) {
+        if (item.consumer === 'screen-style') return this.t('settings.' + APP_STYLE + '.value.' + value, String(value));
         if (item.consumer === 'browse-library') return this.libraryControls.value(item, value);
         if (item.section === 'guide') {
             const displayed = this.guideControls.value(item, value);
@@ -417,11 +509,14 @@ export default class SettingsPage {
     }
 
     _rememberRow(button) {
+        if (!this.root) return;
         const index = this.rowButtons.indexOf(button);
+        const id = button.dataset.setting;
         const previous = this.rowMemory.get(this.section);
-        if (index < 0 || (previous?.index === index && previous.id === button.dataset.setting)) return;
+        if (index < 0 || (previous?.index === index && previous.id === id)) return;
         this.rowIndex = index;
-        this.rowMemory.set(this.section, { id: button.dataset.setting, index });
+        this.rowMemory.set(this.section, { id, index });
+        if (button.classList.contains('settings-page__row--screen-style')) this._showScreenStyle(id);
     }
 
     _focus(button) {
@@ -494,6 +589,7 @@ export default class SettingsPage {
         if (this.backRequested || this.busy || this.picker.root || this.picker.opening) return;
         const snapshot = this.reader.getSnapshot();
         if (!snapshot.ready) return;
+        if (item.id === APP_STYLE || item.consumer === 'screen-style') return this._chooseAppStyle(item, button, title, help, snapshot);
         if (item.consumer === 'browse-library') {
             this.libraryControls.backgrounded = false;
             return this.libraryControls.activate(item, button, title, help, snapshot);
@@ -572,6 +668,66 @@ export default class SettingsPage {
                 return result;
             },
         });
+    }
+
+    _savedStyle(item, snapshot) {
+        const saved = snapshot.saved[item.id];
+        return item.allowed.includes(saved) ? saved : item.defaultValue;
+    }
+
+    async _chooseAppStyle(item, button, title, help, snapshot) {
+        let base = snapshot;
+        const independent = item.consumer === 'screen-style';
+        const value = this._savedStyle(item, base);
+        const { sample, show } = createAppStylePreview(this.t, value, independent ? this._screenKey(item.id) : undefined);
+        const current = this.t('screenStyle.current')
+            .replace('{style}', this._value(item, snapshot.effective[item.id]));
+        this._rememberRow(button);
+        this.appStyleOpening = true;
+        try {
+            const opened = await this.openPicker({
+                title, detail: independent ? help + '\n' + current : help, invoker: button,
+                items: item.allowed.map(style => ({ value: style, label: this._value(item, style) })),
+                value, sample, preview: style => {
+                    if (independent) this.picker.root?.classList.remove('screen-style-save-failed');
+                    return show(style);
+                },
+                noPreviewTimer: true,
+                cancelLabel: this.t('cancel'),
+                confirmLabel: independent ? this.t('screenStyle.save') : undefined,
+                closeOnBackground: true,
+                confirm: async selected => {
+                    const root = this.picker.root;
+                    if (independent) root?.classList.remove('screen-style-save-failed');
+                    const result = await this._commit(this._request(item, selected, base));
+                    if (independent && !result.ok) root?.classList.add('screen-style-save-failed');
+                    if (result.error !== 'conflict') return result;
+                    const latest = this.reader.getSnapshot();
+                    if (!latest.ready || latest.revisions[item.owner] === base.revisions[item.owner]) return result;
+                    const descriptor = independent
+                        ? this.reader.listSections().find(section => section.id === item.section)?.items.find(row => row.id === item.id)
+                        : item;
+                    if (!descriptor) return result;
+                    base = latest;
+                    return { ...result, message: this.t('appStylePreview.conflict')
+                        .replace('{style}', this._value(item, this._savedStyle(descriptor, base))) };
+                },
+            });
+            if (opened && independent && this.picker.root) {
+                const root = this.picker.root;
+                root.classList.add('setting-picker--screen-style');
+                root.querySelector('#setting-picker-title').dataset.eyebrow = this.t('screenStyle.eyebrow');
+                const hint = document.createElement('span');
+                hint.className = 'screen-style-back-hint';
+                hint.textContent = this.t('screenStyle.back');
+                root.querySelector('.setting-picker__actions').append(hint);
+                this.location.textContent = this.t('section.appearance');
+            }
+        } finally {
+            this.appStyleOpening = false;
+            if (this.styleRefreshPending && !this.picker.root && !this.backRequested) this.refresh();
+            this.styleRefreshPending = false;
+        }
     }
 
     _captionSample(values) {
@@ -712,6 +868,10 @@ export default class SettingsPage {
             if (this.picker.opening) this.picker.destroy();
             else this.picker.close();
             this.accountControls.closeLibrary?.();
+        } else if (this.appStyleOpening && this.picker.opening) {
+            this.picker.destroy();
+        } else if (this.picker?.options?.closeOnBackground) {
+            this.picker.close();
         } else this.picker?.onBackground();
     }
 
@@ -724,6 +884,7 @@ export default class SettingsPage {
         this.unwatchPage?.();
         this.accountControls?.closeLibrary?.();
         this.picker?.destroy();
+        this.screenStyleSample = null;
         if (this.container) this.container.innerHTML = '';
         this.container = null;
         this.root = null;
