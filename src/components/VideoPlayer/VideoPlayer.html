@@ -22,11 +22,23 @@
                 </div>
 
                 <div class="vplayer__controls-row">
-                    <button class="vplayer__nav-btn vplayer__prev-btn" tabindex="-1" aria-label="{{t:previous}}">⏮</button>
+                    <button class="vplayer__nav-btn vplayer__prev-btn" type="button" tabindex="-1" aria-label="{{t:previous}}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
+                            <rect x="3" y="3.5" width="3.25" height="17" rx="1"/>
+                            <path d="M8.4 10.9 19 4.3Q21 3.1 21 5.4v13.2q0 2.3-2 1.1L8.4 13.1q-1.8-1.1 0-2.2Z"/>
+                        </svg>
+                    </button>
                     <button class="vplayer__play-btn" tabindex="-1" aria-label="{{t:playPause}}">
                         <span class="vplayer__play-icon"></span>
                     </button>
-                    <button class="vplayer__nav-btn vplayer__next-btn" tabindex="-1" aria-label="{{t:next}}">⏭</button>
+                    <button class="vplayer__nav-btn vplayer__next-btn" type="button" tabindex="-1" aria-label="{{t:next}}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor">
+                            <g transform="translate(24 0) scale(-1 1)">
+                                <rect x="3" y="3.5" width="3.25" height="17" rx="1"/>
+                                <path d="M8.4 10.9 19 4.3Q21 3.1 21 5.4v13.2q0 2.3-2 1.1L8.4 13.1q-1.8-1.1 0-2.2Z"/>
+                            </g>
+                        </svg>
+                    </button>
                     <div class="vplayer__time-info">
                         <span class="vplayer__time-current">0:00</span>
                         <span class="vplayer__time-sep">/</span>

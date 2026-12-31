@@ -157,21 +157,27 @@
     gap: 16px;
 }
 
-/* ── Channel Nav Buttons (prev/next) — visible only in live mode ── */
+/* ── Previous / Next Buttons ── */
 
 .vplayer__nav-btn {
     display: none;
     width: 44px;
     height: 44px;
+    padding: 0;
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.15);
     border: none;
-    color: var(--text-primary);
-    font-size: calc(18px * var(--text-scale, 1));
-    line-height: 1;
+    color: #fff;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+}
+
+.vplayer__nav-btn svg {
+    display: block;
+    width: 49%;
+    height: 49%;
+    pointer-events: none;
 }
 
 .vplayer--live:not(.vplayer--no-channel-nav) .vplayer__nav-btn,
@@ -583,7 +589,6 @@
     height: 49%;
 }
 
-.vplayer--fullscreen .vplayer__nav-btn,
 .vplayer--fullscreen .vplayer__play-icon {
     color: #fff;
     font-size: calc(var(--player-button-size) * .37);
